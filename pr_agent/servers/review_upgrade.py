@@ -94,6 +94,12 @@ INSTRUCTIONS_VI = """
 
 ### 8. 5-Question Test Gate (cấm junk tests):
 - Cấm các unit test chỉ mock gọi mock (mock-mirror tautologies), assert-true tautologies, test-only production seams (thêm public method/cờ chỉ để phục vụ test), và coverage-only bloat.
+
+### 9. Cấm False Positive đối với các mẫu kiến trúc hợp lệ (Anti-False-Positive Invariants):
+- **Volatile Snapshot Publication**: Khi một đối tượng cấu hình được gán nguyên khối vào biến `volatile` (ví dụ `this.config = c`), đây là chuẩn thread-safe immutable snapshot publication, KHÔNG PHẢI lỗi concurrency.
+- **Scheduler & Loop Timers**: Các hàm tick/update định kỳ (như `zone.update()`, vòng lặp 5s) chạy vô điều kiện theo chu kỳ máy chủ, KHÔNG PHỤ THUỘC vào số lượng người chơi kết nối. Không được phán đoán là logic chết.
+- **Mob & Entity State**: Nhánh kiểm tra `isDie()` hoặc `hp <= 0` chỉ kích hoạt sau khi quái đã bị tiêu diệt, không được nhầm lẫn với trạng thái quái còn sống.
+- **User-Directed Scope**: Những thay đổi ngoài phạm vi issue ban đầu nhưng có căn cứ chỉ đạo từ PR author là Scope Extension hợp lệ, xử lý bằng ghi chú chứ KHÔNG báo lỗi defect.
 """
 
 INSTRUCTIONS_JA = """
@@ -491,6 +497,39 @@ def detect_language(comment_text: str = "", pr_title: str = "", pr_body: str = "
     return "en"
 
 
+def _load_learned_invariants(limit: int = 5) -> str:
+    """Load learned invariants from user feedback (Andrew Ng Self-Improving Loop)."""
+    try:
+        from pathlib import Path
+        import json
+        memory_base = Path("/opt/AI-Review/repo_memory" if Path("/opt/AI-Review").exists() else "/opt/devbox/opt/AI-Review/repo_memory")
+        if not memory_base.exists():
+            return ""
+        invariants = []
+        for jf in memory_base.glob("*/feedback.jsonl"):
+            try:
+                with open(jf, "r", encoding="utf-8") as f:
+                    lines = [line.strip() for line in f if line.strip()]
+                    for l in lines[-limit:]:
+                        data = json.loads(l)
+                        inv = data.get("invariant") or data.get("raw")
+                        v = data.get("verdict", "INVARIANT")
+                        if inv:
+                            invariants.append(f"- [{v}]: {inv}")
+            except Exception:
+                pass
+        if not invariants:
+            return ""
+        recent_inv = "\n".join(invariants[-8:])
+        return (
+            "\n\n### 10. Kho Tri Thức Học Được & Quy Tắc Cấm Báo Lỗi Ảo (Self-Improving Memory Loop):\n"
+            "Tuyệt đối tuân thủ các phản hồi và quy tắc bất biến đã được developer đúc kết từ các PR trước:\n"
+            f"{recent_inv}\n"
+        )
+    except Exception:
+        return ""
+
+
 def apply_review_upgrade(comment_text: str = "", pr_title: str = "", pr_body: str = "", user_focus: str = "") -> str:
     """
     Dynamically applies language detection and elite review system prompts into PR-Agent.
@@ -510,6 +549,10 @@ def apply_review_upgrade(comment_text: str = "", pr_title: str = "", pr_body: st
     else:
         instructions = INSTRUCTIONS_EN
         desc_instructions = DESCRIPTION_INSTRUCTIONS_EN
+
+    learned_inv = _load_learned_invariants()
+    if learned_inv:
+        instructions = f"{instructions}{learned_inv}"
 
     if user_focus:
         instructions = (
@@ -584,6 +627,7 @@ def _format_command(rest: str, pr_title: str = "", pr_body: str = "") -> str:
         "update_changelog": "update_changelog",
         "add_docs": "add_docs",
         "generate_labels": "generate_labels",
+        "feedback": "feedback",
     }
 
     if first_word_lower in KNOWN_COMMANDS:

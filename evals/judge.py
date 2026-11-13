@@ -91,7 +91,12 @@ def judge(ground_truth: str, review_output: str, model: str = PRIMARY_MODEL) -> 
         "temperature": 0,
     }
     last_error: str = ""
-    for candidate in (model, FALLBACK_MODEL if model == PRIMARY_MODEL else PRIMARY_MODEL):
+    candidates = (
+        model,
+        "openai/openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+        FALLBACK_MODEL if model == PRIMARY_MODEL else PRIMARY_MODEL,
+    )
+    for candidate in candidates:
         try:
             headers = {"Authorization": f"Bearer {ROUTER_KEY}"}
             payload["model"] = candidate
