@@ -21,6 +21,28 @@ pub extern "C" fn shino_score_file(
 ) -> i32 {
     let name = to_str(filename_ptr, filename_len).to_ascii_lowercase();
     let patch = to_str(patch_ptr, patch_len).to_ascii_lowercase();
+
+    // Fast rejection: lockfiles and generated artifacts waste tokens
+    let lockfiles = [
+        "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "cargo.lock",
+        "go.sum", "composer.lock", "poetry.lock", "gemfile.lock",
+    ];
+    if lockfiles.iter().any(|l| name.ends_with(l) || name.contains(l)) {
+        return -9999;
+    }
+
+    let minified_or_asset = [
+        ".min.js", ".min.css", ".bundle.js", ".map", ".svg", ".png", ".jpg", ".ico", ".woff", ".woff2",
+    ];
+    if minified_or_asset.iter().any(|ext| name.ends_with(ext)) {
+        return -9999;
+    }
+
+    // Minified code heuristic: patch contains lines > 400 chars
+    if patch.lines().any(|l| l.len() > 400) {
+        return -9999;
+    }
+
     let combined = format!("{} {}", name, patch);
 
     let mut score: i32 = 0;
@@ -396,9 +418,13 @@ fn filter_findings(payload: &str) -> String {
             continue;
         }
 
-        // 2. Suppression filter (developer learnings).
+        // 2. Suppression filter (developer learnings & repo-wide invariants).
         if suppressed.iter().any(|(sf, kw)| {
-            sf == &f.file && (f.header.contains(kw) || f.content.contains(kw))
+            let matches_file = sf == "*" || sf.is_empty() || sf == &f.file || f.file.ends_with(sf);
+            let kw_lower = kw.to_ascii_lowercase();
+            let matches_kw = f.header.to_ascii_lowercase().contains(&kw_lower)
+                || f.content.to_ascii_lowercase().contains(&kw_lower);
+            matches_file && matches_kw
         }) {
             continue;
         }

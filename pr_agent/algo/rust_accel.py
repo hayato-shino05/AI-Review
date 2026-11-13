@@ -246,7 +246,7 @@ def _py_filter_findings(
         # 2. Suppression filter.
         if (fname, header) in supp or (fname, content) in supp:
             continue
-        if any(sf == fname and (kw in header or kw in content) for sf, kw in supp):
+        if any((sf == "*" or sf == fname or fname.endswith(sf)) and (kw.lower() in header.lower() or kw.lower() in content.lower()) for sf, kw in supp):
             continue
 
         # 3. Noise / profile filter.
@@ -350,6 +350,39 @@ def extract_defs_fast(patch: str) -> str:
         lib.shino_free_str(ptr)
 
 
+def _get_active_suppressions() -> List[tuple]:
+    """Load active false-positive suppressions and repository invariants from repo_memory."""
+    try:
+        from pathlib import Path
+        import json
+        memory_base = Path("/opt/AI-Review/repo_memory" if Path("/opt/AI-Review").exists() else "/opt/devbox/opt/AI-Review/repo_memory")
+        if not memory_base.exists():
+            return []
+        items = []
+        for jf in memory_base.glob("*/feedback.jsonl"):
+            try:
+                with open(jf, "r", encoding="utf-8") as f:
+                    for line in f:
+                        line = line.strip()
+                        if not line:
+                            continue
+                        data = json.loads(line)
+                        val = data.get("validation", {})
+                        verdict = val.get("verdict") or data.get("verdict")
+                        if verdict in ("VALID", "PARTIALLY_VALID", "FALSE_POSITIVE"):
+                            f_name = data.get("finding", "")
+                            inv = data.get("invariant", "")
+                            if f_name:
+                                items.append(("*", f_name))
+                            if inv:
+                                items.append(("*", inv))
+            except Exception:
+                pass
+        return items
+    except Exception:
+        return []
+
+
 def filter_findings_fast(
     findings: List[dict],
     diff_files: Sequence,
@@ -369,9 +402,11 @@ def filter_findings_fast(
     unavailable. The returned char* buffer from Rust is freed via
     shino_free_str inside try/finally.
     """
+    all_suppressed = list(suppressed or []) + _get_active_suppressions()
+
     lib = _load_lib()
     if lib is None:
-        return _py_filter_findings(findings, diff_files, suppressed, profile)
+        return _py_filter_findings(findings, diff_files, all_suppressed, profile)
 
     US = "\u001f"
     lines: List[str] = [f"P{US}{profile}"]
@@ -385,7 +420,7 @@ def filter_findings_fast(
             if len(parts) >= 3:
                 lines.append(f"H{US}{h}")
 
-    for pair in suppressed or []:
+    for pair in all_suppressed:
         if len(pair) >= 2:
             lines.append(f"S{US}{pair[0]}{US}{pair[1]}")
 
