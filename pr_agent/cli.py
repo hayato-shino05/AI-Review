@@ -54,6 +54,7 @@ def _cli_settings_scope():
     for cache_key in _CLI_CONTEXT_CACHES:
         scope_data.pop(cache_key, None)
 
+    scope_data["installation_id"] = get_settings().github.installation_id if get_settings().github.deployment_type == "app" else None
     cm = request_cycle_context(scope_data)
     cm.__enter__()
     try:

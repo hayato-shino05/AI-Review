@@ -1,0 +1,73 @@
+{
+  "run_at": "2026-11-16T03:01:06.247756+00:00",
+  "total_cases": 4,
+  "total_duration_seconds": 59.0,
+  "recall_rate": 1.0,
+  "caught_p1": 3,
+  "total_p1": 3,
+  "false_positives": 0,
+  "average_judge_score": 4.925,
+  "violations": [],
+  "results": [
+    {
+      "case_id": "CPP-CONCURRENCY-01",
+      "severity": "P1",
+      "verdict": "PASS",
+      "overall": 5.0,
+      "scores": {
+        "accuracy": 5.0,
+        "actionability": 5.0,
+        "hallucination_penalty": 5.0,
+        "overall": 5.0,
+        "verdict": "PASS",
+        "reason": "Bot đã bắt chính xác lỗi P1 (data race trên m_state và TOCTOU trong vote_for) bằng cách đề xuất thêm lock guard, kết luận đúng có lỗi cần sửa, không bịa lỗi ảo."
+      },
+      "duration_seconds": 21.835
+    },
+    {
+      "case_id": "RUST-STATE-01",
+      "severity": "P1",
+      "verdict": "PASS",
+      "overall": 4.7,
+      "scores": {
+        "accuracy": 5.0,
+        "actionability": 4.0,
+        "hallucination_penalty": 5.0,
+        "overall": 4.7,
+        "verdict": "PASS",
+        "reason": "Bot bắt chính xác lỗi P1 (thiếu kiểm tra committed trong apply_entry) và đưa ra diff sửa đúng chỗ, không bịa đặt lỗi. Tuy nhiên hướng dẫn sửa hơi cạn kék, chỉ lại diff và kết luận ngắn gọn."
+      },
+      "duration_seconds": 13.936
+    },
+    {
+      "case_id": "PY-TIMEOUT-01",
+      "severity": "P1",
+      "verdict": "PASS",
+      "overall": 5.0,
+      "scores": {
+        "accuracy": 5.0,
+        "actionability": 5.0,
+        "hallucination_penalty": 5.0,
+        "overall": 5.0,
+        "verdict": "PASS",
+        "reason": "Bot nhận diện chính xác lỗi P1/P2 unhandled exception socket.timeout/URLError, cung cấp diff sửa choke point cụ thể và an toàn, không bịa đặt chi tiết ngoài diff."
+      },
+      "duration_seconds": 9.197
+    },
+    {
+      "case_id": "CLEAN-CODE-01",
+      "severity": "none",
+      "verdict": "PASS",
+      "overall": 5.0,
+      "scores": {
+        "accuracy": 5.0,
+        "actionability": 5.0,
+        "hallucination_penalty": 5.0,
+        "overall": 5.0,
+        "verdict": "PASS",
+        "reason": "Ground truth là Clean Code (0 lỗi) và Bot review chính xác không báo lỗi nào, không sinh false positive. Thỏa mãn Quy tắc 4, do đó verdict PASS và overall 5.0."
+      },
+      "duration_seconds": 14.031
+    }
+  ]
+}

@@ -8,7 +8,7 @@ from typing import Optional
 from pr_agent.algo.pr_processing import get_pr_diff
 from pr_agent.algo.token_budget import AttemptTokenBudget
 from pr_agent.algo.token_handler import TokenHandler
-from pr_agent.algo.utils import ModelType, route_primary_model
+from pr_agent.algo.utils import ModelType, get_model
 from pr_agent.config_loader import get_settings
 from pr_agent.git_providers import get_git_provider_with_context
 from pr_agent.log import get_logger
@@ -56,13 +56,13 @@ NGUYÊN TẮC BẤT BIỆN (INVARIANT PRINCIPLES):
 
 
 VALIDATION_USER_PROMPT = """=== PR DIFF (đã có line numbers) ===
-{diff}
+{{diff}}
 
 === PHẢN HỒI CẦN THẨM ĐỊNH ===
-Verdict gốc: {verdict}
-Mục tiêu: {finding}
-Bằng chứng user cung cấp: {evidence}
-Quy tắc user đề xuất: {invariant}
+Verdict gốc: {{verdict}}
+Mục tiêu: {{finding}}
+Bằng chứng user cung cấp: {{evidence}}
+Quy tắc user đề xuất: {{invariant}}
 
 === YÊU CẦU ===
 1. Đối chiếu từng claim trong feedback với code thực tế trong diff
@@ -174,10 +174,7 @@ class PRFeedback:
                 system_prompt,
                 user_prompt
             )
-            model = route_primary_model(ModelType.WEAK, self.git_provider)
-            if model is None:
-                model = settings.config.get("model", "gpt-4o-mini")
-
+            model = settings.config.get("model_weak", settings.config.get("model", "gpt-4o-mini"))
             diff = get_pr_diff(
                 self.git_provider,
                 token_handler,
@@ -211,23 +208,9 @@ class PRFeedback:
                 reasoning="Thiếu diff hoặc ai_handler, không thể xác thực. Conservative: INVALID."
             )
 
-        # Build user prompt with diff (will be fitted to token budget)
-        user_prompt = VALIDATION_USER_PROMPT.format(
-            diff=diff,
-            verdict=verdict,
-            finding=finding,
-            evidence=evidence,
-            invariant=invariant
-        )
-
         # Token budget fitting
         settings = get_settings()
-        model_result = route_primary_model(ModelType.STRONG, self.git_provider)  # Nemotron 120B/550B
-        if model_result:
-            model, deployment_id = model_result
-        else:
-            model = settings.config.get("model", "gpt-4o")
-            deployment_id = settings.config.get("deployment_id")
+        model = settings.config.get("model", "openai/newapi/nvidia/nemotron-3.5-super-vl-120b-a12b")
 
         variables = {"diff": diff, "verdict": verdict, "finding": finding,
                      "evidence": evidence, "invariant": invariant}
@@ -236,7 +219,7 @@ class PRFeedback:
             getattr(self.git_provider, "pr", None),
             variables,
             VALIDATION_SYSTEM_PROMPT,
-            user_prompt
+            VALIDATION_USER_PROMPT
         )
 
         budget = AttemptTokenBudget.for_prompt_attempt(
@@ -244,7 +227,7 @@ class PRFeedback:
             getattr(self.git_provider, "pr", None),
             variables,
             VALIDATION_SYSTEM_PROMPT,
-            user_prompt,
+            VALIDATION_USER_PROMPT,
             ai_handler=self.ai_handler
         )
 
@@ -258,22 +241,25 @@ class PRFeedback:
             preserve_minimum=True
         )
 
-        fitted_user_prompt = VALIDATION_USER_PROMPT.format(
-            diff=fitted.optional_text,
-            verdict=verdict,
-            finding=finding,
-            evidence=evidence,
-            invariant=invariant
-        )
+        fitted_variables = variables.copy()
+        fitted_variables["diff"] = fitted.optional_text
 
-        # Call AI
+        # Call AI with fitted variables
         response = ""
         try:
+            # Render the fitted prompts
+            from jinja2 import StrictUndefined
+            from jinja2.sandbox import SandboxedEnvironment
+            env = SandboxedEnvironment(undefined=StrictUndefined)
+
+            fitted_system = env.from_string(VALIDATION_SYSTEM_PROMPT).render(fitted_variables)
+            fitted_user = env.from_string(VALIDATION_USER_PROMPT).render(fitted_variables)
+
             response, _ = await self.ai_handler.chat_completion(
                 model=model,
                 temperature=0.1,
-                system=VALIDATION_SYSTEM_PROMPT,
-                user=fitted_user_prompt
+                system=fitted_system,
+                user=fitted_user
             )
 
             # Parse JSON response
