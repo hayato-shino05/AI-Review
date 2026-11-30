@@ -8,7 +8,10 @@ from dataclasses import dataclass, replace
 
 import openai
 
+from pr_agent.algo.chunk_context import semantic_file_order
+from pr_agent.algo.diff_redaction import redact_secrets_with_count
 from pr_agent.algo.git_patch_processing import (
+    count_patch_lines,
     decouple_and_convert_to_hunks_with_lines_numbers,
     extend_patch,
     handle_patch_deletions,
@@ -31,7 +34,7 @@ from pr_agent.algo.types import EDIT_TYPE
 from pr_agent.algo.utils import ModelType, get_model
 from pr_agent.config_loader import get_settings, get_verbosity_level
 try:
-    from rust_accel import risk_priority_sort as _rust_risk_priority_sort
+    from pr_agent.algo.rust_accel import risk_priority_sort as _rust_risk_priority_sort
 except Exception:
     _rust_risk_priority_sort = None
 from pr_agent.git_providers.git_provider import GitProvider
@@ -201,6 +204,26 @@ class PreparedPRDiff:
     add_line_numbers_to_hunks: bool = False
     token_handler: TokenHandler | None = None
     attempt_budget: AttemptTokenBudget | None = None
+
+
+def _redact_patch_for_prompt(text: str) -> str:
+    """Strip credential-shaped content before diff text reaches the model.
+
+    Line-count preserving, so hunk markers and line numbers stay valid. Enabled
+    by default; opt out with ``[config] enable_diff_secret_redaction = false``.
+    """
+    if not text:
+        return text
+    try:
+        enabled = bool(get_settings().config.get("enable_diff_secret_redaction", True))
+    except Exception:
+        enabled = True
+    if not enabled:
+        return text
+    redacted, count = redact_secrets_with_count(text)
+    if count:
+        get_logger().info(f"Redacted {count} secret(s) from prompt-bound diff text")
+    return redacted
 
 
 def cap_and_log_extra_lines(value, direction) -> int:
@@ -591,6 +614,7 @@ def _get_pr_multi_diffs_from_prepared(prepared_diff: PreparedPRDiff,
         file = (prepared_diff.files_by_name or {}).get(filename)
         if file and file.ai_file_summary and get_settings().get("config.enable_ai_metadata", False):
             patch = add_ai_summary_top_patch(file, patch)
+            patch = _redact_patch_for_prompt(patch)
             tokens = token_handler.count_tokens(patch)
         file_dict[filename] = {**data, "patch": patch, "tokens": tokens}
 
@@ -675,6 +699,7 @@ def pr_generate_extended_diff(pr_languages: list,
             if file.ai_file_summary and get_settings().get("config.enable_ai_metadata", False):
                 full_extended_patch = add_ai_summary_top_patch(file, full_extended_patch)
 
+            full_extended_patch = _redact_patch_for_prompt(full_extended_patch)
             patches_extended.append(full_extended_patch)
             rendered_files.append(file)
 
@@ -741,6 +766,7 @@ def pr_generate_compressed_diff(top_langs: list, token_handler: TokenHandler,
         # if file.ai_file_summary and get_settings().config.get('config.is_auto_command', False):
         #     patch = add_ai_summary_top_patch(file, patch)
 
+        patch = _redact_patch_for_prompt(patch)
         new_patch_tokens = token_handler.count_tokens(patch)
         file_dict[file.filename] = {'patch': patch, 'tokens': new_patch_tokens, 'edit_type': file.edit_type}
 
@@ -984,22 +1010,34 @@ def _get_all_deployments(all_models: list[str]) -> list[str]:
 _RISK_KEYWORDS = ("auth", "security", "crypto", "token", "sql", "migration", "api", "route", "handler", "service", "db")
 
 
-def _risk_priority_key(file):
-    """Return (risk_score, filename) for risk-based file ordering.
+def _changed_line_count(file) -> int:
+    """Added+removed patch lines; a cheap signal-density proxy for review priority."""
+    patch = getattr(file, "patch", "") or ""
+    if not isinstance(patch, str):
+        return 0
+    added, deleted = count_patch_lines(patch)
+    return added + deleted
 
-    Higher risk_score => higher priority. Falls back to a pure-Python keyword
-    match when `rust_accel` is unavailable.
+
+def _risk_priority_key(file):
+    """Return (risk_score, changed_lines, filename) for risk-based file ordering.
+
+    Higher risk_score => higher priority; changed-line count is the secondary
+    signal (denser diffs carry more review surface), filename breaks ties
+    deterministically. Falls back to a pure-Python keyword match when
+    `rust_accel` is unavailable.
     """
     name = getattr(file, "filename", "") or ""
     name_l = name.lower()
     score = sum(1 for kw in _RISK_KEYWORDS if kw in name_l)
-    return (score, name)
+    return (score, _changed_line_count(file), name)
 
 
 def risk_priority_sort(files):
     """Sort files so high-risk ones come first, using rust_accel when available.
 
-    Returns a new list sorted by descending risk score then filename ascending.
+    Returns a new list sorted by descending risk score, then descending changed-line
+    count, then filename.
     """
     if _rust_risk_priority_sort is not None:
         try:
@@ -1142,6 +1180,10 @@ def get_pr_multi_diffs(git_provider: GitProvider,
     # chunks (bounded by max_calls) always contain the most important files.
     if get_settings().pr_reviewer.get("enable_large_pr_chunking", False):
         sorted_files = risk_priority_sort(sorted_files)
+        # Opt-in: keep import-linked and test/impl-related files contiguous so
+        # the additive packer is more likely to place them in the same chunk.
+        if get_settings().pr_reviewer.get("semantic_chunking", False):
+            sorted_files = semantic_file_order(sorted_files)
 
     # Build the same transformed file dictionary used by the prepared path, preserving the
     # descending token order established above. The shared packer then owns chunk boundaries,
@@ -1179,6 +1221,7 @@ def get_pr_multi_diffs(git_provider: GitProvider,
         # add AI-summary metadata to the patch
         if file.ai_file_summary and get_settings().get("config.enable_ai_metadata", False):
             patch = add_ai_summary_top_patch(file, patch)
+        patch = _redact_patch_for_prompt(patch)
         new_patch_tokens = token_handler.count_tokens(patch)
         file_dict[file.filename] = {
             'patch': patch,

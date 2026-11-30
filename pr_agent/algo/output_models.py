@@ -21,6 +21,34 @@ class KeyIssuesComponentLink(BaseModel):
     issue_content: str
     start_line: int
     end_line: int
+    # Optional calibrated confidence (0.0-1.0) the review model assigns to the
+    # finding. The finding verifier may overwrite/augment it; absent or
+    # unparseable values stay None and never gate the finding out.
+    confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+
+    @field_validator("confidence", mode="before")
+    @classmethod
+    def _coerce_confidence(cls, value):
+        if value is None or isinstance(value, bool):
+            return None
+        if isinstance(value, (int, float)):
+            number = float(value)
+        elif isinstance(value, str):
+            text = value.strip()
+            if not text:
+                return None
+            try:
+                number = float(text.rstrip("%"))
+            except ValueError:
+                return None
+            # Accept "NN%" and whole-number percentages as 0-1.
+            if text.endswith("%") or (number > 1.0 and number == int(number) and number <= 100.0):
+                number /= 100.0
+        else:
+            return None
+        # Out-of-range values degrade to None rather than failing the whole
+        # finding's schema validation — confidence must never block a review.
+        return number if 0.0 <= number <= 1.0 else None
 
 
 class TodoSection(BaseModel):

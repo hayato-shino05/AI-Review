@@ -11,8 +11,8 @@ import requests
 
 ROUTER_URL = "http://127.0.0.1:20128/v1/chat/completions"
 ROUTER_KEY = "sk-dc042321c94f2e3e-3nvxhz-8f0ac825"
-PRIMARY_MODEL = "newapi/nvidia/nemotron-3.5-super-vl-120b-a12b"
-FALLBACK_MODEL = "openai/openrouter/nvidia/nemotron-3.5-super-vl:free"
+PRIMARY_MODEL = "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free"
+FALLBACK_MODEL = "openrouter/baidu/ernie-5.5-flash-preview:free"
 TIMEOUT_SECONDS = 45
 
 _JUDGE_PROMPT = """Bạn là Trưởng ban Thẩm định Chất lượng AI Review (Lead Evaluation Judge).
@@ -93,7 +93,7 @@ def judge(ground_truth: str, review_output: str, model: str = PRIMARY_MODEL) -> 
     last_error: str = ""
     candidates = (
         model,
-        "openai/openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+        "openrouter/nvidia/nemotron-3.5-super-vl:free",
         FALLBACK_MODEL if model == PRIMARY_MODEL else PRIMARY_MODEL,
     )
     for candidate in candidates:
@@ -102,7 +102,11 @@ def judge(ground_truth: str, review_output: str, model: str = PRIMARY_MODEL) -> 
             payload["model"] = candidate
             resp = requests.post(ROUTER_URL, json=payload, headers=headers, timeout=TIMEOUT_SECONDS)
             resp.raise_for_status()
-            data = resp.json()
+            try:
+                data = resp.json()
+            except ValueError:
+                # Gateway có thể nối "data: [DONE]" sau JSON body; parse object đầu tiên.
+                data, _ = json.JSONDecoder().raw_decode(resp.text.lstrip())
             content = data["choices"][0]["message"]["content"]
             result = _extract_json(content)
             # Chuẩn hóa kiểu dữ liệu

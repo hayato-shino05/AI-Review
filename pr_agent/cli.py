@@ -1,8 +1,11 @@
 import argparse
 import asyncio
 import copy
+import json
 import os
+import re
 import sys
+import time
 from contextlib import contextmanager
 
 from starlette_context import context, request_cycle_context
@@ -178,6 +181,232 @@ def set_parser():
     return parser
 
 
+_CI_GATE_MODES = ("off", "findings", "strict")
+_CI_GATE_REVIEW_COMMANDS = frozenset({"review", "review_pr"})
+# Severity markers that mark a finding as non-actionable noise. Anything else
+# (including unmarked findings) counts as actionable. The bracketed triage
+# labels ([Informational], [Already-Addressed], [False-Positive]) are emitted
+# by confidence-gated demotion and triage passes, so they are noise too.
+_CI_GATE_LOW_SEVERITY_RE = re.compile(
+    r"\[(nit|question|p3|informational|already[- ]addressed|false[- ]positive)\]"
+    r"|\bseverity\s*[:=]\s*(nit|question|p3|informational|already[- ]addressed|false[- ]positive)\b",
+    re.IGNORECASE)
+_CI_GATE_LOW_SEVERITY_VALUES = frozenset({
+    "nit", "question", "p3", "informational",
+    "already-addressed", "already addressed", "false-positive", "false positive",
+})
+# Triage labels emitted only by the confidence-demotion/triage passes; unlike
+# [nit]/[p3] they essentially never appear in reviewed code, so they are safe
+# markers for the markdown (best-effort) gate path.
+_CI_GATE_TRIAGE_LABEL_RE = re.compile(
+    r"\[(informational|already[- ]addressed|false[- ]positive)\]", re.IGNORECASE)
+_CI_GATE_BLOCKING_RE = re.compile(
+    r"\[(p0|blocking)\]|\bseverity\s*[:=]\s*(p0|blocking)\b", re.IGNORECASE)
+
+
+def _ci_gate_mode() -> str:
+    """Resolve the CI gate mode: SHINO_REVIEW_CI_GATE env, then config.ci_gate."""
+    raw = os.environ.get("SHINO_REVIEW_CI_GATE")
+    if raw is None or not raw.strip():
+        try:
+            raw = get_settings().config.get("ci_gate", None)
+        except Exception:
+            raw = None
+    mode = str(raw or "off").strip().lower()
+    if mode not in _CI_GATE_MODES:
+        if mode != "off":
+            get_logger().warning(f"Ignoring invalid CI gate mode {raw!r}; expected one of {_CI_GATE_MODES}")
+        return "off"
+    return mode
+
+
+def _ci_gate_score_floor() -> int:
+    """Score floor for hard-fail: SHINO_REVIEW_SCORE_FLOOR env, then config.ci_score_floor."""
+    raw = os.environ.get("SHINO_REVIEW_SCORE_FLOOR")
+    if raw is None or not raw.strip():
+        try:
+            raw = get_settings().config.get("ci_score_floor", None)
+        except Exception:
+            raw = None
+    try:
+        return max(0, min(100, int(str(raw if raw is not None else 50).strip())))
+    except (TypeError, ValueError):
+        get_logger().warning(f"Ignoring invalid CI score floor {raw!r}; using 50")
+        return 50
+
+
+def _ci_gate_issue_text(issue: dict) -> str:
+    return " ".join(
+        str(issue.get(field) or "")
+        for field in ("severity", "issue_header", "issue_content")
+    )
+
+
+def _ci_gate_review_signals(review: dict, strict: bool) -> tuple[bool, bool]:
+    """Return (has_actionable_findings, hard_fail) for a structured review dict."""
+    review = review.get("review") if isinstance(review.get("review"), dict) else review
+    if not isinstance(review, dict):
+        return False, False
+
+    merge_recommendation = str(review.get("merge_recommendation") or "").strip().lower()
+    risk_level = str(review.get("risk_level") or "").strip().lower()
+    score = review.get("score")
+    try:
+        score = int(score) if score is not None else None
+    except (TypeError, ValueError):
+        score = None
+
+    issues = review.get("key_issues_to_review")
+    issues = [i for i in issues if isinstance(i, dict)] if isinstance(issues, list) else []
+
+    has_blocking = False
+    has_actionable = False
+    for issue in issues:
+        text = _ci_gate_issue_text(issue)
+        severity = str(issue.get("severity") or "").strip().lower()
+        low_noise = (
+            severity in _CI_GATE_LOW_SEVERITY_VALUES
+            or (not severity and bool(_CI_GATE_LOW_SEVERITY_RE.search(text)))
+        )
+        if _CI_GATE_BLOCKING_RE.search(text) or severity in ("p0", "blocking"):
+            has_blocking = True
+        if not low_noise or strict:
+            has_actionable = True
+
+    hard_fail = (
+        merge_recommendation == "changes_required"
+        or has_blocking
+        or (score is not None and score < _ci_gate_score_floor())
+        or (strict and (merge_recommendation == "needs_review" or risk_level == "high"))
+    )
+    return has_actionable or hard_fail, hard_fail
+
+
+def _ci_gate_markdown_signals(markdown: str, strict: bool) -> tuple[bool, bool]:
+    """Best-effort severity scan of rendered review markdown; fails safe to clean."""
+    if not markdown:
+        return False, False
+    if "no major issues detected" in markdown.lower():
+        return False, False
+
+    hard_fail = bool(
+        re.search(r"merge recommendation\D{0,40}changes required", markdown, re.IGNORECASE)
+        # Benchmark badges are camo URLs, so severity is only visible via the
+        # <img alt="..."> attribute: BLOCKING/P0/P1 are hard fails.
+        or re.search(r'alt="(?:BLOCKING|P0|P1)"|badges/p0\.svg', markdown, re.IGNORECASE)
+        or _CI_GATE_BLOCKING_RE.search(markdown)
+    )
+    if strict and re.search(r"merge recommendation\D{0,40}needs review", markdown, re.IGNORECASE):
+        hard_fail = True
+
+    # Score scale normalization: benchmark markdown emits "Confidence Score: N/5"
+    # on a 1-5 scale while the floor is 0-100, so an explicit "N/M" (or "N out of
+    # M") fraction is normalized to 0-100. A bare number is already 0-100.
+    score_match = re.search(
+        r"score\D{0,20}(\d{1,3})(?:\s*(?:/|out of)\s*(\d{1,3}))?", markdown, re.IGNORECASE)
+    if score_match:
+        score_value = int(score_match.group(1))
+        denominator = int(score_match.group(2)) if score_match.group(2) else 0
+        if denominator > 0:
+            score_value = round(score_value * 100 / denominator)
+        if score_value < _ci_gate_score_floor():
+            hard_fail = True
+
+    has_important = bool(re.search(r'alt="IMPORTANT"', markdown, re.IGNORECASE))
+    has_low_noise_only = bool(
+        re.search(r'alt="(NIT|QUESTION|INFORMATIONAL)"', markdown, re.IGNORECASE)
+        # Triage labels such as [Informational]/[Already-Addressed]/[False-Positive]
+        # mark demoted findings; count them as low-noise unless an IMPORTANT badge
+        # or a blocking/P0/P1 marker shows real findings are present.
+        or (_CI_GATE_TRIAGE_LABEL_RE.search(markdown)
+            and not re.search(r'alt="(?:P0|P1|BLOCKING)"|\[(?:p0|p1|blocking|important)\]',
+                              markdown, re.IGNORECASE))
+    ) and not has_important
+    has_findings = bool(
+        has_important
+        or ("recommended focus areas for review" in markdown.lower() and not has_low_noise_only)
+        or (strict and has_low_noise_only)
+        or (strict and _CI_GATE_LOW_SEVERITY_RE.search(markdown))
+    )
+    return has_findings or hard_fail, hard_fail
+
+
+def compute_review_exit_code(review: dict | None, markdown: str | None, mode: str | None = None) -> int:
+    """Map a review result to a CI exit code.
+
+    0 = pass/clean/uncertain, 2 = actionable findings, 8 = hard fail.
+    Uncertainty (no structured data and no markdown) always returns 0.
+    """
+    mode = mode or _ci_gate_mode()
+    if mode == "off":
+        return 0
+    strict = mode == "strict"
+
+    actionable = hard_fail = False
+    if isinstance(review, dict) and review:
+        actionable, hard_fail = _ci_gate_review_signals(review, strict)
+    elif markdown:
+        actionable, hard_fail = _ci_gate_markdown_signals(markdown, strict)
+    # Neither source available -> uncertain -> fail safe to 0.
+
+    if hard_fail:
+        return 8
+    if actionable:
+        return 2
+    return 0
+
+
+# Tolerance for filesystem mtime granularity when deciding whether a gate
+# artifact was written by the current run.
+_CI_GATE_ARTIFACT_TOLERANCE_SECONDS = 1.0
+
+
+def _load_review_gate_inputs(args, run_started_at: float | None = None) -> tuple[dict | None, str | None]:
+    """Best-effort load of the structured review (--json-output) and markdown (--output).
+
+    When ``run_started_at`` (``time.time()`` captured before the review ran) is
+    given, artifacts whose mtime predates the run are treated as missing: a
+    crashed earlier run can leave files at the same paths, and the gate must
+    not judge this run by a previous review's output.
+    """
+    def _is_fresh(path: str) -> bool:
+        if run_started_at is None:
+            return True
+        try:
+            return os.path.getmtime(path) >= run_started_at - _CI_GATE_ARTIFACT_TOLERANCE_SECONDS
+        except OSError:
+            return False
+
+    review = None
+    json_path = getattr(args, "json_output", None)
+    if json_path:
+        if not _is_fresh(json_path):
+            get_logger().info(
+                f"CI gate: ignoring stale review JSON at {json_path} (mtime predates this run)")
+        else:
+            try:
+                with open(json_path, encoding="utf-8") as fh:
+                    data = json.load(fh)
+                if isinstance(data, dict):
+                    review = data
+            except (OSError, ValueError) as e:
+                get_logger().warning(f"CI gate: could not read review JSON at {json_path}: {e}")
+
+    markdown = None
+    output_path = getattr(args, "output", None)
+    if output_path:
+        if not _is_fresh(output_path):
+            get_logger().info(
+                f"CI gate: ignoring stale review markdown at {output_path} (mtime predates this run)")
+        else:
+            try:
+                with open(output_path, encoding="utf-8") as fh:
+                    markdown = fh.read()
+            except OSError as e:
+                get_logger().warning(f"CI gate: could not read review markdown at {output_path}: {e}")
+    return review, markdown
+
+
 def run_command(pr_url, command):
     # Preparing the command
     command_args = parse_command(command.lstrip('/'))
@@ -202,6 +431,10 @@ def run(inargs=None, args=None):
             get_settings().set("CONFIG.CLI_MODE", True)
             return asyncio.run(run_doctor_checks())
     diff_content = None
+    # Wall-clock start of this invocation; gate artifacts must be written after
+    # this point or they are stale leftovers from a previous (possibly crashed)
+    # run reusing the same --output/--json-output paths.
+    run_started_at = time.time()
     if diff_mode:
         if args.diff_file:
             try:
@@ -278,6 +511,19 @@ def run(inargs=None, args=None):
             if result is not False and recorded_failure:
                 get_logger().warning("Tool reported success but recorded a failure; exiting with an error")
             return 1
+
+        # CI severity gate (SHINO_REVIEW_CI_GATE=off|findings|strict, default off).
+        # Runs only for review commands and never masks the tool-failure exit above.
+        command_name = args.command.lower().lstrip("/")
+        if command_name in _CI_GATE_REVIEW_COMMANDS:
+            gate_mode = _ci_gate_mode()
+            if gate_mode != "off":
+                review_data, review_markdown = _load_review_gate_inputs(args, run_started_at)
+                exit_code = compute_review_exit_code(review_data, review_markdown, gate_mode)
+                if exit_code:
+                    get_logger().info(f"CI review gate ({gate_mode}) exiting with code {exit_code}")
+                return exit_code
+        return 0
 
 
 if __name__ == '__main__':

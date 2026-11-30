@@ -1,0 +1,24 @@
+{
+  "suite": "ai-review-structure-wiring",
+  "description": "Upgrade wiring regression gate: every consumer file must still reference at least one of the wave-2 modules (diff_redaction / finding_verifier / fuzzy_dedup / redact_secrets). If a refactor drops the import, the corresponding file fails this invariant.",
+  "layer": "structural",
+  "owner": "ai-review-maintainer",
+  "lastReviewedAt": "2026-11-26",
+  "targets": {
+    "files": [
+      "pr_agent/algo/pr_processing.py",
+      "pr_agent/tools/pr_reviewer.py",
+      "pr_agent/algo/inline_comment_dedup.py",
+      "pr_agent/algo/review_finding_state.py"
+    ]
+  },
+  "invariants": [
+    {
+      "id": "upgrade_module_referenced",
+      "type": "regex_match",
+      "pattern": "diff_redaction|finding_verifier|fuzzy_dedup|redact_secrets",
+      "description": "File still wires in at least one upgrade module (redaction, verifier, or fuzzy dedup)"
+    }
+  ],
+  "canary": "evals-canary-dfb39a43410e8561"
+}

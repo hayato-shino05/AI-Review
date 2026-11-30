@@ -1,0 +1,44 @@
+{
+  "suite": "ai-review-structure-diff-redaction",
+  "description": "pr_agent/algo/diff_redaction.py must keep prompt-bound secret redaction: provider key prefixes (sk-ant-, ghp_, AKIA, ...), quoted/unquoted secret-key assignments, Bearer tokens, line-count preservation, and the [REDACTED] marker.",
+  "layer": "structural",
+  "owner": "ai-review-maintainer",
+  "lastReviewedAt": "2026-11-26",
+  "targets": {
+    "files": ["pr_agent/algo/diff_redaction.py"]
+  },
+  "invariants": [
+    {
+      "id": "redaction_marker_constant",
+      "type": "regex_match",
+      "pattern": "REDACTED\\s*=",
+      "description": "REDACTED replacement marker constant exists"
+    },
+    {
+      "id": "provider_key_prefixes",
+      "type": "regex_match",
+      "pattern": "sk-ant-|ghp_|AKIA",
+      "description": "Provider key-prefix patterns (anthropic/openai, github PAT, AWS) are present"
+    },
+    {
+      "id": "secret_key_assignment_pattern",
+      "type": "regex_match",
+      "pattern": "api\\[_-\\]\\?key|_SECRET_KEY",
+      "description": "Secret-shaped key name pattern (password/token/api_key/...) is present"
+    },
+    {
+      "id": "bearer_token_pattern",
+      "type": "regex_match",
+      "pattern": "Bearer",
+      "description": "Bearer-token redaction pattern is present"
+    },
+    {
+      "id": "line_preserving_contract",
+      "type": "regex_match",
+      "pattern": "line[- ]count preserving|one output line",
+      "flags": "i",
+      "description": "Line-count-preserving contract (hunk headers stay valid) is documented"
+    }
+  ],
+  "canary": "evals-canary-c28f592281a9dfa0"
+}

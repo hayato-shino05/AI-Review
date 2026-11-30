@@ -1,9 +1,12 @@
 from pr_agent.servers.review_upgrade import apply_review_upgrade, preprocess_bot_comment, detect_language
-import re
+import asyncio
 import copy
+import hmac
 import os
+import re
 import time
 import uuid
+from contextlib import asynccontextmanager
 from typing import Any
 
 import uvicorn
@@ -55,6 +58,57 @@ _completed_webhook_deliveries = DefaultDictWithTimeout(
     ttl=_WEBHOOK_DELIVERY_TTL,
     update_key_time_on_get=False,
 )
+
+# Per-PR serialization for review-triggering events. push_trigger_slot only
+# covers `synchronize`; opened/reopened/ready_for_review, `/review` comments
+# and submitted reviews had no lock, so two overlapping reviews of the same
+# PR raced on state-marker read-modify-write and inline-comment dedup
+# (last-writer-wins could resurrect resolved findings or duplicate comments).
+# Entries are reference-counted and removed once no coroutine holds or waits
+# on them, so the registry cannot grow without bound or deadlock: the lock is
+# always released in a finally block.
+_pr_review_locks: dict[str, dict[str, Any]] = {}
+_PR_REVIEW_LOCK_MAX = 512
+
+
+def _pr_lock_key(body: dict[str, Any], event: str) -> str:
+    """Stable key identifying the PR a webhook event targets ("" when none)."""
+    pr_url = ""
+    if event == "issue_comment":
+        pr_url = (body.get("comment") or {}).get("pull_request_url") or ""
+        if not pr_url:
+            pr_url = ((body.get("issue") or {}).get("pull_request") or {}).get("url") or ""
+    else:
+        pr_url = (body.get("pull_request") or {}).get("url") or ""
+    if not pr_url:
+        return ""
+    repo = (body.get("repository") or {}).get("full_name") or ""
+    return f"{repo}|{pr_url}" if repo else pr_url
+
+
+@asynccontextmanager
+async def _pr_review_lock(key: str):
+    """Serialize review dispatch for one PR; a no-op for non-PR events."""
+    if not key:
+        yield
+        return
+    entry = _pr_review_locks.get(key)
+    if entry is None:
+        if len(_pr_review_locks) >= _PR_REVIEW_LOCK_MAX:
+            # Evict only idle entries (no holder, no waiter) before growing
+            # past the cap; a held lock is never evicted.
+            for stale in [k for k, e in _pr_review_locks.items() if e["refs"] == 0]:
+                _pr_review_locks.pop(stale, None)
+        entry = {"lock": asyncio.Lock(), "refs": 0}
+        _pr_review_locks[key] = entry
+    entry["refs"] += 1
+    try:
+        async with entry["lock"]:
+            yield
+    finally:
+        entry["refs"] -= 1
+        if entry["refs"] == 0:
+            _pr_review_locks.pop(key, None)
 
 
 @router.post("/api/v1/github_webhooks")
@@ -457,20 +511,27 @@ async def handle_request(body: dict[str, Any], event: str, delivery_id: str | No
         get_logger().debug("No action found in request body, exiting handle_request")
         return {}
     settings = get_settings()
-    if not delivery_id or not settings.get("GITHUB_APP.WEBHOOK_DELIVERY_DEDUPLICATION", False):
-        await _dispatch_request(body, event, action)
-        return {}
-
-    async with push_trigger_slot(
-        f"github-webhook-delivery:{delivery_id}",
-        allow_backlog=False,
-        ttl=_WEBHOOK_DELIVERY_TTL,
-    ) as proceed:
-        if not proceed or _completed_webhook_deliveries[delivery_id] > time.monotonic():
+    # is_auto_command is per-request state, not process state: this server is
+    # long-lived, so a flag left True by an earlier auto command must never
+    # leak into a later manual /review or /answer (it would let the
+    # skip-unchanged gate silently drop the user's command). Auto-command
+    # dispatch re-sets the flag for its own request below.
+    settings.set("config.is_auto_command", False)
+    async with _pr_review_lock(_pr_lock_key(body, event)):
+        if not delivery_id or not settings.get("GITHUB_APP.WEBHOOK_DELIVERY_DEDUPLICATION", False):
+            await _dispatch_request(body, event, action)
             return {}
-        succeeded = await _dispatch_request(body, event, action)
-        if succeeded is not False:
-            _completed_webhook_deliveries[delivery_id] = time.monotonic() + _WEBHOOK_DELIVERY_TTL
+
+        async with push_trigger_slot(
+            f"github-webhook-delivery:{delivery_id}",
+            allow_backlog=False,
+            ttl=_WEBHOOK_DELIVERY_TTL,
+        ) as proceed:
+            if not proceed or _completed_webhook_deliveries[delivery_id] > time.monotonic():
+                return {}
+            succeeded = await _dispatch_request(body, event, action)
+            if succeeded is not False:
+                _completed_webhook_deliveries[delivery_id] = time.monotonic() + _WEBHOOK_DELIVERY_TTL
     return {}
 
 
@@ -516,6 +577,10 @@ async def _perform_auto_commands_github(commands_conf: str, agent: PRAgent, body
     if not commands:
         get_logger().info(f"No {commands_conf} configured, skipping auto commands")
         return
+    # Mark this request as automation-triggered for the duration of the auto
+    # commands only, then restore the previous value so the flag cannot leak
+    # into a later manual command handled by this process.
+    previous_is_auto_command = get_settings().get("config.is_auto_command", False)
     get_settings().set("config.is_auto_command", True)
     provider = _check_run_provider(api_url)
     try:
@@ -524,49 +589,92 @@ async def _perform_auto_commands_github(commands_conf: str, agent: PRAgent, body
         get_logger().warning(f"Cannot access the GitHub provider for cache reset, {api_url=}: {e}")
         command_provider = None
     succeeded = True
-    for command in commands:
-        check_run = None
-        command_succeeded = True
-        try:
-            reset_diff_cache = getattr(command_provider, "reset_diff_cache_for_command", None)
-            if callable(reset_diff_cache):
-                reset_diff_cache()
-            new_command = prepare_command(command)
-            get_logger().info(f"{commands_conf}. Performing auto command '{new_command}', for {api_url=}")
-            def notify_start(new_command=new_command):
-                nonlocal check_run
-                check_run = _start_auto_command_check_run(provider, new_command)
-            # Install a fresh collector so `command_failed()` below cannot read a verdict left
-            # behind by the previous command; the tool replaces it with its own on entry.
-            init_run_details()
-            result = await agent.handle_request(api_url, new_command, notify=notify_start)
-            if result is RequestOutcome.SKIPPED:
-                return RequestOutcome.SKIPPED
-            if result is False:
+    try:
+        for command in commands:
+            check_run = None
+            command_succeeded = True
+            try:
+                reset_diff_cache = getattr(command_provider, "reset_diff_cache_for_command", None)
+                if callable(reset_diff_cache):
+                    reset_diff_cache()
+                new_command = prepare_command(command)
+                get_logger().info(f"{commands_conf}. Performing auto command '{new_command}', for {api_url=}")
+                def notify_start(new_command=new_command):
+                    nonlocal check_run
+                    check_run = _start_auto_command_check_run(provider, new_command)
+                # Install a fresh collector so `command_failed()` below cannot read a verdict left
+                # behind by the previous command; the tool replaces it with its own on entry.
+                init_run_details()
+                result = await agent.handle_request(api_url, new_command, notify=notify_start)
+                if result is RequestOutcome.SKIPPED:
+                    return RequestOutcome.SKIPPED
+                if result is False:
+                    command_succeeded = False
+                elif command_failed():
+                    # `propagate_tool_errors` is false by default, so a tool that failed internally
+                    # still returns normally. Reporting that as success would put a green tick on a
+                    # pull request that never got its review.
+                    get_logger().warning(f"Command '{command}' reported success but recorded a failure")
+                    command_succeeded = False
+            except Exception as e:
                 command_succeeded = False
-            elif command_failed():
-                # `propagate_tool_errors` is false by default, so a tool that failed internally
-                # still returns normally. Reporting that as success would put a green tick on a
-                # pull request that never got its review.
-                get_logger().warning(f"Command '{command}' reported success but recorded a failure")
-                command_succeeded = False
-        except Exception as e:
-            command_succeeded = False
-            get_logger().error(f"Failed to perform command {command}: {e}")
-        _finish_auto_command_check_run(provider, check_run, command, command_succeeded)
-        succeeded = succeeded and command_succeeded
-    return succeeded
+                get_logger().error(f"Failed to perform command {command}: {e}")
+            _finish_auto_command_check_run(provider, check_run, command, command_succeeded)
+            succeeded = succeeded and command_succeeded
+        return succeeded
+    finally:
+        get_settings().set("config.is_auto_command", previous_is_auto_command)
 
 
 from fastapi.responses import HTMLResponse
+from starlette.responses import RedirectResponse
+
 
 @router.get("/")
 async def root():
     return {"status": "ok"}
 
-@router.get("/retrigger", response_class=HTMLResponse)
-async def retrigger_review(background_tasks: BackgroundTasks, repo: str = "", pr: int = 0):
-    if repo and pr:
+
+_retrigger_auth_warned = False
+_REPO_SLUG_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+
+
+def _retrigger_token() -> str | None:
+    """Token required on /retrigger, only when RETRIGGER_TOKEN is set explicitly.
+
+    The webhook secret is deliberately NOT a fallback: published review links
+    cannot carry a secret, so falling back to it made every retrigger link
+    return 403. Operators who want the endpoint locked down set RETRIGGER_TOKEN
+    and append ``&token=`` to links themselves.
+    """
+    token = os.environ.get("RETRIGGER_TOKEN", "").strip()
+    return token or None
+
+
+def _retrigger_repo_allowed(repo: str) -> bool:
+    if not _REPO_SLUG_RE.match(repo):
+        return False
+    allowed = [s.strip() for s in os.environ.get("AI_REVIEW_ALLOWED_REPOS", "").split(",") if s.strip()]
+    return not allowed or repo in allowed
+
+
+@router.get("/retrigger")
+async def retrigger_review(background_tasks: BackgroundTasks, repo: str = "", pr: int = 0,
+                           token: str = ""):
+    global _retrigger_auth_warned
+    expected_token = _retrigger_token()
+    if expected_token:
+        if not token or not hmac.compare_digest(token, expected_token):
+            raise HTTPException(status_code=403, detail="Invalid retrigger token")
+    elif not _retrigger_auth_warned:
+        # Endpoint stays open (published review links must keep working) but
+        # this is logged once so the exposure is visible in the server logs.
+        _retrigger_auth_warned = True
+        get_logger().warning(
+            "RETRIGGER_TOKEN is unset; /retrigger is unauthenticated "
+            "(bounded by repo-slug validation, AI_REVIEW_ALLOWED_REPOS and the per-PR lock)"
+        )
+    if repo and pr and _retrigger_repo_allowed(repo):
         api_url = f"https://api.github.com/repos/{repo}/pulls/{pr}"
 
         async def _run_retrigger():
@@ -576,61 +684,24 @@ async def retrigger_review(background_tasks: BackgroundTasks, repo: str = "", pr
                 context["api_url"] = api_url
                 context["server_type"] = "github_app"
                 context["sender"] = "shino-review"
-                await PRAgent().handle_request(api_url, "/review")
+                # Mirror the webhook path: request-local settings and provider
+                # cache. Without these, apply_repo_settings/update_settings_from_args
+                # would write the repo's .pr_agent.toml into the shared
+                # global_settings and leak it into every later review.
+                context["settings"] = copy.deepcopy(global_settings)
+                context["git_provider"] = {}
+                # Same per-PR serialization key format as webhook events
+                # ("<full_name>|<api_url>") so a retrigger cannot race a
+                # webhook-driven review of the same PR.
+                async with _pr_review_lock(f"{repo}|{api_url}"):
+                    await PRAgent().handle_request(api_url, "/review")
             except Exception as e:
                 get_logger().error(f"Error in retrigger task: {e}")
 
         background_tasks.add_task(_run_retrigger)
-        return f"""<!DOCTYPE html>
-<html>
-<head>
-    <meta charset="utf-8">
-    <title>Re-trigger @shino-review</title>
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <style>
-        body {{
-            background: #0d1117;
-            color: #c9d1d9;
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            height: 100vh;
-            margin: 0;
-        }}
-        .card {{
-            background: #161b22;
-            border: 1px solid #30363d;
-            border-radius: 8px;
-            padding: 32px 40px;
-            text-align: center;
-            max-width: 480px;
-            box-shadow: 0 8px 24px rgba(0,0,0,0.5);
-        }}
-        h2 {{ color: #58a6ff; margin-top: 0; }}
-        p {{ line-height: 1.5; color: #8b949e; }}
-        .btn {{
-            display: inline-block;
-            background: #238636;
-            color: #ffffff;
-            text-decoration: none;
-            padding: 10px 20px;
-            border-radius: 6px;
-            font-weight: 600;
-            margin-top: 20px;
-        }}
-        .btn:hover {{ background: #2ea043; }}
-    </style>
-</head>
-<body>
-    <div class="card">
-        <h2>🚀 @shino-review Triggered!</h2>
-        <p>Tiến trình Review cho <strong>{repo} #{pr}</strong> đã được khởi chạy trong nền.</p>
-        <p>Cả <b>PR Body</b> và <b>Code Review Comment</b> sẽ tự động được cập nhật đồng bộ.</p>
-        <a href="https://github.com/{repo}/pull/{pr}" class="btn">Quay lại GitHub PR &rarr;</a>
-    </div>
-</body>
-</html>"""
+        return RedirectResponse(url=f"https://github.com/{repo}/pull/{pr}", status_code=303)
+    if repo or pr:
+        raise HTTPException(status_code=400, detail="Invalid repo or pr parameter")
     return HTMLResponse("Missing repo or pr parameter", status_code=400)
 
 
@@ -643,6 +714,9 @@ if prometheus_metrics_enabled():
     attach_metrics_endpoint(router)
 app = create_server_app(middleware=middleware)
 app.include_router(router)
+
+from pr_agent.servers import ops_panel  # noqa: E402
+app.include_router(ops_panel.router)
 
 
 def start():

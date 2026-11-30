@@ -36,7 +36,20 @@ import hashlib
 import re
 from collections.abc import Iterator
 
-from pr_agent.algo.utils import iter_suggestion_blocks
+from pr_agent.algo.fuzzy_dedup import (
+    FINGERPRINT_KIND_KEY_ISSUE,
+    FINGERPRINT_KIND_SUGGESTION,
+    FUZZY_JACCARD_THRESHOLD,
+    FUZZY_LINE_TOLERANCE,
+    FUZZY_MIN_SHARED_TOKENS as _FUZZY_MIN_SHARED,
+    FuzzyEntry,
+    jaccard_similarity,
+    line_gap as _line_gap,
+    normalize_path,
+    parse_comment_location,
+    significant_tokens,
+)
+from pr_agent.algo.utils import _as_line, iter_suggestion_blocks
 
 _MARKER_URL = r"https://github.com/The-PR-Agent/pr-agent"
 BODY_MARKER_RE = re.compile(
@@ -93,6 +106,47 @@ def strip_markers(body: str) -> str:
     return _strip_markers(body)
 
 
+class _DedupFingerprint(str):
+    """A fingerprint that also carries the location/text it was computed from.
+
+    ``InlineCommentStore.seen`` receives only the fingerprint string, so the
+    file, anchor line and significant tokens travel on the value itself. The
+    string content is unchanged, so markers, hashing and equality behave
+    exactly as before; fingerprints rebuilt from comment markers are plain
+    strings and simply never take the fuzzy path.
+    """
+
+    __slots__ = ("dedup_file", "dedup_line_start", "dedup_line_end", "dedup_tokens", "dedup_kind")
+
+    def __new__(cls, value, *, file=None, line_start=None, line_end=None, tokens=None, kind=None):
+        obj = super().__new__(cls, value)
+        obj.dedup_file = file
+        obj.dedup_line_start = line_start
+        obj.dedup_line_end = line_end
+        obj.dedup_tokens = tokens
+        obj.dedup_kind = kind
+        return obj
+
+
+def _annotate(fingerprint: str, relevant_file, target_line_no, body: str,
+              kind: str | None = None) -> _DedupFingerprint:
+    line_start = _as_line(target_line_no)
+    line_end = line_start
+    path, parsed_start, parsed_end = parse_comment_location(body)
+    if line_start is None and parsed_start is not None:
+        line_start = parsed_start
+        line_end = parsed_end
+    file = normalize_path(relevant_file) or path
+    return _DedupFingerprint(
+        fingerprint,
+        file=file,
+        line_start=line_start,
+        line_end=line_end,
+        tokens=significant_tokens(strip_markers(body)),
+        kind=kind,
+    )
+
+
 def _body_fingerprint(relevant_file: str, target_line_no, body: str, max_chars: int | None) -> str:
     normalised = _LEAD_RE.sub("", _strip_markers(body))
     normalised = _TAG_RE.sub("", normalised)
@@ -104,15 +158,45 @@ def _body_fingerprint(relevant_file: str, target_line_no, body: str, max_chars: 
 
 
 def body_fingerprint(relevant_file: str, target_line_no, body: str) -> str:
-    return _body_fingerprint(relevant_file, target_line_no, body, 80)
+    return _annotate(_body_fingerprint(relevant_file, target_line_no, body, 80),
+                     relevant_file, target_line_no, body, kind=FINGERPRINT_KIND_SUGGESTION)
 
 
 def full_body_fingerprint(relevant_file: str, target_line_no, body: str) -> str:
-    return _body_fingerprint(relevant_file, target_line_no, body, None)
+    return _annotate(_body_fingerprint(relevant_file, target_line_no, body, None),
+                     relevant_file, target_line_no, body, kind=FINGERPRINT_KIND_SUGGESTION)
 
 
 def key_issue_fingerprint(relevant_file: str, body: str) -> str:
     key = f"{relevant_file}|{body}"
+    fingerprint = hashlib.sha256(key.encode("utf-8")).hexdigest()[:12]
+    return _annotate(fingerprint, relevant_file, None, body, kind=FINGERPRINT_KIND_KEY_ISSUE)
+
+
+# Severity is a judgement that changes between runs without changing the
+# defect, so it is removed before hashing: P0-P3, the [BLOCKING]/[IMPORTANT]/
+# [NIT]/[QUESTION]/[Actionable]/[Informational] labels, emoji badges, HTML
+# badge markup, and bare severity-scale words.
+_STABLE_NOISE_RE = re.compile(
+    r"<[^>]+>"
+    r"|\[(?:blocking|important|nit|question|actionable|informational|p[0-3])\]"
+    r"|[🔴🟡🟢❓⚪✅❌]"
+    r"|\b(?:p[0-3]|blocking|critical|high|medium|low|severity)\b",
+    re.IGNORECASE,
+)
+
+
+def key_issue_stable_fingerprint(relevant_file: str, body: str) -> str:
+    """Fingerprint of a finding with severity noise removed.
+
+    Used in addition to ``key_issue_fingerprint`` when matching findings
+    across runs: a re-graded finding keeps this id even though the raw body
+    (and therefore ``key_issue_fingerprint``) changed. The persisted
+    ``finding_id`` is untouched, so existing state markers stay valid.
+    """
+    normalised = _STABLE_NOISE_RE.sub(" ", _strip_markers(body or ""))
+    normalised = _WS_RE.sub(" ", normalised).strip().lower()
+    key = f"{relevant_file}|{normalised}"
     return hashlib.sha256(key.encode("utf-8")).hexdigest()[:12]
 
 
@@ -259,6 +343,7 @@ class InlineCommentStore:
         self._git_provider = git_provider
         self._keys: set = set()
         self._released: set = set()
+        self._fuzzy_entries: list = []
         self._loaded = False
         self._load_failed = False
 
@@ -282,6 +367,11 @@ class InlineCommentStore:
                 f"within-run dedup only. error={e}"
             )
         self._keys -= self._released
+        if self._released:
+            self._fuzzy_entries = [
+                entry for entry in self._fuzzy_entries
+                if not (entry.fingerprints & self._released)
+            ]
         self._loaded = True
         return self._keys
 
@@ -292,22 +382,115 @@ class InlineCommentStore:
     def seen(self, fingerprint: str | None) -> bool:
         if fingerprint is None:
             return False
-        return fingerprint in self.load()
+        if fingerprint in self.load():
+            return True
+        return self._seen_fuzzy(fingerprint)
+
+    @staticmethod
+    def _logger():
+        from pr_agent.log import get_logger
+        return get_logger()
+
+    def _seen_fuzzy(self, fingerprint) -> bool:
+        """Fuzzy re-detection: suppress a repost of a finding already posted
+        under a different fingerprint (reworded body, moved anchor line).
+
+        Only fingerprints produced by this module's fingerprint functions carry
+        the file/line/token metadata the gate needs; marker-derived plain
+        strings return False here, so the exact path above is the only one they
+        ever take. Fuzzy matching is restricted to key-issue findings: a
+        code-suggestion fingerprint must never suppress (or be suppressed by) a
+        key-issue finding, since the two comment kinds describe different
+        artifacts even when they share file, lines and vocabulary.
+        """
+        kind = getattr(fingerprint, "dedup_kind", None)
+        if kind != FINGERPRINT_KIND_KEY_ISSUE:
+            return False
+        file = getattr(fingerprint, "dedup_file", None)
+        tokens = getattr(fingerprint, "dedup_tokens", None)
+        if not file or not tokens:
+            return False
+        line_start = getattr(fingerprint, "dedup_line_start", None)
+        line_end = getattr(fingerprint, "dedup_line_end", None)
+        for entry in self._fuzzy_entries:
+            if entry.kind != kind or entry.path != file:
+                continue
+            gap = _line_gap(entry.line_start, entry.line_end, line_start, line_end)
+            if gap is None or gap > FUZZY_LINE_TOLERANCE:
+                continue
+            shared = len(tokens & entry.tokens)
+            if shared < _FUZZY_MIN_SHARED:
+                continue
+            score = jaccard_similarity(tokens, entry.tokens)
+            if score >= FUZZY_JACCARD_THRESHOLD:
+                # Never suppress silently: a fuzzy match deletes the finding
+                # from both the inline comments and the summary, so the pair
+                # and the scores that caused it must be auditable.
+                self._logger().info(
+                    "Persistent inline comments: fuzzy dedup suppressed a "
+                    "key-issue finding as a re-post of an existing comment "
+                    f"(fingerprint={fingerprint}, matched={sorted(entry.fingerprints)}, "
+                    f"file={file}, line_gap={gap}, shared_tokens={shared}, "
+                    f"jaccard={score:.3f}, threshold={FUZZY_JACCARD_THRESHOLD})"
+                )
+                return True
+        return False
 
     def add(self, fingerprint: str | None) -> None:
         if fingerprint is not None:
             self._keys.add(fingerprint)
+            kind = getattr(fingerprint, "dedup_kind", None)
+            file = getattr(fingerprint, "dedup_file", None)
+            tokens = getattr(fingerprint, "dedup_tokens", None)
+            # Only key-issue findings enter the fuzzy index; suggestion
+            # fingerprints keep exact-match dedup only.
+            if kind == FINGERPRINT_KIND_KEY_ISSUE and file and tokens:
+                self._fuzzy_entries.append(FuzzyEntry(
+                    path=file,
+                    line_start=getattr(fingerprint, "dedup_line_start", None),
+                    line_end=getattr(fingerprint, "dedup_line_end", None),
+                    tokens=tokens,
+                    fingerprints=frozenset({fingerprint}),
+                    kind=kind,
+                ))
 
     def add_body(self, body: str) -> None:
-        self._keys |= marker_fingerprints(body)
+        fingerprints = marker_fingerprints(body)
+        self._keys |= fingerprints
+        # Only bodies this agent posted carry the location block fuzzy matching
+        # needs; the review summary has no markers and must never suppress an
+        # inline comment just for mentioning the same finding. The "Prompt To
+        # Fix With AI" details block is the key-issue comment signature, so a
+        # code-suggestion comment that happens to quote Path:/Line: lines can
+        # never enter the key-issue fuzzy index.
+        if (not fingerprints or not is_agent_inline_comment(body)
+                or "Prompt To Fix With AI" not in body):
+            return
+        path, start, end = parse_comment_location(body)
+        if not path:
+            return
+        self._fuzzy_entries.append(FuzzyEntry(
+            path=path,
+            line_start=start,
+            line_end=end,
+            tokens=significant_tokens(strip_markers(body)),
+            fingerprints=fingerprints,
+            kind=FINGERPRINT_KIND_KEY_ISSUE,
+        ))
 
     def release(self, fingerprints) -> None:
         """Forget fingerprints whose threads the outdated-thread sweep resolved, so they
         stop suppressing their own replacements. Applied to what is already loaded and
         again after any later load, since the sweep and the load can run in either order.
         Human-resolved threads never reach here and stay suppressive."""
-        self._released |= set(fingerprints)
+        released = set(fingerprints)
+        self._released |= released
         self._keys -= self._released
+        if released:
+            self._fuzzy_entries = [
+                entry for entry in self._fuzzy_entries
+                if not (entry.fingerprints & released)
+            ]
 
 
 def get_inline_comment_store(git_provider) -> InlineCommentStore:

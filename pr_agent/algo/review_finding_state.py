@@ -10,7 +10,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from pr_agent.algo.inline_comment_dedup import key_issue_fingerprint
+from pr_agent.algo.fuzzy_dedup import findings_fuzzy_match
+from pr_agent.algo.inline_comment_dedup import key_issue_fingerprint, key_issue_stable_fingerprint
 from pr_agent.algo.utils import _as_line
 
 STATE_SCHEMA_VERSION = 1
@@ -126,6 +127,12 @@ def _is_valid_state(state: Any) -> bool:
         for key in ("path", "body"):
             if not isinstance(finding.get(key), str) or not finding[key]:
                 return False
+    # Additive schema-v1 field: markers written before fingerprints existed
+    # simply lack the key and stay valid; a present-but-wrong-typed value is
+    # treated like any other malformed state.
+    fingerprint = state.get("review_fingerprint")
+    if fingerprint is not None and not isinstance(fingerprint, str):
+        return False
     return True
 
 
@@ -178,6 +185,44 @@ def serialize_review_state(state: Mapping[str, Any]) -> str:
     return f"<!-- pr-agent-review-state:v{STATE_SCHEMA_VERSION}\n{payload}\n-->"
 
 
+def _stable_finding_key(finding: Mapping[str, Any]) -> str:
+    """Severity-insensitive identity for a normalized or stored finding.
+
+    Uses the same whitespace/case normalisation as ``finding_id`` so the two
+    keys always describe the same body; only the severity stripping differs.
+    """
+    path = str(finding.get("path") or "").strip()
+    body = _WHITESPACE_RE.sub(" ", str(finding.get("body") or "")).lower()
+    return key_issue_stable_fingerprint(path, body)
+
+
+def _fuzzy_previous_match(
+    current: Mapping[str, Any],
+    previous_by_id: Mapping[str, dict[str, Any]],
+    current_ids: set,
+    consumed: set,
+) -> dict[str, Any] | None:
+    """Find the previous finding a reworded current finding most likely is.
+
+    Exact and stable ids are tried first; this is the last resort for prose
+    the model rewrote between runs. Candidates already claimed by an exact
+    current finding or consumed by an earlier fuzzy match are skipped, so the
+    match stays deterministic.
+    """
+    for previous in previous_by_id.values():
+        previous_id = previous["finding_id"]
+        if previous_id in consumed or previous_id in current_ids:
+            continue
+        if findings_fuzzy_match(
+            current.get("path"), current.get("line_start"), current.get("line_end"),
+            current.get("body"),
+            previous.get("path"), previous.get("line_start"), previous.get("line_end"),
+            previous.get("body"),
+        ):
+            return previous
+    return None
+
+
 def _retained_findings(
     findings: Iterable[dict[str, Any]],
     max_resolved_findings: int,
@@ -207,12 +252,20 @@ def reconcile_review_findings(
     run_id: str = "",
     timestamp: str | None = None,
     max_resolved_findings: int = DEFAULT_MAX_RESOLVED_FINDINGS,
+    review_fingerprint: str | None = None,
 ) -> ReconciliationResult:
     """Reconcile current structured findings against the previous state.
 
     Resolution is deliberately conservative. The caller must only pass
     allow_resolution=True for a successful, complete full review, and the
     previous and current reviewed HEADs must both be known and different.
+
+    ``review_fingerprint`` records the diff fingerprint the review ran against
+    (see ``review_fingerprint.compute_review_fingerprint``) so a later push
+    whose own changes are identical can skip the LLM call. Callers must only
+    pass it after a *complete* successful review; when omitted the previous
+    fingerprint is preserved rather than cleared, so partial/blocked updates
+    never erase skip-unchanged information.
     """
     now = _timestamp(timestamp)
     current = normalize_findings(current_findings)
@@ -233,35 +286,65 @@ def reconcile_review_findings(
     )
     previous_by_id = {finding["finding_id"]: finding for finding in previous_findings}
     current_by_id = {finding["finding_id"]: finding for finding in current}
+    # Secondary identities let a re-graded (stable id) or reworded (fuzzy)
+    # finding keep its previous record instead of resolving and re-opening.
+    previous_by_stable: dict[str, dict[str, Any]] = {}
+    for finding in previous_findings:
+        previous_by_stable.setdefault(_stable_finding_key(finding), finding)
+    current_stable_keys = {finding["finding_id"]: _stable_finding_key(finding) for finding in current}
     reconciled: dict[str, dict[str, Any]] = {}
     resolved_ids: list[str] = []
     reopened_ids: list[str] = []
+    consumed_previous: set[str] = set()
     changed = previous_state is None and bool(current)
 
     for finding_id, current_finding in current_by_id.items():
         previous = previous_by_id.get(finding_id)
+        effective_id = finding_id
+        if previous is None:
+            stable_candidate = previous_by_stable.get(current_stable_keys[finding_id])
+            if (stable_candidate is not None
+                    and stable_candidate["finding_id"] not in current_by_id
+                    and stable_candidate["finding_id"] not in consumed_previous):
+                previous = stable_candidate
+            if previous is None:
+                previous = _fuzzy_previous_match(
+                    current_finding, previous_by_id,
+                    set(current_by_id), consumed_previous)
+            if previous is not None:
+                effective_id = previous["finding_id"]
+        if previous is not None and effective_id in reconciled:
+            # Another current finding already claimed this record key. Keeping
+            # the matched record would silently drop one of the two current
+            # findings, so this one falls back to its own identity instead.
+            previous = None
+            effective_id = finding_id
         if previous is None:
             record = dict(current_finding)
             record.update(first_seen=now, last_seen=now)
             changed = True
+            reconciled[finding_id] = record
         else:
+            consumed_previous.add(effective_id)
             record = copy.deepcopy(previous)
             old_state = record.get("state")
-            record.update(current_finding)
+            update = dict(current_finding)
+            update.pop("finding_id", None)
+            record.update(update)
             record["state"] = "ACTIVE"
             record["last_seen"] = now
             if old_state == "RESOLVED":
                 record["reopened_at"] = now
                 record["reopened_count"] = int(record.get("reopened_count", 0)) + 1
-                reopened_ids.append(finding_id)
+                reopened_ids.append(effective_id)
             if record != previous:
                 changed = True
-        if head_sha:
-            record["last_seen_head_sha"] = head_sha
-        reconciled[finding_id] = record
+            if head_sha:
+                record["last_seen_head_sha"] = head_sha
+            reconciled[effective_id] = record
 
     for finding_id, previous in previous_by_id.items():
-        if finding_id in current_by_id:
+        if finding_id in current_by_id or finding_id in consumed_previous:
             continue
         record = copy.deepcopy(previous)
         if record.get("state") == "ACTIVE" and resolution_allowed:
@@ -287,7 +370,23 @@ def reconcile_review_findings(
             "run_id": run_id,
         },
     }
+    previous_fingerprint = (
+        (previous_state or {}).get("review_fingerprint")
+        if isinstance(previous_state, Mapping)
+        else None
+    )
+    fingerprint = review_fingerprint or previous_fingerprint
+    if isinstance(fingerprint, str) and fingerprint:
+        state["review_fingerprint"] = fingerprint
     if previous_state is not None and state["findings"] != previous_state.get("findings", []):
+        changed = True
+    previous_marker_fingerprint = (
+        previous_state.get("review_fingerprint") if previous_state is not None else None
+    )
+    if state.get("review_fingerprint") != previous_marker_fingerprint:
+        # A newly recorded (or rotated) fingerprint must reach the marker even
+        # when no finding changed, otherwise the skip-unchanged gate could
+        # never observe it.
         changed = True
     return ReconciliationResult(
         state=state,

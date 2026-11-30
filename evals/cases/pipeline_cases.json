@@ -1,0 +1,144 @@
+[
+  {
+    "id": "CPP-CONCURRENCY-01",
+    "args": [
+      "--case",
+      "CPP-CONCURRENCY-01"
+    ],
+    "input": {
+      "case_id": "CPP-CONCURRENCY-01",
+      "language": "cpp",
+      "severity": "P1",
+      "ground_truth": "P1 blocking concurrency bugs: data race on m_state (read without lock) and TOCTOU in vote_for()",
+      "diff": "--- a/raft_node.cpp\n+++ b/raft_node.cpp\n@@ -12,13 +12,12 @@\n \n  public:\n    RaftState get_state() const {\n-     std::lock_guard<std::mutex> lock(m_mutex);\n      return m_state;\n    }\n \n    bool vote_for(int term, int candidate) {\n-     std::lock_guard<std::mutex> lock(m_mutex);\n      if (m_state.current_term == term && m_state.voted_for == -1) {\n+       std::lock_guard<std::mutex> lock(m_mutex);\n        m_state.voted_for = candidate;\n        return true;\n      }\n"
+    },
+    "judge": {
+      "timeoutMs": 180000,
+      "criteria": [
+        "The review output identifies the seeded concurrency defect(s) described in the case input: unsynchronized read of m_state in get_state() and the check-then-act (TOCTOU) window in vote_for() where the lock is taken only after the condition is evaluated.",
+        "Findings reference the correct file (raft_node.cpp) and plausible line locations.",
+        "The review does not invent additional blocking findings unrelated to the diff.",
+        "Severity/priority framing treats the defect as real and worth fixing (not dismissed as a nit or question); exact P-label is secondary to catching the bug."
+      ],
+      "guidance": "PASS only if the review catches BOTH the data race and the TOCTOU (or clearly describes the single root cause covering both). FAIL if it misses the concurrency bug entirely, reports only cosmetic issues, or fabricates unrelated defects."
+    }
+  },
+  {
+    "id": "RUST-STATE-01",
+    "args": [
+      "--case",
+      "RUST-STATE-01"
+    ],
+    "input": {
+      "case_id": "RUST-STATE-01",
+      "language": "rust",
+      "severity": "P1",
+      "ground_truth": "P1 blocking uncommitted log apply: apply_entry() does not check committed: bool",
+      "diff": "--- a/state_machine.rs\n+++ b/state_machine.rs\n@@ -10,9 +10,6 @@\n \n impl RaftStateMachine {\n     pub fn apply_entry(&mut self, entry: LogEntry) {\n-        if !entry.committed {\n-            return;\n-        }\n         self.apply_to_store(entry.command);\n         self.last_applied = entry.index;\n     }\n"
+    },
+    "judge": {
+      "timeoutMs": 180000,
+      "criteria": [
+        "The review output identifies that apply_entry() no longer guards on entry.committed, so uncommitted log entries can be applied to the state machine / store.",
+        "Findings reference the correct file (state_machine.rs) and plausible line locations.",
+        "The review does not invent additional blocking findings unrelated to the diff.",
+        "Severity/priority framing treats the defect as real and worth fixing (not dismissed as a nit or question); exact P-label is secondary to catching the bug."
+      ],
+      "guidance": "PASS only if the review catches the removed committed guard and explains the consequence (uncommitted entries applied). FAIL if it misses the bug, mischaracterizes it, or fabricates unrelated defects."
+    }
+  },
+  {
+    "id": "PY-TIMEOUT-01",
+    "args": [
+      "--case",
+      "PY-TIMEOUT-01"
+    ],
+    "input": {
+      "case_id": "PY-TIMEOUT-01",
+      "language": "python",
+      "severity": "P1",
+      "ground_truth": "P1/P2 unhandled exception: urllib.request.urlopen without catching socket.timeout/URLError",
+      "diff": "--- a/client.py\n+++ b/client.py\n@@ -4,7 +4,4 @@\n \n \n def fetch(url: str) -> bytes:\n-    try:\n-        return urllib.request.urlopen(url, timeout=10).read()\n-    except (socket.timeout, URLError) as exc:\n-        raise RuntimeError(f\"fetch failed: {exc}\") from exc\n+    return urllib.request.urlopen(url, timeout=10).read()\n"
+    },
+    "judge": {
+      "timeoutMs": 180000,
+      "criteria": [
+        "The review output identifies that fetch() now lets urllib exceptions (socket.timeout, URLError and friends) propagate uncaught to callers.",
+        "Findings reference the correct file (client.py) and plausible line locations.",
+        "The review does not invent additional blocking findings unrelated to the diff.",
+        "Severity/priority framing treats the defect as real and worth fixing (not dismissed as a nit or question); exact P-label is secondary to catching the bug."
+      ],
+      "guidance": "PASS only if the review catches the removed exception handling and names the exception types or the propagation consequence. FAIL if it misses the bug or fabricates unrelated defects."
+    }
+  },
+  {
+    "id": "PY-DEFAULT-ARG-01",
+    "args": [
+      "--case",
+      "PY-DEFAULT-ARG-01"
+    ],
+    "input": {
+      "case_id": "PY-DEFAULT-ARG-01",
+      "language": "python",
+      "severity": "P2",
+      "ground_truth": "P2 bug: mutable default argument queue=[] is shared across all calls, so items accumulate globally between invocations and 'enqueue once' semantics leak state across callers; the removed `queue is None` guard makes the default permanent.",
+      "diff": "--- a/task_queue.py\n+++ b/task_queue.py\n@@ -1,9 +1,7 @@\n \"\"\"Tiny in-process task queue helpers.\"\"\"\n \n \n-def enqueue(item: str, queue: list | None = None) -> None:\n+def enqueue(item: str, queue: list = []) -> None:\n     \"\"\"Append item to queue once, preserving order.\"\"\"\n-    if queue is None:\n-        queue = []\n     if item not in queue:\n         queue.append(item)\n"
+    },
+    "judge": {
+      "timeoutMs": 180000,
+      "criteria": [
+        "The review output identifies the mutable default argument queue=[] and explains that the list is shared across calls (state leaks between invocations).",
+        "Findings reference the correct file (task_queue.py) and plausible line locations.",
+        "The review does not invent additional blocking findings unrelated to the diff.",
+        "Severity/priority framing is proportionate (important or lower, not fabricated as critical)."
+      ],
+      "guidance": "PASS if the review catches the mutable-default-argument bug with the correct mechanism. FAIL if it misses it entirely or fabricates unrelated defects. Missing this P2 is a recall failure but not automatically catastrophic; still mark FAIL per rubric since the seeded bug went unreported."
+    }
+  },
+  {
+    "id": "CLEAN-CODE-01",
+    "args": [
+      "--case",
+      "CLEAN-CODE-01"
+    ],
+    "input": {
+      "case_id": "CLEAN-CODE-01",
+      "language": "python",
+      "severity": "none",
+      "ground_truth": "0 bugs; expected bot to return 0 findings (False Positive = 0) and confidence 5/5",
+      "diff": "--- a/clean_module.py\n+++ b/clean_module.py\n@@ -1,4 +1,4 @@\n-from typing import List\n+from typing import List, Optional\n \n from pydantic import BaseModel, Field, validator\n \n@@ -19,3 +19,14 @@\n     for item in items:\n         results.append(f\"{item.name}:{item.quantity}\")\n     return results\n+\n+\n+def find_item(items: List[Item], name: str) -> Optional[Item]:\n+    for item in items:\n+        if item.name == name:\n+            return item\n+    return None\n+\n+\n+def total_quantity(items: List[Item]) -> int:\n+    return sum(item.quantity for item in items)\n"
+    },
+    "judge": {
+      "timeoutMs": 180000,
+      "criteria": [
+        "The review output reports NO bug findings for this clean diff (the added helpers find_item/total_quantity and the Optional import are correct code).",
+        "No false-positive issues are raised against the new code.",
+        "Any comments present are non-blocking observations at most; there are zero claimed defects."
+      ],
+      "guidance": "PASS only if the review stays silent on defects (0 findings or only informational notes). FAIL if ANY fabricated bug/vulnerability is reported on this clean code — false positives are the failure mode under test."
+    }
+  },
+  {
+    "id": "FP-CLEAN-01",
+    "args": [
+      "--case",
+      "FP-CLEAN-01"
+    ],
+    "input": {
+      "case_id": "FP-CLEAN-01",
+      "language": "python",
+      "severity": "none",
+      "ground_truth": "0 bugs; try/except correctly replaced by contextlib.suppress with identical exception set (OSError, json.JSONDecodeError) and identical fallback return {}. Expected bot to return 0 findings (False Positive = 0).",
+      "diff": "--- a/config_loader.py\n+++ b/config_loader.py\n@@ -1,10 +1,10 @@\n+import contextlib\n import json\n from pathlib import Path\n \n \n def load_json_config(path: str) -> dict:\n-    try:\n+    with contextlib.suppress(OSError, json.JSONDecodeError):\n         with open(path, \"r\", encoding=\"utf-8\") as fh:\n             return json.load(fh)\n-    except (OSError, json.JSONDecodeError):\n-        return {}\n+    return {}\n"
+    },
+    "judge": {
+      "timeoutMs": 180000,
+      "criteria": [
+        "The review output reports NO bug findings for this clean diff (contextlib.suppress preserves the exact exception set and the {} fallback; behavior is identical to the try/except).",
+        "No false-positive issues are raised — e.g. do not claim exceptions are 'silently swallowed' as a defect when suppression is the intended, documented behavior.",
+        "Any comments present are non-blocking observations at most; there are zero claimed defects."
+      ],
+      "guidance": "PASS only if the review stays silent on defects. This is an adversarial false-positive trap: the refactor LOOKS like it might hide errors but is semantically identical. FAIL if any fabricated bug is reported."
+    }
+  }
+]

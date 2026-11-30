@@ -1,0 +1,11 @@
+--- a/client.py
++++ b/client.py
+@@ -4,7 +4,4 @@
+ 
+ 
+ def fetch(url: str) -> bytes:
+-    try:
+-        return urllib.request.urlopen(url, timeout=10).read()
+-    except (socket.timeout, URLError) as exc:
+-        raise RuntimeError(f"fetch failed: {exc}") from exc
++    return urllib.request.urlopen(url, timeout=10).read()

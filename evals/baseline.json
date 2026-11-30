@@ -1,0 +1,49 @@
+{
+  "savedAt": "2026-11-30T16:31:48.935Z",
+  "suites": {
+    "ai-review-structure": {
+      "passed": 8,
+      "total": 8,
+      "pass": true
+    },
+    "ai-review-structure-fuzzy-dedup": {
+      "passed": 5,
+      "total": 5,
+      "pass": true
+    },
+    "ai-review-structure-finding-verifier": {
+      "passed": 5,
+      "total": 5,
+      "pass": true
+    },
+    "ai-review-structure-diff-redaction": {
+      "passed": 5,
+      "total": 5,
+      "pass": true
+    },
+    "ai-review-structure-review-hook": {
+      "passed": 3,
+      "total": 3,
+      "pass": true
+    },
+    "ai-review-structure-wiring": {
+      "passed": 4,
+      "total": 4,
+      "pass": true
+    }
+  },
+  "specs": {
+    "ai-review-pipeline-smoke.json": "82775f1bdf788bed3c9e253eddf066a6c0a64ed21b4febf9fb1e7a2512d1794d",
+    "ai-review-pipeline.json": "6f7e2247ea0281690830b5f64ba7d3984b14999dc88e31dc20423f1c1a1735a0",
+    "ai-review-structure-diff-redaction.json": "979d59203403c7482e816b4db1cb763fd8e4bc2628663aca6c0868c1e8c7a107",
+    "ai-review-structure-finding-verifier.json": "14be3a775d53140587155817056a7821dd12f244165ee896b03f98f2482e027b",
+    "ai-review-structure-fuzzy-dedup.json": "48cd82830bcd7deaa424ef3baa7aced758d5841628f72ccaa8a51fd2e37f0719",
+    "ai-review-structure-review-hook.json": "d2cba0ad19ef43104f6dd1384ba3a0e5598365eb5ab9afca48db2403d7c78d82",
+    "ai-review-structure-wiring.json": "4159a28b7b3662c234417d789ab243ca04b138bbed51cc769b379b72b4d5876b",
+    "ai-review-structure.json": "68d7b73f8cc479232bf3fbeb8403e103b88d35e391297d17be4e0c34779158c8"
+  },
+  "cases": {
+    "evals/cases/pipeline_cases.json": "75ba7d15cee396a602ff031387dfab7d05b9f7cec8245c032e0af5c2a5b3e9cc",
+    "evals/cases/smoke_cases.json": "1f5603adafb3d87b8e8d314998108c07e356749ad79da905ca65b3982dfea5cb"
+  }
+}

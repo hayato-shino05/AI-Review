@@ -7,6 +7,7 @@ from jinja2.sandbox import SandboxedEnvironment
 
 from pr_agent.algo.ai_handlers.base_ai_handler import BaseAiHandler
 from pr_agent.algo.ai_handlers.litellm_ai_handler import LiteLLMAIHandler
+from pr_agent.algo.diff_redaction import redact_secrets
 from pr_agent.algo.git_patch_processing import extract_hunk_lines_from_patch
 from pr_agent.algo.language_handler import build_language_file_matcher
 from pr_agent.algo.pr_processing import OUTPUT_BUFFER_TOKENS_SOFT_THRESHOLD, retry_with_fallback_models
@@ -45,10 +46,10 @@ class PR_LineQuestions:
         self.resolve_threads = (get_settings().pr_questions.get("resolve_threads", False)
                                 and self.git_provider.supports_thread_resolution())
         self.vars = {
-            "title": self.git_provider.pr.title,
-            "branch": self.git_provider.get_pr_branch(),
+            "title": redact_secrets(self.git_provider.pr.title),
+            "branch": redact_secrets(self.git_provider.get_pr_branch()),
             "diff": "",  # empty diff for initial calculation
-            "question": self.question_str,
+            "question": redact_secrets(self.question_str),
             "full_hunk": "",
             "selected_lines": "",
             "conversation_history": "",
@@ -104,21 +105,24 @@ class PR_LineQuestions:
             self.resolve_threads = False
             self.vars["resolve_threads"] = False
         if ask_diff:
-            self.patch_with_lines, self.selected_lines = extract_hunk_lines_from_patch(ask_diff,
-                                                                                       file_name,
-                                                                                       line_start=line_start,
-                                                                                       line_end=line_end,
-                                                                                       side=side
-                                                                                       )
+            self.patch_with_lines, self.selected_lines = extract_hunk_lines_from_patch(
+                redact_secrets(ask_diff),
+                file_name,
+                line_start=line_start,
+                line_end=line_end,
+                side=side,
+            )
         else:
             diff_files = self.git_provider.get_diff_files()
             for file in diff_files:
                 if file.filename == file_name:
-                    self.patch_with_lines, self.selected_lines = extract_hunk_lines_from_patch(file.patch,
-                                                                                               file.filename,
-                                                                                               line_start=line_start,
-                                                                                               line_end=line_end,
-                                                                                               side=side)
+                    self.patch_with_lines, self.selected_lines = extract_hunk_lines_from_patch(
+                        redact_secrets(file.patch),
+                        file.filename,
+                        line_start=line_start,
+                        line_end=line_end,
+                        side=side,
+                    )
         # A matched hunk always contributes its '@@' header; a miss leaves only the file
         # title. Gating on selected_lines instead would also silence the case where GitHub
         # truncates diff_hunk from the front but keeps the original header, which leaves the
@@ -202,7 +206,9 @@ class PR_LineQuestions:
 
                 user = getattr(comment, "user", None)
                 author = getattr(user, "login", "Unknown")
-                filtered_comments.append((author, body))
+                # Comment bodies are user-controlled and bound for the model
+                # prompt on every provider, not only Azure DevOps.
+                filtered_comments.append((author, redact_secrets(body)))
 
             # transform conversation history to string using the same pattern as get_commit_messages
             if filtered_comments:

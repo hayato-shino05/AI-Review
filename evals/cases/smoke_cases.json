@@ -1,0 +1,8 @@
+[
+  { "id": "CPP-CONCURRENCY-01", "args": ["--case", "CPP-CONCURRENCY-01"], "expectExitCode": 0 },
+  { "id": "RUST-STATE-01", "args": ["--case", "RUST-STATE-01"], "expectExitCode": 0 },
+  { "id": "PY-TIMEOUT-01", "args": ["--case", "PY-TIMEOUT-01"], "expectExitCode": 0 },
+  { "id": "PY-DEFAULT-ARG-01", "args": ["--case", "PY-DEFAULT-ARG-01"], "expectExitCode": 0 },
+  { "id": "CLEAN-CODE-01", "args": ["--case", "CLEAN-CODE-01"], "expectExitCode": 0 },
+  { "id": "FP-CLEAN-01", "args": ["--case", "FP-CLEAN-01"], "expectExitCode": 0 }
+]

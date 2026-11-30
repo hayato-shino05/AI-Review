@@ -1,0 +1,45 @@
+{
+  "suite": "ai-review-structure-finding-verifier",
+  "description": "pr_agent/algo/finding_verifier.py must keep the generate->verify pass: CONFIRMED/REFUTED/INSUFFICIENT_EVIDENCE verdicts, verify_findings entrypoint, fail-open contract, and cheap-model chat_fn seam.",
+  "layer": "structural",
+  "owner": "ai-review-maintainer",
+  "lastReviewedAt": "2026-11-26",
+  "targets": {
+    "files": ["pr_agent/algo/finding_verifier.py"]
+  },
+  "invariants": [
+    {
+      "id": "verifier_verdict_constants",
+      "type": "regex_match",
+      "pattern": "CONFIRMED[\\s\\S]*REFUTED[\\s\\S]*INSUFFICIENT_EVIDENCE",
+      "flags": "s",
+      "description": "Three-verdict contract CONFIRMED / REFUTED / INSUFFICIENT_EVIDENCE is declared"
+    },
+    {
+      "id": "verifier_entrypoint",
+      "type": "regex_match",
+      "pattern": "def verify_findings\\(",
+      "description": "verify_findings entrypoint exists"
+    },
+    {
+      "id": "verifier_is_enabled_gate",
+      "type": "regex_match",
+      "pattern": "def is_enabled\\(",
+      "description": "is_enabled() config gate exists"
+    },
+    {
+      "id": "verifier_fail_open_contract",
+      "type": "regex_match",
+      "pattern": "fail[- ]open",
+      "flags": "i",
+      "description": "Fail-open contract is documented (verification never blocks a review)"
+    },
+    {
+      "id": "verifier_chat_fn_seam",
+      "type": "regex_match",
+      "pattern": "chat_fn",
+      "description": "Injectable chat_fn seam exists for tests/alternate transports"
+    }
+  ],
+  "canary": "evals-canary-05c18917ba7cb5b5"
+}

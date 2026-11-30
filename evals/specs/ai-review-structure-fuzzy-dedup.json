@@ -1,0 +1,43 @@
+{
+  "suite": "ai-review-structure-fuzzy-dedup",
+  "description": "pr_agent/algo/fuzzy_dedup.py must keep the fuzzy re-detection dedup upgrade: Jaccard token similarity gated by line tolerance and shared-token floor, exposed via findings_fuzzy_match for cross-run finding identity.",
+  "layer": "structural",
+  "owner": "ai-review-maintainer",
+  "lastReviewedAt": "2026-11-26",
+  "targets": {
+    "files": ["pr_agent/algo/fuzzy_dedup.py"]
+  },
+  "invariants": [
+    {
+      "id": "fuzzy_line_tolerance_constant",
+      "type": "regex_match",
+      "pattern": "FUZZY_LINE_TOLERANCE\\s*=\\s*40",
+      "description": "Line-distance gate constant (40) is present"
+    },
+    {
+      "id": "fuzzy_jaccard_threshold_constant",
+      "type": "regex_match",
+      "pattern": "FUZZY_JACCARD_THRESHOLD\\s*=\\s*0\\.63",
+      "description": "Conservative Jaccard similarity threshold (0.63) is present"
+    },
+    {
+      "id": "fuzzy_min_shared_tokens",
+      "type": "regex_match",
+      "pattern": "FUZZY_MIN_SHARED_TOKENS\\s*=\\s*4",
+      "description": "Absolute shared-token floor (4) guards tiny findings"
+    },
+    {
+      "id": "fuzzy_match_entrypoint",
+      "type": "regex_match",
+      "pattern": "def findings_fuzzy_match\\(",
+      "description": "Public entrypoint findings_fuzzy_match exists for callers"
+    },
+    {
+      "id": "fuzzy_jaccard_impl",
+      "type": "regex_match",
+      "pattern": "def jaccard_similarity\\(",
+      "description": "Token-set Jaccard similarity implementation exists"
+    }
+  ],
+  "canary": "evals-canary-d796856883e7b14a"
+}

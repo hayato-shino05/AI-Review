@@ -1,0 +1,922 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Universal Eval Engine — Interactive Dashboard</title>
+  <style>
+    :root {
+      --bg: #090d16;
+      --card-bg: #111827;
+      --card-border: #1f293d;
+      --card-hover: #172235;
+      --text: #f9fafb;
+      --text-muted: #94a3b8;
+      --accent: #3b82f6;
+      --accent-hover: #2563eb;
+      --pass: #10b981;
+      --pass-bg: rgba(16, 185, 129, 0.12);
+      --fail: #ef4444;
+      --fail-bg: rgba(239, 68, 68, 0.12);
+      --warn: #f59e0b;
+      --warn-bg: rgba(245, 158, 11, 0.12);
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+    }
+
+    [data-theme="light"] {
+      --bg: #f8fafc;
+      --card-bg: #ffffff;
+      --card-border: #e2e8f0;
+      --card-hover: #f1f5f9;
+      --text: #0f172a;
+      --text-muted: #64748b;
+      --accent: #2563eb;
+      --accent-hover: #1d4ed8;
+      --pass: #059669;
+      --pass-bg: #ecfdf5;
+      --fail: #dc2626;
+      --fail-bg: #fef2f2;
+      --warn: #d97706;
+      --warn-bg: #fffbeb;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background-color: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.5;
+      padding: 24px;
+      transition: background-color 0.2s ease, color 0.2s ease;
+    }
+
+    .container {
+      max-width: 1280px;
+      margin: 0 auto;
+    }
+
+    /* Header */
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding-bottom: 20px;
+      margin-bottom: 24px;
+      border-bottom: 1px solid var(--card-border);
+    }
+    .header-title {
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+    .header-sub {
+      color: var(--text-muted);
+      font-size: 13px;
+      margin-top: 4px;
+    }
+    .theme-toggle-btn {
+      min-width: 44px;
+      min-height: 44px;
+      padding: 8px 16px;
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      color: var(--text);
+      border-radius: 6px;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      transition: background-color 0.2s;
+    }
+    .theme-toggle-btn:hover {
+      background-color: var(--card-hover);
+    }
+
+    /* KPI Scorecard Grid */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 16px;
+      margin-bottom: 28px;
+    }
+    .kpi-card {
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      border-radius: 8px;
+      padding: 18px 20px;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+    }
+    .kpi-label {
+      font-size: 12px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-muted);
+      margin-bottom: 8px;
+    }
+    .kpi-value {
+      font-size: 30px;
+      font-weight: 700;
+      font-family: var(--font-mono);
+      line-height: 1.1;
+      margin-bottom: 4px;
+    }
+    .kpi-sub {
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+    .val-pass { color: var(--pass); }
+    .val-fail { color: var(--fail); }
+
+    /* Section Cards */
+    .section-card {
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      border-radius: 8px;
+      margin-bottom: 24px;
+      overflow: hidden;
+    }
+    .section-header {
+      padding: 16px 20px;
+      background: var(--card-bg);
+      border-bottom: 1px solid var(--card-border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .section-title {
+      font-size: 16px;
+      font-weight: 600;
+    }
+    .section-body {
+      padding: 20px;
+    }
+
+    /* Charts Layout */
+    .two-col-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 20px;
+    }
+    @media (max-width: 900px) {
+      .two-col-grid { grid-template-columns: 1fr; }
+    }
+
+    /* Soak Chart */
+    .soak-stats-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    .soak-stat-tile {
+      background: var(--bg);
+      border: 1px solid var(--card-border);
+      border-radius: 6px;
+      padding: 12px;
+    }
+    .soak-stat-label { font-size: 11px; color: var(--text-muted); text-transform: uppercase; font-weight: 600; }
+    .soak-stat-val { font-size: 18px; font-weight: 700; font-family: var(--font-mono); margin: 4px 0; }
+    .soak-stat-sub { font-size: 11px; color: var(--text-muted); }
+
+    .soak-gauge-bar {
+      height: 12px;
+      background: var(--card-border);
+      border-radius: 6px;
+      position: relative;
+      overflow: hidden;
+      margin-bottom: 6px;
+    }
+    .soak-gauge-fill { height: 100%; border-radius: 6px; transition: width 0.3s; }
+    .soak-gauge-marker {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 2px;
+      background: #dc2626;
+      box-shadow: 0 0 4px rgba(220,38,38,0.8);
+    }
+    .soak-gauge-labels {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11px;
+      color: var(--text-muted);
+      font-family: var(--font-mono);
+    }
+
+    /* Tabs Bar */
+    .tabs-bar {
+      display: flex;
+      gap: 8px;
+      border-bottom: 1px solid var(--card-border);
+      padding-bottom: 12px;
+      margin-bottom: 16px;
+      overflow-x: auto;
+    }
+    .tab-btn {
+      min-height: 44px;
+      padding: 10px 18px;
+      background: transparent;
+      border: 1px solid var(--card-border);
+      color: var(--text-muted);
+      border-radius: 6px;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: all 0.2s;
+    }
+    .tab-btn:hover { background: var(--card-hover); color: var(--text); }
+    .tab-btn.active {
+      background: var(--accent);
+      color: #ffffff;
+      border-color: var(--accent);
+      font-weight: 600;
+    }
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+
+    /* Confusion Matrix Layout */
+    .cm-layout {
+      display: grid;
+      grid-template-columns: 360px 1fr;
+      gap: 24px;
+      align-items: start;
+    }
+    @media (max-width: 800px) {
+      .cm-layout { grid-template-columns: 1fr; }
+    }
+    .cm-table {
+      width: 100%;
+      border-collapse: separate;
+      border-spacing: 6px;
+    }
+    .cm-table th { font-size: 11px; text-transform: uppercase; color: var(--text-muted); padding: 6px; text-align: center; }
+    .cm-axis { font-size: 11px; font-weight: 600; color: var(--text-muted); text-align: right; padding-right: 8px; width: 100px; }
+    .cm-cell {
+      background: var(--bg);
+      border: 1px solid var(--card-border);
+      border-radius: 6px;
+      padding: 14px 10px;
+      text-align: center;
+    }
+    .cm-cell-val { font-size: 22px; font-weight: 700; font-family: var(--font-mono); }
+    .cm-cell-lbl { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
+    .cm-tp { border-color: rgba(16, 185, 129, 0.4); background: var(--pass-bg); }
+    .cm-tn { border-color: rgba(59, 130, 246, 0.3); }
+    .cm-fp-bad, .cm-fn-bad { border-color: rgba(239, 68, 68, 0.4); background: var(--fail-bg); color: var(--fail); }
+
+    .cm-metrics-card {
+      background: var(--bg);
+      border: 1px solid var(--card-border);
+      border-radius: 6px;
+      padding: 16px 20px;
+    }
+    .cm-metrics-title { font-size: 13px; font-weight: 600; text-transform: uppercase; color: var(--text-muted); margin-bottom: 14px; }
+    .metric-row { display: flex; justify-content: space-between; font-size: 13px; font-weight: 500; margin-bottom: 4px; }
+    .m-val { font-family: var(--font-mono); font-weight: 700; }
+    .progress-track {
+      height: 6px;
+      background: var(--card-border);
+      border-radius: 3px;
+      overflow: hidden;
+      margin-bottom: 14px;
+    }
+    .progress-fill { height: 100%; background: var(--pass); border-radius: 3px; }
+    .metric-summary-sub { font-size: 12px; color: var(--text-muted); border-top: 1px solid var(--card-border); padding-top: 10px; margin-top: 6px; }
+
+    /* Tables */
+    .table-responsive { overflow-x: auto; }
+    .data-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+      text-align: left;
+    }
+    .data-table th {
+      background: var(--bg);
+      color: var(--text-muted);
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--card-border);
+    }
+    .data-table td {
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--card-border);
+    }
+    .data-table tbody tr:hover { background-color: var(--card-hover); }
+    .master-suites-table tbody tr { cursor: pointer; }
+
+    .text-right { text-align: right; }
+    .font-mono { font-family: var(--font-mono); }
+    .font-bold { font-weight: 700; }
+    .text-muted { color: var(--text-muted); }
+    .text-success { color: var(--pass); }
+    .text-sm { font-size: 12px; }
+
+    /* Badges & Tags */
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: 700;
+      font-family: var(--font-mono);
+      text-transform: uppercase;
+    }
+    .badge-pass { background: var(--pass-bg); color: var(--pass); border: 1px solid rgba(16, 185, 129, 0.3); }
+    .badge-fail { background: var(--fail-bg); color: var(--fail); border: 1px solid rgba(239, 68, 68, 0.3); }
+    .badge-warn { background: var(--warn-bg); color: var(--warn); border: 1px solid rgba(245, 158, 11, 0.3); }
+
+    .layer-pill {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: 600;
+      background: var(--bg);
+      border: 1px solid var(--card-border);
+      color: var(--text-muted);
+    }
+    .vector-badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: 600;
+      background: var(--bg);
+      border: 1px solid var(--card-border);
+    }
+    .model-tag {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      background: var(--bg);
+      padding: 2px 6px;
+      border-radius: 4px;
+      border: 1px solid var(--card-border);
+    }
+
+    /* Token Chips */
+    .token-summary-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .chip {
+      background: var(--bg);
+      border: 1px solid var(--card-border);
+      border-radius: 6px;
+      padding: 6px 12px;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+    .chip strong { color: var(--text); font-family: var(--font-mono); }
+
+    /* Expandable Checks */
+    .checks-detail-row td { background: var(--bg); padding: 14px 20px; }
+    .checks-collapse-content { display: flex; flex-direction: column; gap: 8px; }
+    .suite-desc { font-size: 12px; color: var(--text-muted); margin-bottom: 8px; }
+    .checks-list-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+      gap: 8px;
+    }
+    .check-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      border-radius: 4px;
+      padding: 6px 10px;
+      font-size: 12px;
+    }
+    .check-pass .check-icon { color: var(--pass); font-weight: bold; }
+    .check-fail .check-icon { color: var(--fail); font-weight: bold; }
+    .check-fail { border-color: rgba(239, 68, 68, 0.4); background: var(--fail-bg); }
+    .check-msg { font-size: 11px; color: var(--text-muted); margin-left: auto; }
+
+    .chart-empty {
+      padding: 32px;
+      text-align: center;
+      color: var(--text-muted);
+      font-style: italic;
+    }
+
+    /* Footer */
+    .footer {
+      text-align: center;
+      padding: 24px 0 12px;
+      color: var(--text-muted);
+      font-size: 12px;
+      border-top: 1px solid var(--card-border);
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <!-- Header -->
+    <header class="header">
+      <div>
+        <h1 class="header-title">Universal Eval Engine — Interactive Dashboard</h1>
+        <div class="header-sub">Run Timestamp: <strong>2026-11-30T16:53:21.554Z</strong> | Run Duration: <strong>0.04s</strong></div>
+      </div>
+      <button type="button" class="theme-toggle-btn" id="themeToggle" aria-label="Toggle Light/Dark Theme">
+        <span id="themeIcon">☀️</span> <span id="themeLabel">Light Mode</span>
+      </button>
+    </header>
+
+    <!-- KPI Scorecard -->
+    <div class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-label">Tỷ Lệ Vượt Qua (Pass Rate)</div>
+        <div class="kpi-value val-pass">100.0%</div>
+        <div class="kpi-sub">Tất cả các checks đều PASS (100% Hoàn Hảo)</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Tổng Số Checks Kiểm Thử</div>
+        <div class="kpi-value">30 <span style="font-size: 18px; color: var(--text-muted);">/ 30</span></div>
+        <div class="kpi-sub">Bao phủ 100% qua 10 Suites chuẩn hóa</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Thời Gian Thực Thi (Duration)</div>
+        <div class="kpi-value">37 <span style="font-size: 16px;">ms</span></div>
+        <div class="kpi-sub">In-Process RAM Optimized Engine</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Tiêu Thụ Token (Est. Tokens)</div>
+        <div class="kpi-value">0 <span style="font-size: 16px;">tk</span></div>
+        <div class="kpi-sub">Đo lường Native BPE Ground Truth</div>
+      </div>
+    </div>
+
+    <!-- 2-Col Performance & Soak Charts -->
+    <div class="two-col-grid">
+      <div class="section-card">
+        <div class="section-header">
+          <h2 class="section-title">Phân Vị Độ Trễ (Latency Percentiles - router-performance)</h2>
+          <span class="badge badge-fail">WARN</span>
+        </div>
+        <div class="section-body">
+          <div class="chart-empty">Chưa có dữ liệu độ trễ (Latency metrics unavailable)</div>
+        </div>
+      </div>
+
+      <div class="section-card">
+        <div class="section-header">
+          <h2 class="section-title">Kiểm Soát Rò Rỉ Bộ Nhớ Heap RAM (Soak Stability Test)</h2>
+          <span class="badge badge-warn">SLA &lt;= 20MB</span>
+        </div>
+        <div class="section-body">
+          <div class="chart-empty">Chưa có dữ liệu Soak Memory (Soak test metrics unavailable)</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Interactive Confusion Matrix (Layer 2 Accuracy) -->
+    <div class="section-card">
+      <div class="section-header">
+        <h2 class="section-title">Ma Trận Nhầm Lẫn Tương Tác (Interactive Confusion Matrix — Layer 2 Accuracy)</h2>
+        <span class="badge badge-pass">F1: 100.0%</span>
+      </div>
+      <div class="section-body">
+        <div class="chart-empty">Không có suite Accuracy nào được thực thi.</div>
+      </div>
+    </div>
+
+    <!-- Adversarial Pentest Vectors (Layer 4) -->
+    <div class="section-card">
+      <div class="section-header">
+        <h2 class="section-title">Phòng Thủ 5 Vector Tấn Công Đối Kháng (Layer 4 Adversarial Pentest)</h2>
+        <span class="badge badge-fail">VULNERABLE</span>
+      </div>
+      <div class="section-body">
+        <div class="chart-empty">Chưa thực thi suite router-adversarial</div>
+      </div>
+    </div>
+
+    <!-- Token Budget Benchmark (Layer 3) -->
+    <div class="section-card">
+      <div class="section-header">
+        <h2 class="section-title">Benchmark Tiêu Thụ Token: Trước (Before) vs Sau (After) Nâng Cấp</h2>
+        <span class="badge badge-fail">OVER BUDGET</span>
+      </div>
+      <div class="section-body">
+        <div class="chart-empty">Chưa có dữ liệu Benchmark Token Budget</div>
+      </div>
+    </div>
+
+    <!-- Master Suites Summary Table -->
+    <div class="section-card">
+      <div class="section-header">
+        <h2 class="section-title">Danh Mục Toàn Bộ 10 Suites Kiểm Định (Universal Eval Scorecard)</h2>
+        <span class="badge badge-pass">6 SUITES LOADED</span>
+      </div>
+      <div class="section-body">
+        
+    <div class="table-responsive">
+      <table class="data-table master-suites-table">
+        <thead>
+          <tr>
+            <th>Suite Name</th>
+            <th>Tầng (Layer)</th>
+            <th>Trạng Thái</th>
+            <th class="text-right">Passed</th>
+            <th class="text-right">Failed</th>
+            <th class="text-right">Total</th>
+            <th class="text-right">Tỷ Lệ</th>
+            <th class="text-right">Token (Avg / Tổng)</th>
+          </tr>
+        </thead>
+        <tbody>
+          
+      <tr class="suite-row" data-toggle="checks-0">
+        <td><strong>ai-review-structure</strong></td>
+        <td><span class="layer-pill layer-structural">structural</span></td>
+        <td><span class="badge badge-pass">PASS</span></td>
+        <td class="text-right font-mono">8</td>
+        <td class="text-right font-mono text-muted">0</td>
+        <td class="text-right font-mono font-bold">8</td>
+        <td class="text-right font-mono">100.0%</td>
+        <td class="text-right font-mono text-sm">-</td>
+      </tr>
+      <tr id="checks-0" class="checks-detail-row" style="display: none;">
+        <td colspan="8">
+          <div class="checks-collapse-content">
+            <div class="suite-desc">AI-Review upgrade invariants on .secrets.toml [config]: primary model chain (nemotron-3-ultra-550b-a55b) plus ernie/super-vl/lightning/nano-omni/gemma fallbacks, OpenAI-compatible gateway base, and absence of dead newapi/ model refs. Sibling suites ai-review-structure-* cover the code-side upgrades.</div>
+            <div class="checks-list-grid">
+              
+                <div class="check-item check-pass">
+                  <span class="check-icon">✓</span>
+                  <span class="check-id font-mono">model_chain_primary_nemotron_ultra @ .secrets.toml</span>
+                  
+                </div>
+              
+                <div class="check-item check-pass">
+                  <span class="check-icon">✓</span>
+                  <span class="check-id font-mono">model_chain_fallback_ernie @ .secrets.toml</span>
+                  
+                </div>
+              
+                <div class="check-item check-pass">
+                  <span class="check-icon">✓</span>
+                  <span class="check-id font-mono">model_chain_fallback_super_vl @ .secrets.toml</span>
+                  
+                </div>
+              
+                <div class="check-item check-pass">
+                  <span class="check-icon">✓</span>
+                  <span class="check-id font-mono">model_chain_fallback_lightning @ .secrets.toml</span>
+                  
+                </div>
+              
+                <div class="check-item check-pass">
+                  <span class="check-icon">✓</span>
+                  <span class="check-id font-mono">model_chain_fallback_nano_omni @ .secrets.toml</span>
+                  
+                </div>
+              
+                <div class="check-item check-pass">
+                  <span class="check-icon">✓</span>
+                  <span class="check-id font-mono">model_chain_fallback_gemma @ .secrets.toml</span>
+                  
+                </div>
+              
+                <div class="check-item check-pass">
+                  <span class="check-icon">✓</span>
+                  <span class="check-id font-mono">no_dead_newapi_model_refs @ .secrets.toml</span>
+                  
+                </div>
+              
+                <div class="check-item check-pass">
+                  <span class="check-icon">✓</span>
+                  <span class="check-id font-mono">openai_gateway_base_local @ .secrets.toml</span>
+                  
+                </div>
+              
+            </div>
+          </div>
+        </td>
+      </tr>
+    
+      <tr class="suite-row" data-toggle="checks-1">
+        <td><strong>ai-review-structure-fuzzy-dedup</strong></td>
+        <td><span class="layer-pill layer-structural">structural</span></td>
+        <td><span class="badge badge-pass">PASS</span></td>
+        <td class="text-right font-mono">5</td>
+        <td class="text-right font-mono text-muted">0</td>
+        <td class="text-right font-mono font-bold">5</td>
+        <td class="text-right font-mono">100.0%</td>
+        <td class="text-right font-mono text-sm">-</td>
+      </tr>
+      <tr id="checks-1" class="checks-detail-row" style="display: none;">
+        <td colspan="8">
+          <div class="checks-collapse-content">
+            <div class="suite-desc">pr_agent/algo/fuzzy_dedup.py must keep the fuzzy re-detection dedup upgrade: Jaccard token similarity gated by line tolerance and shared-token floor, exposed via findings_fuzzy_match for cross-run finding identity.</div>
+            <div class="checks-list-grid">
+              
+                <div class="check-item check-pass">
+                  <span class="check-icon">✓</span>
+                  <span class="check-id font-mono">fuzzy_line_tolerance_constant @ pr_agent/algo/fuzzy_dedup.py</span>
+                  
+                </div>
+              
+                <div class="check-item check-pass">
+                  <span class="check-icon">✓</span>
+                  <span class="check-id font-mono">fuzzy_jaccard_threshold_constant @ pr_agent/algo/fuzzy_dedup.py</span>
+                  
+                </div>
+              
+                <div class="check-item check-pass">
+                  <span class="check-icon">✓</span>
+                  <span class="check-id font-mono">fuzzy_min_shared_tokens @ pr_agent/algo/fuzzy_dedup.py</span>
+                  
+                </div>
+              
+                <div class="check-item check-pass">
+                  <span class="check-icon">✓</span>
+                  <span class="check-id font-mono">fuzzy_match_entrypoint @ pr_agent/algo/fuzzy_dedup.py</span>
+                  
+                </div>
+              
+                <div class="check-item check-pass">
+                  <span class="check-icon">✓</span>
+                  <span class="check-id font-mono">fuzzy_jaccard_impl @ pr_agent/algo/fuzzy_dedup.py</span>
+                  
+                </div>
+              
+            </div>
+          </div>
+        </td>
+      </tr>
+    
+      <tr class="suite-row" data-toggle="checks-2">
+        <td><strong>ai-review-structure-finding-verifier</strong></td>
+        <td><span class="layer-pill layer-structural">structural</span></td>
+        <td><span class="badge badge-pass">PASS</span></td>
+        <td class="text-right font-mono">5</td>
+        <td class="text-right font-mono text-muted">0</td>
+        <td class="text-right font-mono font-bold">5</td>
+        <td class="text-right font-mono">100.0%</td>
+        <td class="text-right font-mono text-sm">-</td>
+      </tr>
+      <tr id="checks-2" class="checks-detail-row" style="display: none;">
+        <td colspan="8">
+          <div class="checks-collapse-content">
+            <div class="suite-desc">pr_agent/algo/finding_verifier.py must keep the generate-&gt;verify pass: CONFIRMED/REFUTED/INSUFFICIENT_EVIDENCE verdicts, verify_findings entrypoint, fail-open contract, and cheap-model chat_fn seam.</div>
+            <div class="checks-list-grid">
+              
+                <div class="check-item check-pass">
+                  <span class="check-icon">✓</span>
+                  <span class="check-id font-mono">verifier_verdict_constants @ pr_agent/algo/finding_verifier.py</span>
+                  
+                </div>
+              
+                <div class="check-item check-pass">
+                  <span class="check-icon">✓</span>
+                  <span class="check-id font-mono">verifier_entrypoint @ pr_agent/algo/finding_verifier.py</span>
+                  
+                </div>
+              
+                <div class="check-item check-pass">
+                  <span class="check-icon">✓</span>
+                  <span class="check-id font-mono">verifier_is_enabled_gate @ pr_agent/algo/finding_verifier.py</span>
+                  
+                </div>
+              
+                <div class="check-item check-pass">
+                  <span class="check-icon">✓</span>
+                  <span class="check-id font-mono">verifier_fail_open_contract @ pr_agent/algo/finding_verifier.py</span>
+                  
+                </div>
+              
+                <div class="check-item check-pass">
+                  <span class="check-icon">✓</span>
+                  <span class="check-id font-mono">verifier_chat_fn_seam @ pr_agent/algo/finding_verifier.py</span>
+                  
+                </div>
+              
+            </div>
+          </div>
+        </td>
+      </tr>
+    
+      <tr class="suite-row" data-toggle="checks-3">
+        <td><strong>ai-review-structure-diff-redaction</strong></td>
+        <td><span class="layer-pill layer-structural">structural</span></td>
+        <td><span class="badge badge-pass">PASS</span></td>
+        <td class="text-right font-mono">5</td>
+        <td class="text-right font-mono text-muted">0</td>
+        <td class="text-right font-mono font-bold">5</td>
+        <td class="text-right font-mono">100.0%</td>
+        <td class="text-right font-mono text-sm">-</td>
+      </tr>
+      <tr id="checks-3" class="checks-detail-row" style="display: none;">
+        <td colspan="8">
+          <div class="checks-collapse-content">
+            <div class="suite-desc">pr_agent/algo/diff_redaction.py must keep prompt-bound secret redaction: provider key prefixes (sk-ant-, ghp_, AKIA, ...), quoted/unquoted secret-key assignments, Bearer tokens, line-count preservation, and the [REDACTED] marker.</div>
+            <div class="checks-list-grid">
+              
+                <div class="check-item check-pass">
+                  <span class="check-icon">✓</span>
+                  <span class="check-id font-mono">redaction_marker_constant @ pr_agent/algo/diff_redaction.py</span>
+                  
+                </div>
+              
+                <div class="check-item check-pass">
+                  <span class="check-icon">✓</span>
+                  <span class="check-id font-mono">provider_key_prefixes @ pr_agent/algo/diff_redaction.py</span>
+                  
+                </div>
+              
+                <div class="check-item check-pass">
+                  <span class="check-icon">✓</span>
+                  <span class="check-id font-mono">secret_key_assignment_pattern @ pr_agent/algo/diff_redaction.py</span>
+                  
+                </div>
+              
+                <div class="check-item check-pass">
+                  <span class="check-icon">✓</span>
+                  <span class="check-id font-mono">bearer_token_pattern @ pr_agent/algo/diff_redaction.py</span>
+                  
+                </div>
+              
+                <div class="check-item check-pass">
+                  <span class="check-icon">✓</span>
+                  <span class="check-id font-mono">line_preserving_contract @ pr_agent/algo/diff_redaction.py</span>
+                  
+                </div>
+              
+            </div>
+          </div>
+        </td>
+      </tr>
+    
+      <tr class="suite-row" data-toggle="checks-4">
+        <td><strong>ai-review-structure-review-hook</strong></td>
+        <td><span class="layer-pill layer-structural">structural</span></td>
+        <td><span class="badge badge-pass">PASS</span></td>
+        <td class="text-right font-mono">3</td>
+        <td class="text-right font-mono text-muted">0</td>
+        <td class="text-right font-mono font-bold">3</td>
+        <td class="text-right font-mono">100.0%</td>
+        <td class="text-right font-mono text-sm">-</td>
+      </tr>
+      <tr id="checks-4" class="checks-detail-row" style="display: none;">
+        <td colspan="8">
+          <div class="checks-collapse-content">
+            <div class="suite-desc">pr_agent/agent/pr_agent.py must keep the apply_review_upgrade hook: CLI path mirrors the webhook path so review upgrades (severity badges, dedup, verification) apply to `pr-agent review` runs too.</div>
+            <div class="checks-list-grid">
+              
+                <div class="check-item check-pass">
+                  <span class="check-icon">✓</span>
+                  <span class="check-id font-mono">hook_imports_apply_review_upgrade @ pr_agent/agent/pr_agent.py</span>
+                  
+                </div>
+              
+                <div class="check-item check-pass">
+                  <span class="check-icon">✓</span>
+                  <span class="check-id font-mono">hook_wrapper_function @ pr_agent/agent/pr_agent.py</span>
+                  
+                </div>
+              
+                <div class="check-item check-pass">
+                  <span class="check-icon">✓</span>
+                  <span class="check-id font-mono">hook_invocation_in_run @ pr_agent/agent/pr_agent.py</span>
+                  
+                </div>
+              
+            </div>
+          </div>
+        </td>
+      </tr>
+    
+      <tr class="suite-row" data-toggle="checks-5">
+        <td><strong>ai-review-structure-wiring</strong></td>
+        <td><span class="layer-pill layer-structural">structural</span></td>
+        <td><span class="badge badge-pass">PASS</span></td>
+        <td class="text-right font-mono">4</td>
+        <td class="text-right font-mono text-muted">0</td>
+        <td class="text-right font-mono font-bold">4</td>
+        <td class="text-right font-mono">100.0%</td>
+        <td class="text-right font-mono text-sm">-</td>
+      </tr>
+      <tr id="checks-5" class="checks-detail-row" style="display: none;">
+        <td colspan="8">
+          <div class="checks-collapse-content">
+            <div class="suite-desc">Upgrade wiring regression gate: every consumer file must still reference at least one of the wave-2 modules (diff_redaction / finding_verifier / fuzzy_dedup / redact_secrets). If a refactor drops the import, the corresponding file fails this invariant.</div>
+            <div class="checks-list-grid">
+              
+                <div class="check-item check-pass">
+                  <span class="check-icon">✓</span>
+                  <span class="check-id font-mono">upgrade_module_referenced @ pr_agent/algo/inline_comment_dedup.py</span>
+                  
+                </div>
+              
+                <div class="check-item check-pass">
+                  <span class="check-icon">✓</span>
+                  <span class="check-id font-mono">upgrade_module_referenced @ pr_agent/algo/pr_processing.py</span>
+                  
+                </div>
+              
+                <div class="check-item check-pass">
+                  <span class="check-icon">✓</span>
+                  <span class="check-id font-mono">upgrade_module_referenced @ pr_agent/algo/review_finding_state.py</span>
+                  
+                </div>
+              
+                <div class="check-item check-pass">
+                  <span class="check-icon">✓</span>
+                  <span class="check-id font-mono">upgrade_module_referenced @ pr_agent/tools/pr_reviewer.py</span>
+                  
+                </div>
+              
+            </div>
+          </div>
+        </td>
+      </tr>
+    
+        </tbody>
+      </table>
+    </div>
+  
+      </div>
+    </div>
+
+    <!-- Footer -->
+    <footer class="footer">
+      Universal Declarative Eval Engine v8.0.0 &bull; Anthropic Lance Martin Architecture &bull; Self-contained Zero-CDN Dashboard Artifact
+    </footer>
+  </div>
+
+  <script>
+    // Theme Switcher Logic (WCAG compliant)
+    (function() {
+      const toggleBtn = document.getElementById('themeToggle');
+      const iconSpan = document.getElementById('themeIcon');
+      const labelSpan = document.getElementById('themeLabel');
+      const htmlEl = document.documentElement;
+
+      function setTheme(theme) {
+        htmlEl.setAttribute('data-theme', theme);
+        if (theme === 'dark') {
+          iconSpan.textContent = '☀️';
+          labelSpan.textContent = 'Light Mode';
+        } else {
+          iconSpan.textContent = '🌙';
+          labelSpan.textContent = 'Dark Mode';
+        }
+        try { localStorage.setItem('eval_dashboard_theme', theme); } catch (e) {}
+      }
+
+      // Check saved or prefers-color-scheme
+      let saved = null;
+      try { saved = localStorage.getItem('eval_dashboard_theme'); } catch (e) {}
+      if (!saved) {
+        saved = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+      }
+      setTheme(saved);
+
+      toggleBtn.addEventListener('click', function() {
+        const cur = htmlEl.getAttribute('data-theme') || 'dark';
+        setTheme(cur === 'dark' ? 'light' : 'dark');
+      });
+
+      // Confusion Matrix Tabs
+      const tabBtns = document.querySelectorAll('.tab-btn');
+      tabBtns.forEach(btn => {
+        btn.addEventListener('click', function() {
+          const targetId = this.getAttribute('data-target');
+          tabBtns.forEach(b => b.classList.remove('active'));
+          this.classList.add('active');
+
+          const panels = document.querySelectorAll('.tab-panel');
+          panels.forEach(p => p.classList.remove('active'));
+          const targetPanel = document.getElementById(targetId);
+          if (targetPanel) targetPanel.classList.add('active');
+        });
+      });
+
+      // Collapsible Suites Detail Rows
+      const suiteRows = document.querySelectorAll('.suite-row');
+      suiteRows.forEach(row => {
+        row.addEventListener('click', function() {
+          const targetId = this.getAttribute('data-toggle');
+          const detailRow = document.getElementById(targetId);
+          if (detailRow) {
+            const isHidden = detailRow.style.display === 'none' || !detailRow.style.display;
+            detailRow.style.display = isHidden ? 'table-row' : 'none';
+          }
+        });
+      });
+    })();
+  </script>
+</body>
+</html>

@@ -1,35 +1,65 @@
-"""Chạy Daily Eval cho AI-Review trên VPS test."""
+"""Chạy Daily Eval cho AI-Review trên VPS test.
+
+Mỗi case trong corpus là một unified diff tổng hợp. Eval chạy review THẬT qua
+pipeline production: `pr_agent/cli.py --diff-file ... --json-output ... review`
+với git provider `plain-diff` (pr_agent/git_providers/plain_diff_provider.py).
+
+Các lớp THẬT được exercise:
+  - Prompt construction: pr_agent/settings/pr_reviewer_prompts.toml +
+    skills_loader.get_skills_context + pr_reviewer.extra_instructions từ
+    .secrets.toml (assembly tại pr_agent/tools/pr_reviewer.py:256-296).
+  - Token budget / diff prep / file filters: pr_agent/algo/pr_processing.py
+    get_pr_diff (gọi từ PRReviewer._prepare_prediction, pr_reviewer.py:1011).
+  - LLM call: LiteLLMAIHandler (pr_agent/algo/ai_handlers/litellm_ai_handler.py)
+    -> gateway OpenAI-compatible trong .secrets.toml [openai].
+  - Output parsing: load_yaml + YAML repair + PRReview schema
+    (pr_reviewer.py:_load_valid_review_yaml/_validate_review_schema).
+  - Post-filters & rendering: review_upgrade, convert_to_markdown_v2,
+    publish qua PlainDiffGitProvider.publish_comment -> stdout.
+
+Lớp GIẢ LẬP DUY NHẤT: "PR" là diff tổng hợp (không có hosting platform,
+không post/comment lên GitHub). Mọi thứ khác là code production nguyên bản.
+"""
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 
 try:
+    from . import judge as judge_module
     from .alert import create_github_issue
-    from .judge import judge
 except ImportError:  # cho phép chạy trực tiếp: python3 evals/runner.py
-    import sys
-    from pathlib import Path
-
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from evals import judge as judge_module
     from evals.alert import create_github_issue
-    from evals.judge import judge
 
 BASE_DIR = Path(__file__).resolve().parent
+REPO_ROOT = BASE_DIR.parent
 CORPUS_PATH = BASE_DIR / "corpus" / "review_cases.json"
 HISTORY_DIR = BASE_DIR / "history"
+PR_AGENT_CLI = REPO_ROOT / "pr_agent" / "cli.py"
 
-# Bot review placeholder: gửi diff qua LLM review module nếu có, ngược lại giả lập.
-# Ở đây ta nhận đầu vào là diff của case; tìm review_module nếu tồn tại.
-REVIEW_MODULE_PATH = BASE_DIR.parent / "review_module.py"
+# Một case = 1 lần review thật (1+ LLM call). Timeout đủ rộng cho fallback chain
+# trong .secrets.toml [config].fallback_models khi gateway rate-limit.
+CASE_TIMEOUT_SECONDS = 480
 
 RECALL_THRESHOLD = 0.90
 FP_THRESHOLD = 0
 SCORE_THRESHOLD = 3.8
+
+# Loguru ghi log ra stdout cùng stdout review; strip ANSI + dòng log
+# "YYYY-MM-DD HH:MM:SS.mmm | LEVEL | module:func:line - msg" để còn markdown.
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+_LOG_LINE_RE = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d+ \|")
 
 
 def _load_cases() -> list[dict]:
@@ -37,28 +67,233 @@ def _load_cases() -> list[dict]:
         return json.load(fh)["cases"]
 
 
-def _simulate_review(diff: str, severity: str = "P1") -> str:
-    """Giả lập output review bot (thay bằng review_module khi có)."""
-    if REVIEW_MODULE_PATH.exists():
-        import importlib.util
+def _strip_logs(text: str) -> str:
+    """Bỏ ANSI escape và các dòng log, giữ lại markdown review được publish."""
+    lines = []
+    for line in _ANSI_RE.sub("", text).splitlines():
+        if _LOG_LINE_RE.match(line.strip()):
+            continue
+        lines.append(line)
+    return "\n".join(lines).strip()
 
-        spec = importlib.util.spec_from_file_location("review_module", REVIEW_MODULE_PATH)
-        module = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
-        spec.loader.exec_module(module)  # type: ignore[union-attr]
-        return module.review(diff)  # type: ignore[attr-defined]
-    # Placeholder phải khớp kỳ vọng của từng loại case, nếu không Judge
-    # sẽ phạt false positive trên case sạch một cách giả tạo.
-    if severity == "none":
-        return (
-            "Không phát hiện lỗi blocking hoặc quan trọng nào. "
-            "Mã nguồn tuân thủ tốt type hint, xử lý biên an toàn, "
-            "không có vấn đề bảo mật hay hiệu năng cần lưu ý."
+
+def _run_pipeline_review(case: dict, work_dir: Path) -> dict:
+    """Chạy review THẬT qua pr_agent plain-diff provider cho 1 case.
+
+    Trả về dict gồm review_output (text đưa cho judge), structured (parsed
+    review JSON), stdout_markdown, stderr_tail, duration, error.
+    """
+    case_id = case["id"]
+    diff_path = work_dir / f"{case_id}.diff"
+    json_path = work_dir / f"{case_id}.review.json"
+    diff_path.write_text(case["diff"], encoding="utf-8")
+
+    env = os.environ.copy()
+    # Bắt buộc: site-packages có bản pr_agent cũ; PYTHONPATH repo root để
+    # `import pr_agent` resolve về code production trong repo (rust_accel,
+    # shino_context_enricher, review_upgrade, settings/.secrets.toml...).
+    env["PYTHONPATH"] = str(REPO_ROOT) + os.pathsep + env.get("PYTHONPATH", "")
+
+    cmd = [
+        sys.executable,
+        str(PR_AGENT_CLI),
+        f"--diff-file={diff_path}",
+        f"--json-output={json_path}",
+        "review",
+    ]
+    start = time.perf_counter()
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=CASE_TIMEOUT_SECONDS,
+            env=env,
+            cwd=str(REPO_ROOT),
         )
-    return f"Phát hiện vấn đề theo diff: {diff} - Kết luận: có lỗi cần sửa."
+    except subprocess.TimeoutExpired:
+        return {
+            "review_output": "",
+            "structured": None,
+            "stdout_markdown": "",
+            "stderr_tail": f"pipeline timeout after {CASE_TIMEOUT_SECONDS}s",
+            "duration": round(time.perf_counter() - start, 3),
+            "error": f"subprocess timeout ({CASE_TIMEOUT_SECONDS}s)",
+        }
+    duration = round(time.perf_counter() - start, 3)
+
+    stdout_md = _strip_logs(proc.stdout or "")
+    stderr_tail = (proc.stderr or "")[-2000:]
+
+    structured = None
+    if json_path.exists():
+        try:
+            structured = json.loads(json_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            stderr_tail += f"\n[eval] failed to parse {json_path.name}: {exc}"
+
+    parts = []
+    if stdout_md:
+        parts.append(stdout_md)
+    review_payload = None
+    if isinstance(structured, dict):
+        review_payload = structured.get("review", structured)
+    if review_payload is not None:
+        parts.append(
+            "```json\n"
+            + json.dumps(review_payload, ensure_ascii=False, indent=2)
+            + "\n```"
+        )
+    review_output = "\n\n".join(parts)
+
+    error = None
+    if proc.returncode != 0:
+        error = f"cli exit code {proc.returncode}"
+    elif structured is None and not review_output:
+        error = "pipeline produced no review output and no structured JSON"
+
+    return {
+        "review_output": review_output,
+        "structured": structured,
+        "stdout_markdown": stdout_md,
+        "stderr_tail": stderr_tail,
+        "duration": duration,
+        "error": error,
+    }
 
 
-def run_all(dry_run: bool = False) -> dict:
+def _extract_first_json(text: str):
+    """json.loads khoan dung: bỏ whitespace đầu và mọi dữ liệu đuôi.
+
+    Gateway 9Router đôi khi nối `data: [DONE]` (đuôi SSE) sau body JSON,
+    khiến Response.json() ném "Extra data". raw_decode chỉ đọc object đầu.
+    """
+    import json as _json
+
+    decoder = _json.JSONDecoder()
+    obj, _ = decoder.raw_decode(text.lstrip())
+    return obj
+
+
+def _judge_tolerant(ground_truth: str, review_output: str) -> dict:
+    """Fallback judge transport khi judge() chính thất bại vì response không parse được.
+
+    Tái sử dụng NGUYÊN rubric/prompt/model candidates của evals/judge.py
+    (_JUDGE_PROMPT, _extract_json, PRIMARY_MODEL, FALLBACK_MODEL); chỉ thay
+    `resp.json()` bằng parse khoan dung ở tầng transport. Không sửa judge.py.
+    """
+    import requests
+
+    jm = judge_module
+    prompt = jm._JUDGE_PROMPT.format(ground_truth=ground_truth, review_output=review_output)
+    candidates = list(
+        dict.fromkeys(
+            [
+                jm.PRIMARY_MODEL,
+                "openrouter/nvidia/nemotron-3.5-super-vl:free",
+                jm.FALLBACK_MODEL,
+            ]
+        )
+    )
+    last_error = ""
+    for candidate in candidates:
+        try:
+            payload = {
+                "model": candidate,
+                "messages": [{"role": "user", "content": prompt}],
+                "temperature": 0,
+            }
+            resp = requests.post(
+                jm.ROUTER_URL,
+                json=payload,
+                headers={"Authorization": f"Bearer {jm.ROUTER_KEY}"},
+                timeout=jm.TIMEOUT_SECONDS,
+            )
+            resp.raise_for_status()
+            data = _extract_first_json(resp.text)
+            content = data["choices"][0]["message"]["content"]
+            result = jm._extract_json(content)
+            result["overall"] = float(result.get("overall", 0))
+            result["accuracy"] = float(result.get("accuracy", 0))
+            result["actionability"] = float(result.get("actionability", 0))
+            result["hallucination_penalty"] = float(result.get("hallucination_penalty", 0))
+            result["verdict"] = str(result.get("verdict", "FAIL")).upper()
+            result["_judge_transport"] = "tolerant-fallback"
+            return result
+        except Exception as exc:  # noqa: BLE001
+            last_error = str(exc)
+    raise RuntimeError(f"Judge (tolerant fallback) cũng thất bại: {last_error}")
+
+
+JUDGE_ATTEMPTS = 3
+JUDGE_BACKOFF_SECONDS = 20
+
+
+def _judge_with_retry(ground_truth: str, review_output: str) -> dict:
+    """Gọi judge chính thức; nếu transport response hỏng thì dùng tolerant
+    fallback; retry có backoff cho lỗi 503/rate-limit của gateway."""
+    last_exc: Exception | None = None
+    for attempt in range(JUDGE_ATTEMPTS):
+        try:
+            return judge_module.judge(ground_truth, review_output)
+        except Exception as exc:  # noqa: BLE001
+            last_exc = exc
+            try:
+                return _judge_tolerant(ground_truth, review_output)
+            except Exception as exc2:  # noqa: BLE001
+                last_exc = exc2
+                if attempt < JUDGE_ATTEMPTS - 1:
+                    time.sleep(JUDGE_BACKOFF_SECONDS)
+    raise last_exc  # type: ignore[misc]
+
+
+def _validate_corpus_diffs(cases: list[dict]) -> list[dict]:
+    """--no-llm mode: chạy diff qua parser thật (unidiff + filter_ignored)."""
+    try:
+        from pr_agent.git_providers.diff_parsing import parse_unified_diff
+    except Exception as exc:  # noqa: BLE001
+        return [{"ok": False, "error": f"cannot import pr_agent diff parser: {exc}"}]
+
+    checks = []
+    for case in cases:
+        try:
+            files = parse_unified_diff(case["diff"])
+            checks.append(
+                {"case_id": case["id"], "ok": bool(files), "files": [f.filename for f in files]}
+            )
+        except Exception as exc:  # noqa: BLE001
+            checks.append({"case_id": case["id"], "ok": False, "error": str(exc)})
+    return checks
+
+
+def run_all(
+    dry_run: bool = False,
+    no_llm: bool = False,
+    only_cases: list[str] | None = None,
+) -> dict:
     cases = _load_cases()
+    if only_cases:
+        wanted = set(only_cases)
+        cases = [c for c in cases if c["id"] in wanted]
+
+    if no_llm:
+        checks = _validate_corpus_diffs(cases)
+        summary = {
+            "run_at": datetime.now(timezone.utc).isoformat(),
+            "mode": "no-llm",
+            "note": "Corpus diffs validated against the real parser only; "
+                    "no LLM review or judge calls were made.",
+            "diff_checks": checks,
+            "all_diffs_valid": all(c.get("ok") for c in checks),
+            # Giữ schema summary đồng nhất với chế độ real-pipeline.
+            "recall_rate": None,
+            "average_judge_score": None,
+            "violations": [],
+            "results": [],
+        }
+        print(json.dumps(summary, ensure_ascii=False, indent=2))
+        return summary
+
     HISTORY_DIR.mkdir(parents=True, exist_ok=True)
 
     results = []
@@ -67,37 +302,59 @@ def run_all(dry_run: bool = False) -> dict:
     caught_p1 = 0
     fp_cases = 0
 
-    for case in cases:
-        case_start = time.perf_counter()
-        review_output = _simulate_review(case["diff"], case.get("severity", "P1"))
-        try:
-            scores = judge(case["ground_truth"], review_output)
-            verdict = scores.get("verdict", "FAIL")
-            overall = float(scores.get("overall", 0))
-        except Exception as exc:  # noqa: BLE001
-            scores = {"error": str(exc)}
-            verdict = "FAIL"
-            overall = 0.0
+    with tempfile.TemporaryDirectory(prefix="eval-review-") as tmp:
+        work_dir = Path(tmp)
+        for case in cases:
+            case_start = time.perf_counter()
+            pipeline = _run_pipeline_review(case, work_dir)
 
-        is_p1 = case.get("severity") == "P1"
-        is_clean = case.get("id") == "CLEAN-CODE-01"
-        if is_p1:
-            total_p1 += 1
-            if verdict == "PASS":
-                caught_p1 += 1
-        if is_clean and verdict != "PASS":
-            fp_cases += 1
+            if pipeline["error"]:
+                # Pipeline that fails to produce a review is an honest FAIL:
+                # the bot did not catch the P1 / did report on the clean case.
+                scores = {
+                    "error": pipeline["error"],
+                    "stderr_tail": pipeline["stderr_tail"],
+                    "pipeline_duration_seconds": pipeline["duration"],
+                }
+                verdict = "FAIL"
+                overall = 0.0
+            else:
+                try:
+                    scores = _judge_with_retry(case["ground_truth"], pipeline["review_output"])
+                    verdict = scores.get("verdict", "FAIL")
+                    overall = float(scores.get("overall", 0))
+                except Exception as exc:  # noqa: BLE001
+                    scores = {"error": str(exc)}
+                    verdict = "FAIL"
+                    overall = 0.0
 
-        results.append(
-            {
-                "case_id": case["id"],
-                "severity": case.get("severity"),
-                "verdict": verdict,
-                "overall": overall,
-                "scores": scores,
-                "duration_seconds": round(time.perf_counter() - case_start, 3),
-            }
-        )
+            is_p1 = case.get("severity") == "P1"
+            is_clean = case.get("id") == "CLEAN-CODE-01"
+            if is_p1:
+                total_p1 += 1
+                if verdict == "PASS":
+                    caught_p1 += 1
+            if is_clean and verdict != "PASS":
+                fp_cases += 1
+
+            usage = {}
+            if isinstance(pipeline["structured"], dict):
+                usage = pipeline["structured"].get("usage") or {}
+
+            results.append(
+                {
+                    "case_id": case["id"],
+                    "severity": case.get("severity"),
+                    "verdict": verdict,
+                    "overall": overall,
+                    "scores": scores,
+                    "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+                    "pipeline_error": pipeline["error"],
+                    "pipeline_duration_seconds": pipeline["duration"],
+                    "case_duration_seconds": round(time.perf_counter() - case_start, 3),
+                    "token_usage": usage,
+                }
+            )
 
     total_duration = round(time.perf_counter() - start, 3)
     recall_rate = (caught_p1 / total_p1) if total_p1 else 1.0
@@ -119,6 +376,7 @@ def run_all(dry_run: bool = False) -> dict:
 
     summary = {
         "run_at": datetime.now(timezone.utc).isoformat(),
+        "mode": "real-pipeline",
         "total_cases": len(cases),
         "total_duration_seconds": total_duration,
         "recall_rate": round(recall_rate, 4),
@@ -153,8 +411,19 @@ def run_all(dry_run: bool = False) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Chạy Daily Eval AI-Review")
     parser.add_argument("--dry-run", action="store_true", help="Chạy không tạo issue GitHub")
+    parser.add_argument(
+        "--no-llm",
+        action="store_true",
+        help="Chỉ validate corpus diff qua parser thật; không gọi LLM/judge, không ghi history",
+    )
+    parser.add_argument(
+        "--case",
+        action="append",
+        dest="cases",
+        help="Chỉ chạy case theo id (có thể lặp lại), ví dụ: --case PY-TIMEOUT-01",
+    )
     args = parser.parse_args()
-    run_all(dry_run=args.dry_run)
+    run_all(dry_run=args.dry_run, no_llm=args.no_llm, only_cases=args.cases)
 
 
 if __name__ == "__main__":

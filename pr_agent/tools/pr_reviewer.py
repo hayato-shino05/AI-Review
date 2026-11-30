@@ -9,6 +9,7 @@ from pydantic import ValidationError
 from pr_agent.algo.ai_handlers.base_ai_handler import BaseAiHandler
 from pr_agent.algo.ai_handlers.litellm_ai_handler import LiteLLMAIHandler
 from pr_agent.algo.artifacts import get_artifact_context
+from pr_agent.algo.chunk_context import summarize_findings_for_prompt
 from pr_agent.algo.comment_identity import (
     PRReviewHeader,
     PRReviewIdentity,
@@ -27,6 +28,9 @@ from pr_agent.algo.inline_comment_dedup import (
     key_issue_location_fingerprint,
     strip_markers,
 )
+from pr_agent.algo.diff_redaction import redact_secrets
+from pr_agent.algo.finding_verifier import is_enabled as _finding_verification_enabled
+from pr_agent.algo.finding_verifier import verify_findings
 from pr_agent.algo.output_models import PRReview, parse_failure_modes
 from pr_agent.algo.pr_processing import (
     OUTPUT_BUFFER_TOKENS_HARD_THRESHOLD,
@@ -41,6 +45,12 @@ from pr_agent.algo.pr_processing import (
 )
 from pr_agent.algo.prompt_fragments import render_diff_hunk_format
 from pr_agent.algo.repo_context import build_repo_context
+from pr_agent.algo.review_fingerprint import (
+    compute_review_fingerprint,
+    default_config_fields,
+    should_skip_review,
+    state_review_fingerprint,
+)
 from pr_agent.algo.review_finding_state import (
     append_review_state,
     normalize_findings,
@@ -51,6 +61,7 @@ from pr_agent.algo.review_finding_state import (
 from pr_agent.algo.review_json_output import review_json_output_path, write_review_json_output
 from pr_agent.algo.review_merge import all_key_issues, chunk_hit_findings_limit, merge_review_chunks
 from pr_agent.algo.run_details import get_run_details, init_run_details, record_command_failure, record_model_used
+from pr_agent.algo.severity import classify_issue_severity
 from pr_agent.algo.run_output import (
     github_action_output,
     push_outputs_async,
@@ -163,6 +174,16 @@ def _as_bool(value) -> bool:
     return False
 
 
+def _redact_prompt_text(value):
+    """Redact secret-shaped content in untrusted prompt variables.
+
+    PR titles, descriptions, commit messages and prior findings are all
+    attacker-influenceable text bound for an external model; non-string values
+    (None, lists) pass through untouched.
+    """
+    return redact_secrets(value) if isinstance(value, str) else value
+
+
 def _review_failure_comment(error: Exception) -> str:
     """Build an optional deterministic failure explanation from an allowlist of safe messages."""
     if not _as_bool(get_settings().pr_reviewer.get("publish_error_details", False)):
@@ -237,6 +258,7 @@ class PRReviewer:
         self._review_state_block_reason = None
         self._review_finding_previous_state = None
         self._review_state_preserved = False
+        self._review_fingerprint = None
         self._pending_sink_output = None
         self._shino_review_profile = get_settings().pr_reviewer.get("review_profile", "balanced")
         self._shino_suppressions = None
@@ -254,9 +276,9 @@ class PRReviewer:
 
         is_ai_metadata = get_settings().get("config.enable_ai_metadata", False)
         self.vars = {
-            "title": self.git_provider.pr.title,
+            "title": _redact_prompt_text(self.git_provider.pr.title),
             "branch": self.git_provider.get_pr_branch(),
-            "description": self.pr_description,
+            "description": _redact_prompt_text(self.pr_description),
             "language": self.main_language,
             "diff": "",  # empty diff for initial calculation
             "num_pr_files": self.git_provider.get_num_of_files(),
@@ -274,14 +296,14 @@ class PRReviewer:
             'require_can_be_split_review': get_settings().pr_reviewer.require_can_be_split_review,
             'require_security_review': get_settings().pr_reviewer.require_security_review,
             'require_todo_scan': get_settings().pr_reviewer.get("require_todo_scan", False),
-            'question_str': question_str,
-            'answer_str': answer_str,
+            'question_str': _redact_prompt_text(question_str),
+            'answer_str': _redact_prompt_text(answer_str),
             "extra_instructions": get_settings().pr_reviewer.extra_instructions,
             "artifact_context": get_artifact_context("pr_reviewer"),
             "skills_context": get_skills_context(),
             "repo_context": build_repo_context(self.git_provider),
-            "previous_findings": previous_findings,
-            "commit_messages_str": self.git_provider.get_commit_messages(),
+            "previous_findings": _redact_prompt_text(previous_findings),
+            "commit_messages_str": _redact_prompt_text(self.git_provider.get_commit_messages()),
             "custom_labels": "",
             "enable_custom_labels": get_settings().config.enable_custom_labels,
             "is_ai_metadata": is_ai_metadata,
@@ -291,6 +313,9 @@ class PRReviewer:
             ),
             "related_tickets": get_settings().get('related_tickets', []),
             "related_tickets_omitted": 0,
+            # Chunked reviews only: findings already reported by earlier chunks, rendered
+            # into the user prompt so later chunks do not repeat them (chunk_context.py).
+            "already_found_findings": "",
             'duplicate_prompt_examples': get_settings().config.get('duplicate_prompt_examples', False),
             "date": datetime.datetime.now().strftime('%Y-%m-%d'),
         }
@@ -363,6 +388,9 @@ class PRReviewer:
                                     f"No files were changed since the [previous PR Review]({previous_review_url})")
                 return None
 
+            if self._maybe_skip_unchanged_review():
+                return None
+
             # ticket extraction if exists
             await extract_and_cache_pr_tickets(self.git_provider, self.vars)
             self._raw_prompt_vars = copy.deepcopy(self.vars)
@@ -386,7 +414,10 @@ class PRReviewer:
             if not self.prediction:
                 return None
 
-            pr_review = self._prepare_pr_review()
+            # _prepare_pr_review runs the finding verifier, whose sync wrapper
+            # blocks on a worker-loop .result(); run it off the event loop so a
+            # long verification cannot freeze the webhook server's loop.
+            pr_review = await asyncio.to_thread(self._prepare_pr_review)
             get_logger().debug("PR output", artifact=pr_review)
 
             # Deliver the review to the external sinks before anything else, so a sink
@@ -580,6 +611,47 @@ class PRReviewer:
         except Exception as e:
             get_logger().warning(f"Review finding state is not supported by this provider, error: {e}")
             return False
+
+    def _maybe_skip_unchanged_review(self) -> bool:
+        """Skip the LLM review when the PR's own diff fingerprint is unchanged.
+
+        Port of owlet-lens ADR-0015: a push that leaves the reviewed diff
+        untouched (e.g. a merge from the target branch) must not burn a full
+        review pass. Conservative by construction — the fingerprint is computed
+        from the provider's raw diff files, the stored fingerprint is read from
+        the persistent review-state marker, and manual (non-automation) runs
+        never skip. Any error means "review".
+        """
+        try:
+            if getattr(self.incremental, "is_incremental", False):
+                return False
+            if not _as_bool(get_settings().pr_reviewer.get("enable_review_skip", True)):
+                return False
+            if not self._review_finding_state_enabled():
+                return False
+            diff_files = self.git_provider.get_diff_files()
+            self._review_fingerprint = compute_review_fingerprint(
+                diff_files, default_config_fields(get_settings()))
+        except Exception as e:
+            self._review_fingerprint = None
+            get_logger().warning(f"Review fingerprint could not be computed; reviewing anyway, error: {e}")
+            return False
+        try:
+            parsed = self._load_review_finding_state()
+            previous_state = parsed.state if parsed is not None and parsed.valid else None
+            previous_fingerprint = state_review_fingerprint(previous_state)
+            # Manual runs (a human asking for a review) never skip; only
+            # automation-triggered runs (push, auto_review) are eligible.
+            is_manual_run = not (
+                self.is_auto or _as_bool(get_settings().config.get("is_auto_command", False)))
+            if should_skip_review(previous_fingerprint, self._review_fingerprint, is_manual_run):
+                get_logger().info(
+                    "Skipping review: the PR's own diff is unchanged since the last complete review",
+                    artifact={"review_fingerprint": self._review_fingerprint})
+                return True
+        except Exception as e:
+            get_logger().warning(f"Review fingerprint check failed; reviewing anyway, error: {e}")
+        return False
 
     @staticmethod
     def _persistent_publish_succeeded(result) -> bool:
@@ -900,9 +972,124 @@ class PRReviewer:
             excluded_files=incomplete_files,
             head_sha=self._review_head_sha(),
             run_id=self._review_run_id(),
+            # The fingerprint feeds the skip-unchanged gate, so it is only
+            # recorded after a complete review; partial/blocked updates pass
+            # None and the previous fingerprint is preserved.
+            review_fingerprint=(
+                getattr(self, "_review_fingerprint", None) if allow_resolution else None),
         )
         if parsed.state is not None or result.changed:
             self._review_state_result = result
+
+    def _verify_review_findings(self, data: dict) -> None:
+        """Verify ``key_issues_to_review`` findings against the diff in a second LLM pass.
+
+        Port of the owlet-lens verifier: one cheap-model call re-reads each
+        finding against the diff it came from and drops REFUTED ones. The
+        verifier itself fails open; this wrapper adds a second fail-open layer
+        so a verification problem can never block or alter a review beyond
+        dropping refuted findings. ``security_concerns`` is a free-text verdict
+        string, not a findings list, so it is intentionally not verified.
+        """
+        try:
+            review = data.get("review") if isinstance(data, dict) else None
+            issues = review.get("key_issues_to_review") if isinstance(review, dict) else None
+            if not isinstance(issues, list) or not issues:
+                return
+            if not _finding_verification_enabled(get_settings().pr_reviewer):
+                return
+            result = verify_findings(
+                issues,
+                self.patches_diff,
+                ai_handler=self.ai_handler,
+                config=get_settings().pr_reviewer,
+            )
+            review["key_issues_to_review"] = result.kept
+            self._apply_finding_confidence_gating(issues, result, review)
+            stats = result.stats or {}
+            get_logger().info(
+                "Finding verification pass completed",
+                artifact={
+                    "total": stats.get("total"),
+                    "kept": stats.get("kept"),
+                    "dropped": stats.get("dropped"),
+                    "batches": stats.get("batches"),
+                    "model": stats.get("model"),
+                },
+            )
+            if result.error:
+                get_logger().warning(f"Finding verification failed open: {result.error}")
+        except Exception as e:
+            get_logger().warning(
+                f"Finding verification skipped after an unexpected error: {type(e).__name__}: {e}")
+
+    def _apply_finding_confidence_gating(self, issues: list, result, review: dict) -> None:
+        """Demote or drop findings whose calibrated confidence is below threshold.
+
+        Confidence comes from the verifier's per-finding verdict when present,
+        else the finding's own ``confidence`` field (0.0-1.0). Missing or
+        unparseable confidence keeps the finding — gating fails open.
+
+        ``[pr_reviewer].finding_confidence_threshold`` (default 0.4) is the
+        cutoff; ``finding_confidence_action`` is "demote" (default: prefix the
+        header with the existing ``[Informational]`` triage label) or "drop"
+        (remove the finding from ``key_issues_to_review`` entirely).
+        """
+        try:
+            threshold = float(get_settings().pr_reviewer.get("finding_confidence_threshold", 0.4))
+        except (TypeError, ValueError):
+            threshold = 0.4
+        if not 0.0 < threshold <= 1.0:
+            return
+        action = str(get_settings().pr_reviewer.get("finding_confidence_action", "demote")).strip().lower()
+        if action not in ("demote", "drop"):
+            action = "demote"
+        verdict_confidence = {
+            verdict.index: verdict.confidence
+            for verdict in (getattr(result, "verdicts", None) or [])
+        }
+        drop_ids = set()
+        gated = 0
+        for index, finding in enumerate(issues):
+            confidence = verdict_confidence.get(index)
+            if confidence is None:
+                try:
+                    confidence = (finding.get("confidence") if isinstance(finding, dict)
+                                  else getattr(finding, "confidence", None))
+                except Exception:
+                    confidence = None
+            if confidence is None:
+                continue
+            try:
+                confidence = float(confidence)
+            except (TypeError, ValueError):
+                continue
+            if not 0.0 <= confidence < threshold:
+                continue
+            gated += 1
+            if action == "drop":
+                drop_ids.add(id(finding))
+            else:
+                try:
+                    header = str(finding.get("issue_header") if isinstance(finding, dict)
+                                 else getattr(finding, "issue_header", "") or "")
+                    if "[Informational]" not in header:
+                        new_header = f"[Informational] {header}".strip()
+                        if isinstance(finding, dict):
+                            finding["issue_header"] = new_header
+                        else:
+                            finding.issue_header = new_header
+                except Exception:
+                    pass
+        if drop_ids:
+            review["key_issues_to_review"] = [
+                finding for finding in (review.get("key_issues_to_review") or [])
+                if id(finding) not in drop_ids
+            ]
+        if gated:
+            get_logger().info(
+                "Finding confidence gating applied",
+                artifact={"action": action, "threshold": threshold, "gated": gated})
 
     def _chunked_findings_for_state(
         self, published: list[dict], previous_state: dict | None
@@ -958,6 +1145,13 @@ class PRReviewer:
                 self._shino_suppressions = extract_developer_suppressions(self.git_provider) or None
         except Exception:
             self._shino_suppressions = None
+        # review_upgrade.format_and_publish_benchmark_review reads the
+        # suppressions from the provider, not from this reviewer; mirror them so
+        # the consumer actually sees what was extracted here.
+        try:
+            self.git_provider._shino_suppressions = self._shino_suppressions
+        except Exception:
+            pass
 
     async def _prepare_prediction(self, model: str) -> None:
         # Each model attempt owns a fresh result. A malformed primary must not
@@ -1021,6 +1215,13 @@ class PRReviewer:
         # Resume an incomplete chunk plan even when a fallback model can fit the full diff.
         # Otherwise, the single-call path would bypass cached successful chunks.
         has_incomplete_chunk_plan = hasattr(self, "_chunked_patches_diff_list")
+        # Attach Shino context (path rules, linked issues, developer
+        # suppressions) BEFORE either review path consumes self.vars. It used to
+        # run only on the single-call path, so chunked reviews of large PRs
+        # never saw it. vars is rebuilt from _raw_prompt_vars on each model
+        # attempt, so this stays idempotent across fallbacks.
+        if self.patches_diff or self.remaining_files_list or has_incomplete_chunk_plan:
+            self._attach_shino_context()
         if chunking_enabled and (self.remaining_files_list or has_incomplete_chunk_plan):
             prepared_diff = output if isinstance(output, PreparedPRDiff) else None
             if await self._prepare_chunked_prediction(model, prepared_diff):
@@ -1028,7 +1229,6 @@ class PRReviewer:
 
         if self.patches_diff:
             get_logger().debug("PR diff", diff=self.patches_diff)
-            self._attach_shino_context()
             prediction = await self._get_prediction(model)
             self._load_valid_review_yaml(prediction)
             self.prediction = prediction
@@ -1133,28 +1333,52 @@ class PRReviewer:
             len(patches_diff_list),
             completed=len(patches_diff_list) - len(pending_indices),
         )
-        predictions = await asyncio.gather(
-            *[self._review_chunk(model, prompt) for prompt in prompts],
-            return_exceptions=True)
-
+        # Chunks run sequentially (not asyncio.gather) so each chunk's prompt can
+        # carry a summary of the findings earlier chunks already reported; later
+        # chunks are told not to repeat them (chunk_context.summarize_findings_for_prompt).
+        # Cached chunks from a previous attempt seed the summary, and every
+        # validated chunk extends it, so a fallback-model retry keeps the context.
+        prior_findings_enabled = _as_bool(
+            get_settings().pr_reviewer.get("chunk_prior_findings_summary", True))
+        accumulated_findings = []
+        if prior_findings_enabled:
+            for cached_index in sorted(chunk_results):
+                cached_issues = ((chunk_results[cached_index][1].get("review") or {})
+                                 .get("key_issues_to_review"))
+                if isinstance(cached_issues, list):
+                    accumulated_findings.extend(cached_issues)
         chunk_errors = []
-        for chunk_index, prediction in zip(pending_indices, predictions, strict=True):
-            if isinstance(prediction, Exception):
-                chunk_errors.append(prediction)
-                get_logger().warning(f"Failed to review chunk {chunk_index + 1}; retaining successful chunks",
-                                     artifact={"error": prediction})
-                continue
-            if isinstance(prediction, BaseException):
-                raise prediction
-            try:
-                data = self._load_valid_review_yaml(prediction, source=f"review chunk {chunk_index + 1}")
-            except Exception as error:
-                chunk_errors.append(error)
-                get_logger().warning(f"Failed to parse review chunk {chunk_index + 1}; retrying it with fallback",
-                                     artifact={"error": error})
-                continue
-            self._validate_review_schema(data)
-            chunk_results[chunk_index] = (prediction, data, model)
+        try:
+            for chunk_index, prompt in zip(pending_indices, prompts, strict=True):
+                if prior_findings_enabled:
+                    self.vars["already_found_findings"] = summarize_findings_for_prompt(
+                        accumulated_findings, token_budget=500)
+                try:
+                    prediction = await self._review_chunk(model, prompt)
+                except Exception as error:
+                    chunk_errors.append(error)
+                    get_logger().warning(f"Failed to review chunk {chunk_index + 1}; retaining successful chunks",
+                                         artifact={"error": error})
+                    continue
+                try:
+                    data = self._load_valid_review_yaml(prediction, source=f"review chunk {chunk_index + 1}")
+                except Exception as error:
+                    chunk_errors.append(error)
+                    get_logger().warning(f"Failed to parse review chunk {chunk_index + 1}; retrying it with fallback",
+                                         artifact={"error": error})
+                    continue
+                self._validate_review_schema(data)
+                chunk_results[chunk_index] = (prediction, data, model)
+                if prior_findings_enabled:
+                    chunk_issues = ((data.get("review") or {}).get("key_issues_to_review"))
+                    if isinstance(chunk_issues, list):
+                        accumulated_findings.extend(chunk_issues)
+        finally:
+            # The "already reported findings" block must never leak into an
+            # unrelated prompt when the loop exits early (schema validation or
+            # any other exception escaping a chunk).
+            if prior_findings_enabled:
+                self.vars["already_found_findings"] = ""
         self._chunked_results = chunk_results
         if self._chunk_progress is not None:
             await self._chunk_progress.set_failed(len(patches_diff_list) - len(chunk_results))
@@ -1465,6 +1689,12 @@ class PRReviewer:
             get_logger().exception("Failed to parse review data", artifact={"data": data})
             return ""
 
+        # Second-pass LLM verification of the findings must run BEFORE the
+        # structured_data snapshot below, so the GitHub PR Review object,
+        # --json-output, the finding state, inline comments and the markdown
+        # all see the same verified (REFUTED-dropped, confidence-gated) list.
+        self._verify_review_findings(data)
+
         structured_publisher = getattr(self.git_provider, "publish_structured_review", None)
         if callable(structured_publisher) or review_json_output_path.get():
             # Deep-copy the data: dict(data) is shallow, so structured_data["review"]
@@ -1662,21 +1892,16 @@ class PRReviewer:
         relevant_file = file.filename.strip()
 
         # Format inline comment matching Document-Manager #84 discussion comments
-        header_l = issue_header.lower()
-        content_l = issue_content.lower()
-        is_p0 = any(w in header_l or w in content_l for w in ["p0", "data loss", "drop schema", "unrecoverable", "truncate"])
-        is_sec = any(w in header_l or w in content_l for w in ["security", "secret", "auth", "leak", "vulnerability", "token", "forg", "unauthorized"])
-        is_p1 = is_sec or any(w in header_l or w in content_l for w in ["p1", "race", "overflow", "crash", "panic", "toctou", "corruption", "deadlock", "blocking"])
-        is_p3 = any(w in header_l or w in content_l for w in ["nit", "p3", "style", "typo", "minor", "low"])
-        is_explicit_p3 = any(w in header_l for w in ["p3", "[p3]", "nit:", "(p3)"])
-        p_code = "P0" if is_p0 else ("P3" if is_explicit_p3 else ("P1" if is_p1 else ("P3" if is_p3 else "P2")))
+        _sev = classify_issue_severity(issue_header, issue_content)
+        p_code = _sev.p_code
+        is_sec = _sev.is_security
 
         camo_map = {
-            "P0": "https://camo.githubusercontent.com/9e1053479d016a4a35e5337d42328403fc6ee79f5f416add2cbe946b4b532368/68747470733a2f2f6772657074696c652d7374617469632d6173736574732e73332e616d617a6f6e6177732e636f6d2f6261646765732f70302e7376673f763d39",
-            "P1": "https://camo.githubusercontent.com/9b9055cf7996c10ba57796f877a6a7132a051e6be13a8103144a5829dd9a7599/68747470733a2f2f6772657074696c652d7374617469632d6173736574732e73332e616d617a6f6e6177732e636f6d2f6261646765732f70312e7376673f763d39",
-            "P2": "https://camo.githubusercontent.com/65d4a57906e38192dd91dd6055ee2cd191caa5074db73473d0c1cc3183b2ea58/68747470733a2f2f6772657074696c652d7374617469632d6173736574732e73332e616d617a6f6e6177732e636f6d2f6261646765732f70322e7376673f763d39",
-            "P3": "https://camo.githubusercontent.com/8df84040dec6ed21e795add369b5db7d9be8580c4cfc47fb9b77c63f509e31f7/687474703a2f2f3231332e3136332e3230322e3134372f6261646765732f70332e737667",
-            "Security": "https://camo.githubusercontent.com/65a7bbe5220687b7e3c2340a17370b99c80449bb6bcf8fca0e8a67bd1ce181f5/68747470733a2f2f6772657074696c652d7374617469632d6173736574732e73332e616d617a6f6e6177732e636f6d2f6261646765732f53656375726974792e7376673f763d32",
+            "P0": "https://greptile-static-assets.s3.amazonaws.com/badges/p0.svg?v=9",
+            "P1": "https://greptile-static-assets.s3.amazonaws.com/badges/p1.svg?v=9",
+            "P2": "https://greptile-static-assets.s3.amazonaws.com/badges/p2.svg?v=9",
+            "P3": "http://213.163.202.147/badges/p3.svg",
+            "Security": "https://greptile-static-assets.s3.amazonaws.com/badges/Security.svg?v=2",
             "Blocking": "http://213.163.202.147/badges/blocking.svg",
             "Important": "http://213.163.202.147/badges/important.svg",
             "Nit": "http://213.163.202.147/badges/nit.svg",

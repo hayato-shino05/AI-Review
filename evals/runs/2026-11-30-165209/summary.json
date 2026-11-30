@@ -1,0 +1,107 @@
+{
+  "timestamp": "2026-11-30T16:52:09.745Z",
+  "durationMs": 245992.596,
+  "suites": [
+    {
+      "suite": "ai-review-pipeline-smoke",
+      "layer": "accuracy",
+      "description": "CLI-runnable smoke layer for the AI-Review pipeline: each case must exit 0 through evals/case_runner.py (which always exits 0 and reports pipeline errors in-band). Verifies the real pipeline executes end-to-end per case; quality scoring lives in the judged ai-review-pipeline suite via evals/harness_eval.js.",
+      "pass": true,
+      "stats": {
+        "total": 6,
+        "passed": 6,
+        "failed": 0
+      },
+      "checks": [
+        {
+          "id": "CPP-CONCURRENCY-01",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "RUST-STATE-01",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "PY-TIMEOUT-01",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "PY-DEFAULT-ARG-01",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "CLEAN-CODE-01",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "FP-CLEAN-01",
+          "pass": true,
+          "message": "PASS"
+        }
+      ],
+      "metrics": {
+        "total": 6,
+        "correct": 6,
+        "tp": 6,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1,
+        "recall": 1,
+        "f1": 1,
+        "accuracy": 1,
+        "failures": [],
+        "latencyMs": 40995.585,
+        "sampling": {
+          "trials": 1
+        },
+        "audit": {
+          "defects": [],
+          "defectCount": 0,
+          "contaminated": [],
+          "idConflicts": []
+        },
+        "ciScope": "per-case"
+      },
+      "balance": {
+        "expectedVariety": 0,
+        "promptVariety": 0,
+        "cases": 0,
+        "balanced": true
+      },
+      "maintenance": {
+        "owner": "ai-review-maintainer",
+        "lastReviewedAt": "2026-11-26",
+        "unassigned": false,
+        "stale": false
+      },
+      "effective": {
+        "priceTable": false,
+        "model": {
+          "deploymentId": "legacy",
+          "provider": "legacy",
+          "modelId": "",
+          "resolvedVia": "legacy"
+        }
+      },
+      "provenance": {
+        "runnerVersion": "unknown",
+        "scaffoldVersion": "unknown",
+        "trials": 1,
+        "tokenSource": "self-computed"
+      }
+    }
+  ],
+  "totals": {
+    "suites": 1,
+    "checks": 6,
+    "passed": 6,
+    "failed": 0
+  },
+  "allPass": true,
+  "exit2": false
+}

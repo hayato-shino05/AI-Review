@@ -1,19 +1,22 @@
 ---
 name: shino-review
-description: "Two-axis review protocol: Standards (12 Fowler Smells, 5-Question Test Gate) vs Spec Conformance (AC, Scope Creep), 4-tier triage (Actionable, Informational, Addressed, False Positive), evidence-labeled findings, review loop governance (Max 3 rounds, scoped commit review)."
-version: 2.1.0
+description: "Two-axis review protocol: Standards vs Spec Conformance (AC, Scope Creep), review loop governance (Max 3 rounds, scoped commit review), confidence calibration. Severity ladder, 4-tier triage, and evidence labels are mandated by the elite review instructions — apply them, do not restate them."
+version: 2.2.0
 ---
 
 # Shino Review Protocol (Compressed for LLM Context)
+
+NOTE: the severity ladder ([BLOCKING]/[IMPORTANT]/[NIT]/[QUESTION]), the 4-tier
+triage ([Actionable]/[Informational]/[Already-Addressed]/[False-Positive]),
+evidence labels ([measured]/[inferred]/[guess]), the 12 Fowler smells, and the
+5-Question Test Gate are fully specified in the elite review instructions
+injected alongside this skill — do not duplicate them here.
 
 ## 1. Negative Anchoring Table (Review Anti-Habit Invariants)
 
 | Bad Habit | Mandatory Invariant |
 |---|---|
-| Performative flattery ("Looks great!", "LGTM") | Refute-first adversarial stance; zero praise filler. |
 | Endless re-review (>3 rounds, full re-scan) | Max 3-Round Hard Stop; Round 2+ reviews only the fix diff. |
-| Scattered symptom patching | Pattern Grouping: fix once at shared root-cause choke point. |
-| Re-flagging settled issues | Frozen Review Contract: Round 2+ verifies fix efficacy + regressions only. |
 | Blind capitulation to feedback | Evaluate feedback technically; refute false positives with evidence. |
 | Unproven completion claims | Iron Law: no claims without fresh execution evidence. |
 
@@ -23,37 +26,20 @@ Prevents single-agent conflation (style noise crowding out real defects):
 
 **Axis 1 — Standards, Clean Code & Test Quality:**
 - Layer boundaries (Presentation / Application / Domain / Infrastructure), strict typing, identifier unity, structured error handling, zero secret exposure.
-- 12 Fowler Smells: Mysterious Name, Duplicated Code, Feature Envy, Data Clumps, Primitive Obsession, Repeated Switches, Shotgun Surgery, Divergent Change, Speculative Generality, Message Chains, Middle Man, Refused Bequest.
-- 5-Question Test Gate: pins behavior? fails if broke? duplicates? snapshot/private-shape? mock-only tautology?
+- Fowler smells and the 5-Question Test Gate per the elite instructions.
 
 **Axis 2 — Spec Conformance, Acceptance Criteria & Scope Creep:**
 - Map every requirement from PR/Issue description to concrete code and tests.
 - Flag missing acceptance criteria as REQUIREMENTS MISSING; unrelated changes as SCOPE CREEP.
 - Verify claimed behavior against actual diff, never against the PR description alone.
 
-## 3. Four-Tier Issue Triage
-
-Classify EVERY finding with exactly one tier label:
-- **[Actionable]**: defect, security risk, invariant violation, logic bug, broken test. Must fix at root cause.
-- **[Informational]**: non-blocking suggestion or trade-off question. Apply if beneficial.
-- **[Already-Addressed]**: code already fixed in later commits. Verify diff, mark resolved.
-- **[False-Positive]**: hallucination or invalid assumption. Refute with concrete evidence.
-
-## 4. Evidence-Labeling Mandate
-
-Every technical claim inside a finding carries exactly one evidence label:
-- `[measured]` — verified from the diff itself (line numbers, exact calls).
-- `[inferred]` — grounded deduction from call patterns or invariants.
-- `[guess]` — hypothesis; MUST state the assumption and what would confirm it.
-Findings without labels, or with [guess] used for BLOCKING severity, are invalid output.
-
-## 5. Review Loop Governance
+## 3. Review Loop Governance
 
 - Round 1: full diff review. Round 2+: only the fix commit's patch. Never re-scan the whole PR.
 - Max 3 rounds; beyond that, escalate to architectural review instead of patching.
 - Every finding: `file_path:line_number` + concrete failure scenario (inputs/state -> crash/leak/corruption).
-- Severity ladder: [BLOCKING] logic flaw/memory/security/race/contract break; [IMPORTANT] latent risk/perf/loose exceptions; [NIT] readability only when needed; [QUESTION] unclear intent needing justification.
 
-## 6. Confidence Calibration
+## 4. Triage, Evidence & Confidence
 
-Score 1-5 calibrated: 5 = safe, zero outstanding findings; 4 = minor edge cases; 3 = architectural issues present; <=2 = not safe to merge (security or race outstanding). Deduct one level if any finding lacks evidence label.
+- Attach exactly one triage label ([Actionable]/[Informational]/[Already-Addressed]/[False-Positive]) and one evidence label ([measured]/[inferred]/[guess]) to every finding, per the elite instructions.
+- Score 1-5 calibrated: 5 = safe, zero outstanding findings; 4 = minor edge cases; 3 = architectural issues present; <=2 = not safe to merge (security or race outstanding). Deduct one level if any finding lacks an evidence label.

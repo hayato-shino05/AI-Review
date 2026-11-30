@@ -1,0 +1,31 @@
+{
+  "suite": "ai-review-structure-review-hook",
+  "description": "pr_agent/agent/pr_agent.py must keep the apply_review_upgrade hook: CLI path mirrors the webhook path so review upgrades (severity badges, dedup, verification) apply to `pr-agent review` runs too.",
+  "layer": "structural",
+  "owner": "ai-review-maintainer",
+  "lastReviewedAt": "2026-11-26",
+  "targets": {
+    "files": ["pr_agent/agent/pr_agent.py"]
+  },
+  "invariants": [
+    {
+      "id": "hook_imports_apply_review_upgrade",
+      "type": "regex_match",
+      "pattern": "from pr_agent\\.servers\\.review_upgrade import apply_review_upgrade|import apply_review_upgrade",
+      "description": "apply_review_upgrade is imported from pr_agent.servers.review_upgrade"
+    },
+    {
+      "id": "hook_wrapper_function",
+      "type": "regex_match",
+      "pattern": "def _apply_review_upgrade_for_command\\(",
+      "description": "_apply_review_upgrade_for_command wrapper exists for the CLI path"
+    },
+    {
+      "id": "hook_invocation_in_run",
+      "type": "regex_match",
+      "pattern": "_apply_review_upgrade_for_command\\(pr_url\\)",
+      "description": "The wrapper is invoked for command-mode reviews (mirrors github_app webhook path)"
+    }
+  ],
+  "canary": "evals-canary-c3ad567b1a261919"
+}

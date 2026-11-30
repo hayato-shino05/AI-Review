@@ -11,6 +11,7 @@ from functools import partial
 from pr_agent.algo.ai_handlers.base_ai_handler import BaseAiHandler
 from pr_agent.algo.ai_handlers.litellm_ai_handler import LiteLLMAIHandler
 from pr_agent.algo.artifacts import get_artifact_context
+from pr_agent.algo.diff_redaction import redact_secrets
 from pr_agent.algo.comment_identity import (
     PRCodeSuggestionsHeader,
     PRCodeSuggestionsIdentity,
@@ -296,9 +297,9 @@ class PRCodeSuggestions:
 
         is_ai_metadata = get_settings().get("config.enable_ai_metadata", False)
         self.vars = {
-            "title": self.git_provider.pr.title,
+            "title": redact_secrets(self.git_provider.pr.title),
             "branch": self.git_provider.get_pr_branch(),
-            "description": self.pr_description,
+            "description": redact_secrets(self.pr_description),
             "language": self.main_language,
             "diff": "",  # empty diff for initial calculation
             "diff_no_line_numbers": "",  # empty diff for initial calculation
@@ -308,7 +309,7 @@ class PRCodeSuggestions:
             "skills_context": get_skills_context(),
             "repo_context": build_repo_context(self.git_provider),
             "suggestion_discussion_context": self._load_suggestion_discussion_context(),
-            "commit_messages_str": self.git_provider.get_commit_messages(),
+            "commit_messages_str": redact_secrets(self.git_provider.get_commit_messages()),
             "relevant_best_practices": "",
             "is_ai_metadata": is_ai_metadata,
             "diff_hunk_format": render_diff_hunk_format(
@@ -342,7 +343,9 @@ class PRCodeSuggestions:
         if not _supports_code_suggestion_state(self.git_provider):
             return ""
         try:
-            return self.git_provider.get_code_suggestion_thread_context()
+            # Thread discussion bodies are user-controlled; redact secrets
+            # before they are bound into the model prompt.
+            return redact_secrets(self.git_provider.get_code_suggestion_thread_context())
         except Exception as e:
             get_logger().warning(f"Failed to load prior code suggestion discussions: {e}")
             return ""

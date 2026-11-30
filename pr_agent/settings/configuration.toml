@@ -215,6 +215,26 @@ enable_review_coverage_footer=true
 # into chunks, review each chunk, and merge the per-chunk results into one review.
 enable_large_pr_chunking=false
 max_number_of_calls=3 # maximum number of chunk review calls, used only when enable_large_pr_chunking is true
+# Prior-findings summary for chunked reviews: each chunk after the first sees a token-capped
+# summary of findings earlier chunks already reported, and is told not to repeat them.
+chunk_prior_findings_summary=true
+# Semantic chunking: keep import-linked and test<->implementation files contiguous when packing
+# large-PR chunks (uses chunk_context.build_semantic_file_groups ordering).
+semantic_chunking=false
+# Skip-unchanged gate: when the PR's own diff fingerprint matches the last complete review's
+# (e.g. a merge from the target branch), automated runs skip the LLM review. Manual runs never skip.
+enable_review_skip=true
+# Finding verification: a second cheap-model pass re-reads each key finding against the diff and
+# drops REFUTED ones before publishing. Fails open — a verifier error keeps all findings.
+finding_verification_enabled=true
+finding_verification_batch_size=15 # findings per verification call
+finding_verification_timeout_seconds=120 # timeout per verification call
+finding_verification_total_timeout_seconds=180 # wall-clock cap across all verification batches
+# Confidence gating: findings whose calibrated confidence (verifier verdict, else the
+# model's own per-finding "confidence" 0.0-1.0) is below the threshold are demoted to
+# [Informational] or dropped. Missing confidence always keeps the finding (fail-open).
+finding_confidence_threshold=0.4 # 0.0-1.0 cutoff; findings below it are gated
+finding_confidence_action="demote" # "demote" = [Informational] label, "drop" = remove finding
 
 [pr_description] # /describe #
 publish_labels=false

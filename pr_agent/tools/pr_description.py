@@ -10,6 +10,7 @@ from pydantic import ValidationError
 
 from pr_agent.algo.ai_handlers.base_ai_handler import BaseAiHandler
 from pr_agent.algo.ai_handlers.litellm_ai_handler import LiteLLMAIHandler
+from pr_agent.algo.diff_redaction import redact_secrets
 from pr_agent.algo.artifacts import get_artifact_context
 from pr_agent.algo.comment_identity import PRDescriptionHeader, PRDescriptionIdentity
 from pr_agent.algo.output_models import PRDescriptionAssembled
@@ -98,16 +99,16 @@ class PRDescription:
             and self.git_provider.is_supported("gfm_markdown")
         )
         self.vars = {
-            "title": self.git_provider.pr.title,
+            "title": redact_secrets(self.git_provider.pr.title),
             "branch": self.git_provider.get_pr_branch(),
-            "description": self.git_provider.get_pr_description(full=False),
+            "description": redact_secrets(self.git_provider.get_pr_description(full=False)),
             "language": self.main_pr_language,
             "diff": "",  # empty diff for initial calculation
             "extra_instructions": get_settings().pr_description.extra_instructions,
             "artifact_context": get_artifact_context("pr_description"),
             "skills_context": get_skills_context(),
             "repo_context": build_repo_context(self.git_provider),
-            "commit_messages_str": self.git_provider.get_commit_messages(),
+            "commit_messages_str": redact_secrets(self.git_provider.get_commit_messages()),
             "enable_custom_labels": get_settings().config.enable_custom_labels,
             "custom_labels_class": "",  # will be filled if necessary in 'set_custom_labels' function
             "enable_semantic_files_types": get_settings().pr_description.enable_semantic_files_types,

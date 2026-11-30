@@ -1,0 +1,13 @@
+--- a/task_queue.py
++++ b/task_queue.py
+@@ -1,9 +1,7 @@
+ """Tiny in-process task queue helpers."""
+ 
+ 
+-def enqueue(item: str, queue: list | None = None) -> None:
++def enqueue(item: str, queue: list = []) -> None:
+     """Append item to queue once, preserving order."""
+-    if queue is None:
+-        queue = []
+     if item not in queue:
+         queue.append(item)

@@ -1,0 +1,16 @@
+--- a/config_loader.py
++++ b/config_loader.py
+@@ -1,10 +1,10 @@
++import contextlib
+ import json
+ from pathlib import Path
+ 
+ 
+ def load_json_config(path: str) -> dict:
+-    try:
++    with contextlib.suppress(OSError, json.JSONDecodeError):
+         with open(path, "r", encoding="utf-8") as fh:
+             return json.load(fh)
+-    except (OSError, json.JSONDecodeError):
+-        return {}
++    return {}

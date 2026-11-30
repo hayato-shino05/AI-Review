@@ -1,0 +1,25 @@
+{
+  "ai-review-pipeline-smoke": {
+    "total": 6,
+    "correct": 6,
+    "tp": 6,
+    "fp": 0,
+    "fn": 0,
+    "precision": 1,
+    "recall": 1,
+    "f1": 1,
+    "accuracy": 1,
+    "failures": [],
+    "latencyMs": 40995.585,
+    "sampling": {
+      "trials": 1
+    },
+    "audit": {
+      "defects": [],
+      "defectCount": 0,
+      "contaminated": [],
+      "idConflicts": []
+    },
+    "ciScope": "per-case"
+  }
+}

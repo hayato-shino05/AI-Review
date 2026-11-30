@@ -265,22 +265,31 @@ def _coerce_string_list_config(value):
 
 
 def _configured_client_retries():
-    """config.num_retries as a non-negative int, or None (unset/invalid = client defaults).
+    """Per-call client retries: SHINO_LLM_NUM_RETRIES env, then config.num_retries, else 1.
+
+    None is returned only for invalid values (= client defaults).
 
     Invalid values are logged and ignored rather than raised: this is read on the request
     path, and a config typo should not fail the run nor be wrapped and retried as an API
     error by the caller's exception handling.
     """
-    value = get_settings().config.get("num_retries", None)
-    if value is None:
-        return None
+    # SHINO_LLM_NUM_RETRIES overrides config.num_retries; default 1 caps the
+    # client's own per-call retries so they don't multiply the handler's retry
+    # loop (see the kwargs["num_retries"] site in chat_completion).
+    env_value = os.environ.get("SHINO_LLM_NUM_RETRIES")
+    if env_value is not None and env_value.strip():
+        value = env_value
+    else:
+        value = get_settings().config.get("num_retries", None)
+        if value is None:
+            return 1
     try:
         parsed = int(str(value).strip())
     except ValueError:
-        get_logger().warning(f"Ignoring invalid config.num_retries: {value!r}")
+        get_logger().warning(f"Ignoring invalid num_retries value: {value!r}")
         return None
     if parsed < 0:
-        get_logger().warning(f"Ignoring negative config.num_retries: {parsed}")
+        get_logger().warning(f"Ignoring negative num_retries value: {parsed}")
         return None
     return parsed
 
@@ -1348,10 +1357,28 @@ class LiteLLMAIHandler(BaseAiHandler):
 
     @staticmethod
     def _canonical_openrouter_model(model: str, provider: str | None) -> str | None:
-        """Return an OpenRouter-prefixed model for request-control matching."""
-        if provider != "openrouter" or not isinstance(model, str):
+        """Return an OpenRouter-prefixed model for request-control matching.
+
+        The LiteLLM provider is resolved from the first ``/`` segment, so a model
+        routed through an OpenAI-compatible gateway that forwards to OpenRouter
+        (e.g. ``openai/openrouter/<slug>`` hitting ``127.0.0.1:20128``) resolves
+        to ``openai`` and the OpenRouter request controls would be skipped. Detect
+        the ``openrouter/`` segment anywhere in the model string so
+        ``provider.data_collection`` and the other controls still apply.
+        """
+        if not isinstance(model, str) or not model:
             return None
-        return model if model.startswith("openrouter/") else f"openrouter/{model}"
+        has_openrouter_segment = model.startswith("openrouter/") or "/openrouter/" in model
+        if provider != "openrouter" and not has_openrouter_segment:
+            return None
+        if model.startswith("openrouter/"):
+            return model
+        idx = model.rfind("openrouter/")
+        if idx != -1:
+            # Canonicalize to ``openrouter/<rest>`` so downstream
+            # ``startswith("openrouter/")`` checks keep working.
+            return "openrouter/" + model[idx + len("openrouter/"):]
+        return f"openrouter/{model}"
 
     @staticmethod
     def _gpt6_model_name(model: str) -> str | None:
@@ -2166,7 +2193,22 @@ class LiteLLMAIHandler(BaseAiHandler):
     ) -> dict:
         """Apply handler-local OpenRouter routing, reasoning, and output controls."""
         openrouter_settings = self._openrouter_controls
-        extra_body = kwargs.get("extra_body") or {}
+        extra_body = kwargs.get("extra_body")
+        if not isinstance(extra_body, dict):
+            if extra_body:
+                get_logger().warning(
+                    "Ignoring non-dict litellm extra_body; applying OpenRouter controls to a fresh dict."
+                )
+            extra_body = {}
+        provider_cfg = extra_body.get("provider")
+        if provider_cfg is not None and not isinstance(provider_cfg, dict):
+            get_logger().warning(
+                "Ignoring non-dict extra_body.provider; OpenRouter controls will replace it."
+            )
+            provider_cfg = None
+        if provider_cfg is None:
+            provider_cfg = {}
+            extra_body["provider"] = provider_cfg
 
         # Normalize operator-controlled config: Dynaconf/env overrides can
         # arrive as strings (AUTO_CAST_FOR_DYNACONF is disabled), so coerce
@@ -2174,11 +2216,24 @@ class LiteLLMAIHandler(BaseAiHandler):
         provider_only = _as_list(openrouter_settings.get("provider_only", []))
         provider_order = _as_list(openrouter_settings.get("provider_order", []))
         if provider_only:
-            extra_body.setdefault("provider", {})["only"] = provider_only
+            provider_cfg["only"] = provider_only
         elif provider_order:
-            provider = extra_body.setdefault("provider", {})
-            provider["order"] = provider_order
-            provider["allow_fallbacks"] = _as_bool(openrouter_settings.get("allow_fallbacks", True), default=True)
+            provider_cfg["order"] = provider_order
+            provider_cfg["allow_fallbacks"] = _as_bool(openrouter_settings.get("allow_fallbacks", True), default=True)
+
+        # OpenRouter data-collection policy is opt-in: :free endpoints require
+        # the account's "free model training" allowance, so injecting "deny"
+        # makes every free model unreachable (404 no endpoints). Only send the
+        # field when SHINO_OPENROUTER_DATA_COLLECTION=allow|deny is explicit;
+        # an explicit extra_body provider.data_collection always wins.
+        data_collection = os.environ.get("SHINO_OPENROUTER_DATA_COLLECTION", "").strip().lower()
+        if data_collection:
+            if data_collection not in ("deny", "allow"):
+                get_logger().warning(
+                    f"Ignoring invalid SHINO_OPENROUTER_DATA_COLLECTION '{data_collection}'."
+                )
+            else:
+                provider_cfg.setdefault("data_collection", data_collection)
 
         reasoning = {}
         effective_reasoning_effort = str(
@@ -3312,7 +3367,7 @@ class LiteLLMAIHandler(BaseAiHandler):
                 routed_model, model, custom_llm_provider
             )
             capability_model = self._canonical_openrouter_model(completion_model, request_provider) or completion_model
-            if request_provider == "openrouter" and capability_model.endswith((":nitro", ":floor")):
+            if capability_model.startswith("openrouter/") and capability_model.endswith((":nitro", ":floor")):
                 capability_model = capability_model.rsplit(":", 1)[0]
             output_limit_param = self._output_token_limit_param(
                 capability_model,

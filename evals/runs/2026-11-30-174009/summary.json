@@ -1,0 +1,360 @@
+{
+  "timestamp": "2026-11-30T17:40:09.589Z",
+  "durationMs": 10.948,
+  "suites": [
+    {
+      "suite": "ai-review-structure",
+      "layer": "structural",
+      "description": "AI-Review upgrade invariants on .secrets.toml [config]: primary model chain (nemotron-3-ultra-550b-a55b) plus ernie/super-vl/lightning/nano-omni/gemma fallbacks, OpenAI-compatible gateway base, and absence of dead newapi/ model refs. Sibling suites ai-review-structure-* cover the code-side upgrades.",
+      "pass": true,
+      "stats": {
+        "total": 8,
+        "passed": 8,
+        "failed": 0
+      },
+      "checks": [
+        {
+          "id": "model_chain_primary_nemotron_ultra @ .secrets.toml",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "model_chain_fallback_ernie @ .secrets.toml",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "model_chain_fallback_super_vl @ .secrets.toml",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "model_chain_fallback_lightning @ .secrets.toml",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "model_chain_fallback_nano_omni @ .secrets.toml",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "model_chain_fallback_gemma @ .secrets.toml",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "no_dead_newapi_model_refs @ .secrets.toml",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "openai_gateway_base_local @ .secrets.toml",
+          "pass": true,
+          "message": "PASS"
+        }
+      ],
+      "balance": {
+        "invariantTypes": 2,
+        "dominantType": "regex_match",
+        "dominantShare": 0.875,
+        "balanced": false,
+        "reason": "single-invariant-type"
+      },
+      "maintenance": {
+        "owner": "ai-review-maintainer",
+        "lastReviewedAt": "2026-11-26",
+        "unassigned": false,
+        "stale": false
+      },
+      "effective": {
+        "priceTable": false,
+        "model": {
+          "deploymentId": "legacy",
+          "provider": "legacy",
+          "modelId": "",
+          "resolvedVia": "legacy"
+        }
+      },
+      "provenance": {
+        "runnerVersion": "unknown",
+        "scaffoldVersion": "unknown",
+        "trials": 1,
+        "tokenSource": "self-computed"
+      }
+    },
+    {
+      "suite": "ai-review-structure-fuzzy-dedup",
+      "layer": "structural",
+      "description": "pr_agent/algo/fuzzy_dedup.py must keep the fuzzy re-detection dedup upgrade: Jaccard token similarity gated by line tolerance and shared-token floor, exposed via findings_fuzzy_match for cross-run finding identity.",
+      "pass": false,
+      "stats": {
+        "total": 5,
+        "passed": 4,
+        "failed": 1
+      },
+      "checks": [
+        {
+          "id": "fuzzy_line_tolerance_constant @ pr_agent/algo/fuzzy_dedup.py",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "fuzzy_jaccard_threshold_constant @ pr_agent/algo/fuzzy_dedup.py",
+          "pass": false,
+          "message": "Pattern /FUZZY_JACCARD_THRESHOLD\\s*=\\s*0\\.60/ not found in pr_agent/algo/fuzzy_dedup.py"
+        },
+        {
+          "id": "fuzzy_min_shared_tokens @ pr_agent/algo/fuzzy_dedup.py",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "fuzzy_match_entrypoint @ pr_agent/algo/fuzzy_dedup.py",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "fuzzy_jaccard_impl @ pr_agent/algo/fuzzy_dedup.py",
+          "pass": true,
+          "message": "PASS"
+        }
+      ],
+      "balance": {
+        "invariantTypes": 1,
+        "dominantType": "regex_match",
+        "dominantShare": 1,
+        "balanced": true
+      },
+      "maintenance": {
+        "owner": "ai-review-maintainer",
+        "lastReviewedAt": "2026-11-26",
+        "unassigned": false,
+        "stale": false
+      },
+      "effective": {
+        "priceTable": false,
+        "model": {
+          "deploymentId": "legacy",
+          "provider": "legacy",
+          "modelId": "",
+          "resolvedVia": "legacy"
+        }
+      },
+      "provenance": {
+        "runnerVersion": "unknown",
+        "scaffoldVersion": "unknown",
+        "trials": 1,
+        "tokenSource": "self-computed"
+      }
+    },
+    {
+      "suite": "ai-review-structure-review-upgrade",
+      "description": "",
+      "phase": "load",
+      "pass": false,
+      "stats": {
+        "total": 1,
+        "passed": 0,
+        "failed": 1
+      },
+      "checks": [
+        {
+          "id": "spec_loaded",
+          "pass": false,
+          "message": "spec not found: ../../opt/AI-Review/evals/specs/ai-review-structure-review-upgrade.json"
+        }
+      ],
+      "balance": {
+        "invariantTypes": 0,
+        "dominantType": null,
+        "dominantShare": 0,
+        "balanced": true
+      },
+      "maintenance": {
+        "owner": "unassigned",
+        "lastReviewedAt": null,
+        "unassigned": true,
+        "stale": false
+      },
+      "effective": {
+        "priceTable": false,
+        "model": {
+          "deploymentId": "legacy",
+          "provider": "legacy",
+          "modelId": "",
+          "resolvedVia": "legacy"
+        }
+      },
+      "provenance": {
+        "runnerVersion": "unknown",
+        "scaffoldVersion": "unknown",
+        "trials": 1,
+        "tokenSource": "self-computed"
+      }
+    },
+    {
+      "suite": "ai-review-structure-review-state",
+      "description": "",
+      "phase": "load",
+      "pass": false,
+      "stats": {
+        "total": 1,
+        "passed": 0,
+        "failed": 1
+      },
+      "checks": [
+        {
+          "id": "spec_loaded",
+          "pass": false,
+          "message": "spec not found: ../../opt/AI-Review/evals/specs/ai-review-structure-review-state.json"
+        }
+      ],
+      "balance": {
+        "invariantTypes": 0,
+        "dominantType": null,
+        "dominantShare": 0,
+        "balanced": true
+      },
+      "maintenance": {
+        "owner": "unassigned",
+        "lastReviewedAt": null,
+        "unassigned": true,
+        "stale": false
+      },
+      "effective": {
+        "priceTable": false,
+        "model": {
+          "deploymentId": "legacy",
+          "provider": "legacy",
+          "modelId": "",
+          "resolvedVia": "legacy"
+        }
+      },
+      "provenance": {
+        "runnerVersion": "unknown",
+        "scaffoldVersion": "unknown",
+        "trials": 1,
+        "tokenSource": "self-computed"
+      }
+    },
+    {
+      "suite": "ai-review-structure-verifier",
+      "description": "",
+      "phase": "load",
+      "pass": false,
+      "stats": {
+        "total": 1,
+        "passed": 0,
+        "failed": 1
+      },
+      "checks": [
+        {
+          "id": "spec_loaded",
+          "pass": false,
+          "message": "spec not found: ../../opt/AI-Review/evals/specs/ai-review-structure-verifier.json"
+        }
+      ],
+      "balance": {
+        "invariantTypes": 0,
+        "dominantType": null,
+        "dominantShare": 0,
+        "balanced": true
+      },
+      "maintenance": {
+        "owner": "unassigned",
+        "lastReviewedAt": null,
+        "unassigned": true,
+        "stale": false
+      },
+      "effective": {
+        "priceTable": false,
+        "model": {
+          "deploymentId": "legacy",
+          "provider": "legacy",
+          "modelId": "",
+          "resolvedVia": "legacy"
+        }
+      },
+      "provenance": {
+        "runnerVersion": "unknown",
+        "scaffoldVersion": "unknown",
+        "trials": 1,
+        "tokenSource": "self-computed"
+      }
+    },
+    {
+      "suite": "ai-review-structure-diff-redaction",
+      "layer": "structural",
+      "description": "pr_agent/algo/diff_redaction.py must keep prompt-bound secret redaction: provider key prefixes (sk-ant-, ghp_, AKIA, ...), quoted/unquoted secret-key assignments, Bearer tokens, line-count preservation, and the [REDACTED] marker.",
+      "pass": true,
+      "stats": {
+        "total": 5,
+        "passed": 5,
+        "failed": 0
+      },
+      "checks": [
+        {
+          "id": "redaction_marker_constant @ pr_agent/algo/diff_redaction.py",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "provider_key_prefixes @ pr_agent/algo/diff_redaction.py",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "secret_key_assignment_pattern @ pr_agent/algo/diff_redaction.py",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "bearer_token_pattern @ pr_agent/algo/diff_redaction.py",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "line_preserving_contract @ pr_agent/algo/diff_redaction.py",
+          "pass": true,
+          "message": "PASS"
+        }
+      ],
+      "balance": {
+        "invariantTypes": 1,
+        "dominantType": "regex_match",
+        "dominantShare": 1,
+        "balanced": true
+      },
+      "maintenance": {
+        "owner": "ai-review-maintainer",
+        "lastReviewedAt": "2026-11-26",
+        "unassigned": false,
+        "stale": false
+      },
+      "effective": {
+        "priceTable": false,
+        "model": {
+          "deploymentId": "legacy",
+          "provider": "legacy",
+          "modelId": "",
+          "resolvedVia": "legacy"
+        }
+      },
+      "provenance": {
+        "runnerVersion": "unknown",
+        "scaffoldVersion": "unknown",
+        "trials": 1,
+        "tokenSource": "self-computed"
+      }
+    }
+  ],
+  "totals": {
+    "suites": 6,
+    "checks": 21,
+    "passed": 17,
+    "failed": 4
+  },
+  "allPass": false,
+  "exit2": true
+}

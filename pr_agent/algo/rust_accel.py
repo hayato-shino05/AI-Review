@@ -9,7 +9,12 @@ from __future__ import annotations
 
 import ctypes
 import os
+import re
+import time
 from typing import List, Sequence
+
+from pr_agent.algo import circuit_state, feedback_store
+from pr_agent.algo.repo_memory import repo_memory_root
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _LIB_PATH = os.path.join(_HERE, "libshino_native.so")
@@ -350,35 +355,78 @@ def extract_defs_fast(patch: str) -> str:
         lib.shino_free_str(ptr)
 
 
+# Bounds for _get_active_suppressions: feedback.jsonl grows unboundedly across
+# runs, and every ("*", keyword) pair is substring-matched against every
+# finding header/content, so an unbounded or overly generic keyword could
+# silence legitimate findings or bloat the native filter payload.
+_MAX_SUPPRESSION_FEEDBACK_LINES = 200  # per repo_memory/<repo>/feedback.jsonl
+_MAX_ACTIVE_SUPPRESSIONS = 1000        # global cap across all repos
+_MIN_SUPPRESSION_KEYWORD_LEN = 4
+_GENERIC_SUPPRESSION_KEYWORDS = frozenset({
+    "the", "and", "for", "with", "this", "that", "from", "into", "error",
+    "errors", "warning", "warnings", "issue", "issues", "bug", "bugs", "fix",
+    "code", "test", "tests", "null", "none", "true", "false", "todo", "xxx",
+    "should", "must", "need", "needs", "missing", "invalid", "unknown",
+})
+_WORD_CHAR_RE = re.compile(r"\w", re.UNICODE)
+
+
+def _is_specific_suppression_keyword(keyword: str) -> bool:
+    """Reject suppression keywords too generic to be safe as a substring filter.
+
+    A keyword suppresses any finding whose header/content contains it, so a
+    single common word ("error", "bug") paired with file "*" would hide real
+    findings repo-wide. Require a minimum length, at least one word character,
+    and reject a small set of generic English terms.
+    """
+    text = (keyword or "").strip()
+    if len(text) < _MIN_SUPPRESSION_KEYWORD_LEN:
+        return False
+    if not _WORD_CHAR_RE.search(text):
+        return False
+    if text.lower() in _GENERIC_SUPPRESSION_KEYWORDS:
+        return False
+    return True
+
+
 def _get_active_suppressions() -> List[tuple]:
     """Load active false-positive suppressions and repository invariants from repo_memory."""
     try:
-        from pathlib import Path
-        import json
-        memory_base = Path("/opt/AI-Review/repo_memory" if Path("/opt/AI-Review").exists() else "/opt/devbox/opt/AI-Review/repo_memory")
-        if not memory_base.exists():
+        memory_base = repo_memory_root()
+        if not memory_base.is_dir():
             return []
-        items = []
-        for jf in memory_base.glob("*/feedback.jsonl"):
+        seen = set()
+        items: List[tuple] = []
+
+        def _add(file_filter: str, keyword: str) -> None:
+            keyword = (keyword or "").strip()
+            if not keyword or not _is_specific_suppression_keyword(keyword):
+                return
+            pair = (file_filter, keyword)
+            if pair in seen:
+                return
+            seen.add(pair)
+            items.append(pair)
+
+        for jf in sorted(memory_base.glob("*/feedback.jsonl")):
             try:
-                with open(jf, "r", encoding="utf-8") as f:
-                    for line in f:
-                        line = line.strip()
-                        if not line:
-                            continue
-                        data = json.loads(line)
-                        val = data.get("validation", {})
-                        verdict = val.get("verdict") or data.get("verdict")
-                        if verdict in ("VALID", "PARTIALLY_VALID", "FALSE_POSITIVE"):
-                            f_name = data.get("finding", "")
-                            inv = data.get("invariant", "")
-                            if f_name:
-                                items.append(("*", f_name))
-                            if inv:
-                                items.append(("*", inv))
+                # Keep only the tail of each file: the most recent feedback is
+                # the most likely to still describe the current codebase.
+                # iter_jsonl parses each line independently, so one corrupt
+                # record cannot abort the remaining valid lines.
+                for data in feedback_store.iter_jsonl(
+                    jf, max_lines=_MAX_SUPPRESSION_FEEDBACK_LINES
+                ):
+                    val = data.get("validation", {})
+                    verdict = val.get("verdict") or data.get("verdict")
+                    if verdict in ("VALID", "PARTIALLY_VALID", "FALSE_POSITIVE"):
+                        _add("*", data.get("finding", ""))
+                        _add("*", data.get("invariant", ""))
             except Exception:
                 pass
-        return items
+            if len(items) >= _MAX_ACTIVE_SUPPRESSIONS:
+                break
+        return items[:_MAX_ACTIVE_SUPPRESSIONS]
     except Exception:
         return []
 
@@ -444,26 +492,47 @@ def filter_findings_fast(
         lib.shino_free_str(ptr)
 
 
+def _patch_changed_lines(patch) -> int:
+    """Added+removed patch lines; same definition as pr_processing._changed_line_count.
+
+    Uses the git_patch_processing.count_patch_lines formula (LF-anchored counts
+    plus a startswith check) without importing that module, keeping rust_accel
+    dependency-light for its other callers.
+    """
+    if not isinstance(patch, str) or not patch:
+        return 0
+    return (patch.count("\n+") + int(patch.startswith("+"))
+            + patch.count("\n-") + int(patch.startswith("-")))
+
+
 def risk_priority_sort(diff_files: Sequence) -> List:
     """Sort files so high-risk ones come first, using Rust native shino_score_file.
 
-    Reads ``filename`` and ``patch`` from each item via getattr. Returns a new
-    list sorted by descending risk score. Falls back to pure-Python scoring when
-    the native library is unavailable.
+    Ordering contract matches ``pr_processing.risk_priority_sort`` /
+    ``_risk_priority_key``: descending risk score, then descending changed-line
+    count, then filename ascending. The native ``shino_score_file`` scorer sees
+    only (filename, patch) and returns one score, so the changed-line tiebreak
+    is counted here in Python. Falls back to pure-Python scoring when the
+    native library is unavailable. Returns a new list; never None.
     """
     lib = _load_lib()
     items = list(diff_files)
 
-    def _rank(f):
+    def _score(f) -> int:
         name = getattr(f, "filename", "") or ""
         patch = getattr(f, "patch", "") or ""
         fb = _b(name)
         pb = _b(patch)
         if lib is not None:
-            score = int(lib.shino_score_file(fb, len(fb), pb, len(pb)))
-        else:
-            score = _py_score(name, patch)
-        return score, str(name)
+            return int(lib.shino_score_file(fb, len(fb), pb, len(pb)))
+        return _py_score(name, patch)
+
+    # Stable two-pass sort: filename ascending first, then (score, changed
+    # lines) descending — equal keys keep the filename-ascending order.
+    items.sort(key=lambda f: str(getattr(f, "filename", "") or ""))
+    items.sort(key=lambda f: (_score(f), _patch_changed_lines(getattr(f, "patch", ""))),
+               reverse=True)
+    return items
 
 
 # ---------------------------------------------------------------------------
@@ -489,13 +558,16 @@ def _coerce_circuit_args(model, kind):
 
 def circuit_check(model) -> bool:
     """True if the model may be called now; False while its breaker is open."""
+    # A persisted open circuit wins over everything: it is the only breaker
+    # state that survives the process boundary between pr-agent runs.
+    if circuit_state.persist_enabled() and circuit_state.is_open(model):
+        return False
     lib = _load_lib()
     model_b, _ = _coerce_circuit_args(model, None)
     if lib is not None and hasattr(lib, "shino_circuit_check"):
         lib.shino_circuit_check.argtypes = [ctypes.c_char_p, ctypes.c_size_t]
         lib.shino_circuit_check.restype = ctypes.c_int
         return bool(lib.shino_circuit_check(model_b, len(model_b)))
-    import time
     entry = _PY_BREAKERS.get(str(model))
     if entry is None:
         return True
@@ -512,18 +584,20 @@ def circuit_report(model, kind) -> bool:
             ctypes.c_char_p, ctypes.c_size_t,
         ]
         lib.shino_circuit_report.restype = ctypes.c_int
-        return bool(lib.shino_circuit_report(model_b, len(model_b), kind_b, len(kind_b)))
-    import time
-    cooldowns = {"rate_limit": 180, "auth": 600, "timeout": 90,
-                 "empty": 60, "server": 120}
-    if kind is None or str(kind) == "ok":
-        _PY_BREAKERS.pop(str(model), None)
-        return False
-    cooldown = cooldowns.get(str(kind), 30)
-    entry = _PY_BREAKERS.get(str(model))
-    if entry is not None and entry[1] == cooldown:
-        opened_at = entry[0]
+        opened = bool(lib.shino_circuit_report(model_b, len(model_b), kind_b, len(kind_b)))
     else:
-        opened_at = time.time()
-    _PY_BREAKERS[str(model)] = (opened_at, cooldown)
-    return True
+        if kind is None or str(kind) == "ok":
+            _PY_BREAKERS.pop(str(model), None)
+            opened = False
+        else:
+            cooldown = circuit_state.COOLDOWNS.get(str(kind), circuit_state.DEFAULT_COOLDOWN)
+            entry = _PY_BREAKERS.get(str(model))
+            if entry is not None and entry[1] == cooldown:
+                opened_at = entry[0]
+            else:
+                opened_at = time.time()
+            _PY_BREAKERS[str(model)] = (opened_at, cooldown)
+            opened = True
+    if circuit_state.persist_enabled():
+        circuit_state.record(model, kind)
+    return opened

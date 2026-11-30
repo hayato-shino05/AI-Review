@@ -1,0 +1,25 @@
+{
+  "review": {
+    "estimated_effort_to_review_[1-5]": 1,
+    "relevant_tests": "No",
+    "key_issues_to_review": [
+      {
+        "relevant_file": "client.py",
+        "issue_header": "Unhandled Exception",
+        "issue_content": "PR x\u00f3a b\u1ecf try-except block b\u1eaft socket.timeout v\u00e0 URLError, khi\u1ebfn c\u00e1c exception n\u00e0y propagate raw \u0111\u1ebfn caller thay v\u00ec \u0111\u01b0\u1ee3c wrap trong RuntimeError c\u00f3 context. Caller tr\u01b0\u1edbc \u0111\u00e2y catch RuntimeError s\u1ebd b\u1ecb break. K\u1ecbch b\u1ea3n: network timeout ho\u1eb7c DNS failure \u2192 urllib n\u00e9m socket.timeout/URLError \u2192 caller kh\u00f4ng handle \u2192 crash unhandled.",
+        "start_line": 6,
+        "end_line": 7
+      }
+    ],
+    "security_concerns": "No"
+  },
+  "usage": {
+    "prompt_tokens": 13669,
+    "completion_tokens": 533,
+    "total_tokens": 14202
+  },
+  "coverage": {
+    "files_not_reviewed": [],
+    "files_partially_reviewed": []
+  }
+}

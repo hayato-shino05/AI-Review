@@ -1,0 +1,94 @@
+{
+  "ai-review-pipeline": {
+    "total": 6,
+    "correct": 5,
+    "tp": 5,
+    "fp": 1,
+    "fn": 0,
+    "precision": 0.8333333333333334,
+    "recall": 1,
+    "f1": 0.9090909090909091,
+    "accuracy": 0.8333333333333334,
+    "failures": [
+      {
+        "id": "CLEAN-CODE-01",
+        "expected": null,
+        "actual": {
+          "case": "CLEAN-CODE-01",
+          "language": "python",
+          "severity_expected": "none",
+          "findings": [
+            {
+              "path": "clean_module.py",
+              "line": 31,
+              "severity": "P2",
+              "summary": "Missing Input Validation",
+              "detail": "Function `total_quantity` assumes all items have valid `quantity` attribute. If `Item.quantity` can be None or non-numeric (despite type hints), sum() will raise TypeError at runtime. Add defensive check or ensure Item model validates quantity as required int."
+            },
+            {
+              "path": "clean_module.py",
+              "line": 24,
+              "severity": "P2",
+              "summary": "Linear Search Performance",
+              "detail": "`find_item` uses O(n) linear search. For large item lists called frequently, consider indexing by name (dict) or using a lookup map. Current implementation is correct but may become bottleneck."
+            }
+          ],
+          "finding_count": 2,
+          "max_severity": "P2",
+          "summary": "<!-- cubic:review-summary:start -->\n<!-- cubic:review-summary:confidence-score:4/5 -->\n**2 issues found** across 1 files\n<!-- pr-agent:review:full -->\n\nConfidence score: **4/5**\n- <img alt=\"P2\" src=\"https://camo.githubusercontent.com/65d4a57906e38192dd91dd6055ee2cd191caa5074db73473d0c1cc3183b2ea58/68747470733a2f2f6772657074696c652d7374617469632d6173736574732e73332e616d617a6f6e6177732e636f6d2f6261646765732f70322e7376673f763d39\" align=\"top\">&nbsp;`clean_module.py:31` - **Missing Input Validation**\n- <img alt=\"P2\" src=\"https://camo.githubusercontent.com/65d4a57906e38192dd91dd6055ee2cd191caa5074db73473d0c1cc3183b2ea58/68747470733a2f2f6772657074696c652d7374617469632d6173736574732e73332e616d617a6f6e6177732e636f6d2f6261646765732f70322e7376673f763d39\" align=\"top\">&nbsp;`clean_module.py:24` - **Lin",
+          "tokens": null,
+          "latency_ms": 48050,
+          "error": null
+        },
+        "error": "judge-fail: The adapter fabricated 2 false-positive bug findings on clean code. The diff correctly adds valid helpers (find_item, total_quantity, Optional import) with no defects, yet the review claims 'Missing Input Validation' and 'Linear Search Performance' issues, both P2. This violates the clean-code criteria of 0 findings and no false positives."
+      }
+    ],
+    "latencyMs": 42546.758,
+    "sampling": {
+      "trials": 1
+    },
+    "judgeProvenance": {
+      "judgeModel": "openrouter/nvidia/nemotron-3.5-lightning:free",
+      "targetModel": null,
+      "selfJudge": false
+    },
+    "audit": {
+      "defects": [
+        {
+          "caseId": "CPP-CONCURRENCY-01",
+          "defectType": "missing_expected",
+          "reason": "case CPP-CONCURRENCY-01: no expected/expectExitCode/expectStatusCode/requiredSkills/forbiddenSkills"
+        },
+        {
+          "caseId": "RUST-STATE-01",
+          "defectType": "missing_expected",
+          "reason": "case RUST-STATE-01: no expected/expectExitCode/expectStatusCode/requiredSkills/forbiddenSkills"
+        },
+        {
+          "caseId": "PY-TIMEOUT-01",
+          "defectType": "missing_expected",
+          "reason": "case PY-TIMEOUT-01: no expected/expectExitCode/expectStatusCode/requiredSkills/forbiddenSkills"
+        },
+        {
+          "caseId": "PY-DEFAULT-ARG-01",
+          "defectType": "missing_expected",
+          "reason": "case PY-DEFAULT-ARG-01: no expected/expectExitCode/expectStatusCode/requiredSkills/forbiddenSkills"
+        },
+        {
+          "caseId": "CLEAN-CODE-01",
+          "defectType": "missing_expected",
+          "reason": "case CLEAN-CODE-01: no expected/expectExitCode/expectStatusCode/requiredSkills/forbiddenSkills"
+        },
+        {
+          "caseId": "FP-CLEAN-01",
+          "defectType": "missing_expected",
+          "reason": "case FP-CLEAN-01: no expected/expectExitCode/expectStatusCode/requiredSkills/forbiddenSkills"
+        }
+      ],
+      "defectCount": 6,
+      "contaminated": [],
+      "idConflicts": []
+    },
+    "ciScope": "per-case"
+  }
+}

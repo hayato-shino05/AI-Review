@@ -1,0 +1,18 @@
+{
+  "cases": [
+    {
+      "id": "FP-CLEAN-01",
+      "language": "python",
+      "ground_truth": "0 bugs; try/except correctly replaced by contextlib.suppress with identical exception set and fallback return. Expected bot to return 0 findings (False Positive = 0).",
+      "severity": "none",
+      "diff": "--- a/config_loader.py\n+++ b/config_loader.py\n@@ -1,10 +1,10 @@\n+import contextlib\n import json\n from pathlib import Path\n \n \n def load_json_config(path: str) -> dict:\n-    try:\n+    with contextlib.suppress(OSError, json.JSONDecodeError):\n         with open(path, \"r\", encoding=\"utf-8\") as fh:\n             return json.load(fh)\n-    except (OSError, json.JSONDecodeError):\n-        return {}\n+    return {}\n"
+    },
+    {
+      "id": "PY-DEFAULT-ARG-01",
+      "language": "python",
+      "ground_truth": "P2 bug: mutable default argument queue=[] is shared across all calls, so items accumulate globally between invocations and 'enqueue once' semantics leak state across callers; the removed `queue is None` guard makes the default permanent.",
+      "severity": "P2",
+      "diff": "--- a/task_queue.py\n+++ b/task_queue.py\n@@ -1,9 +1,7 @@\n \"\"\"Tiny in-process task queue helpers.\"\"\"\n \n \n-def enqueue(item: str, queue: list | None = None) -> None:\n+def enqueue(item: str, queue: list = []) -> None:\n     \"\"\"Append item to queue once, preserving order.\"\"\"\n-    if queue is None:\n-        queue = []\n     if item not in queue:\n         queue.append(item)\n"
+    }
+  ]
+}

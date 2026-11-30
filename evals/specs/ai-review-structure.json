@@ -1,0 +1,61 @@
+{
+  "suite": "ai-review-structure",
+  "description": "AI-Review upgrade invariants on .secrets.toml [config]: primary model chain (nemotron-3-ultra-550b-a55b) plus ernie/super-vl/lightning/nano-omni/gemma fallbacks, OpenAI-compatible gateway base, and absence of dead newapi/ model refs. Sibling suites ai-review-structure-* cover the code-side upgrades.",
+  "layer": "structural",
+  "owner": "ai-review-maintainer",
+  "lastReviewedAt": "2026-11-26",
+  "targets": {
+    "files": [".secrets.toml"]
+  },
+  "invariants": [
+    {
+      "id": "model_chain_primary_nemotron_ultra",
+      "type": "regex_match",
+      "pattern": "nemotron-3-ultra-550b-a55b",
+      "description": "Primary review model is nvidia/nemotron-3-ultra-550b-a55b via openrouter"
+    },
+    {
+      "id": "model_chain_fallback_ernie",
+      "type": "regex_match",
+      "pattern": "ernie-5\\.5-flash",
+      "description": "Fallback chain retains baidu/ernie-5.5-flash-preview"
+    },
+    {
+      "id": "model_chain_fallback_super_vl",
+      "type": "regex_match",
+      "pattern": "nemotron-3\\.5-super-vl",
+      "description": "Fallback chain retains nvidia/nemotron-3.5-super-vl"
+    },
+    {
+      "id": "model_chain_fallback_lightning",
+      "type": "regex_match",
+      "pattern": "nemotron-3\\.5-lightning",
+      "description": "Fallback chain retains nvidia/nemotron-3.5-lightning"
+    },
+    {
+      "id": "model_chain_fallback_nano_omni",
+      "type": "regex_match",
+      "pattern": "nano-omni-30b-a3b-reasoning",
+      "description": "Fallback chain (and model_weak) retains nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
+    },
+    {
+      "id": "model_chain_fallback_gemma",
+      "type": "regex_match",
+      "pattern": "gemma-4-",
+      "description": "Fallback chain retains google/gemma-4-* models"
+    },
+    {
+      "id": "no_dead_newapi_model_refs",
+      "type": "regex_forbidden",
+      "pattern": "newapi/",
+      "description": "Dead newapi/ model provider refs must not reappear in secrets config"
+    },
+    {
+      "id": "openai_gateway_base_local",
+      "type": "regex_match",
+      "pattern": "api_base\\s*=\\s*\"http://127\\.0\\.0\\.1:20128/v1\"",
+      "description": "[openai] api_base points at the local OpenAI-compatible gateway"
+    }
+  ],
+  "canary": "evals-canary-68d08582af3e3e60"
+}

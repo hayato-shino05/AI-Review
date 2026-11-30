@@ -1,0 +1,21 @@
+{
+  "suite": "ai-review-pipeline",
+  "description": "Accuracy layer: runs each eval case through the REAL pr-agent review pipeline (plain-diff provider, production prompts/settings/filters) via evals/case_runner.py and LLM-judges the structured findings against seeded ground truth. Requires harness_eval.js (judgeFn injection); plain `node evals/runner.js --suite ai-review-pipeline` fails with invalid-judge-fn by design.",
+  "layer": "accuracy",
+  "owner": "ai-review-maintainer",
+  "lastReviewedAt": "2026-11-26",
+  "target": {
+    "kind": "cli",
+    "command": [
+      "/opt/devbox/opt/AI-Review/venv/bin/python",
+      "/opt/devbox/opt/AI-Review/evals/case_runner.py"
+    ],
+    "cwd": "/opt/devbox/opt/AI-Review",
+    "env": {
+      "PYTHONPATH": "/opt/devbox/opt/AI-Review"
+    },
+    "timeoutMs": 300000
+  },
+  "casesPath": "evals/cases/pipeline_cases.json",
+  "canary": "evals-canary-a0cc2c7562f7fcd7"
+}

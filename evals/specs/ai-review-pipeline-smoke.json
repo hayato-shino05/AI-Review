@@ -1,0 +1,21 @@
+{
+  "suite": "ai-review-pipeline-smoke",
+  "description": "CLI-runnable smoke layer for the AI-Review pipeline: each case must exit 0 through evals/case_runner.py (which always exits 0 and reports pipeline errors in-band). Verifies the real pipeline executes end-to-end per case; quality scoring lives in the judged ai-review-pipeline suite via evals/harness_eval.js.",
+  "layer": "accuracy",
+  "owner": "ai-review-maintainer",
+  "lastReviewedAt": "2026-11-26",
+  "target": {
+    "kind": "cli",
+    "command": [
+      "/opt/devbox/opt/AI-Review/venv/bin/python",
+      "/opt/devbox/opt/AI-Review/evals/case_runner.py"
+    ],
+    "cwd": "/opt/devbox/opt/AI-Review",
+    "env": {
+      "PYTHONPATH": "/opt/devbox/opt/AI-Review"
+    },
+    "timeoutMs": 300000
+  },
+  "casesPath": "evals/cases/smoke_cases.json",
+  "canary": "evals-canary-8da7cec721bb44e5"
+}

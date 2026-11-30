@@ -5,6 +5,7 @@ from urllib.parse import urlparse
 
 from pr_agent.algo.ai_handlers.base_ai_handler import BaseAiHandler
 from pr_agent.algo.ai_handlers.litellm_ai_handler import LiteLLMAIHandler
+from pr_agent.algo.diff_redaction import redact_secrets
 from pr_agent.algo.artifacts import get_artifact_context
 from pr_agent.algo.comment_identity import format_pr_questions_header
 from pr_agent.algo.pr_processing import (
@@ -59,14 +60,14 @@ class PRQuestions:
             else ""
         )
         self.vars = {
-            "title": self.git_provider.pr.title,
+            "title": redact_secrets(self.git_provider.pr.title),
             "branch": self.git_provider.get_pr_branch(),
-            "description": self.git_provider.get_pr_description(),
+            "description": redact_secrets(self.git_provider.get_pr_description()),
             "language": self.main_pr_language,
             "diff": "",  # empty diff for initial calculation
-            "questions": self.question_str,
+            "questions": redact_secrets(self.question_str),
             "conversation_history": self._load_conversation_history(),
-            "commit_messages_str": self.git_provider.get_commit_messages(),
+            "commit_messages_str": redact_secrets(self.git_provider.get_commit_messages()),
             "extra_instructions": settings.pr_questions.extra_instructions,
             "skills_context": skills_context,
             "artifact_context": get_artifact_context("pr_questions"),
@@ -160,7 +161,8 @@ class PRQuestions:
                 continue
             user = getattr(comment, "user", None)
             author = getattr(user, "login", "Unknown")
-            history.append(f"{len(history) + 1}. {author}: {body}")
+            # Comment bodies are user-controlled and bound for the model prompt.
+            history.append(f"{len(history) + 1}. {author}: {redact_secrets(body)}")
         return "\n".join(history)
 
     def identify_image_in_comment(self):

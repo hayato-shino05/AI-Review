@@ -60,7 +60,18 @@ REPO_HOST_ONLY_KEYS_BY_SECTION = {
     "ollama": frozenset({"api_base"}),
     "openai": frozenset({"api_base", "api_type", "api_version"}),
     "openrouter": frozenset({"api_base"}),
-    "pr_reviewer": frozenset({"publish_error_details"}),
+    # extra_instructions is the trusted instruction channel rendered verbatim
+    # into every tool's system prompt. Repo settings files (.pr_agent.toml at
+    # any level) and comment/CLI arguments must never supply it: a reviewed
+    # repository or commenter could otherwise rewrite the bot's instructions.
+    # Only host configuration (secrets.toml / operator env / settings.set) may
+    # set it.
+    "pr_reviewer": frozenset({"publish_error_details", "extra_instructions"}),
+    "pr_description": frozenset({"extra_instructions"}),
+    "pr_questions": frozenset({"extra_instructions"}),
+    "pr_code_suggestions": frozenset({"extra_instructions"}),
+    "pr_add_docs": frozenset({"extra_instructions"}),
+    "pr_update_changelog": frozenset({"extra_instructions"}),
     # List the sibling repositories whose files and GitHub tickets a consuming repo
     # (or a comment command) may select into model context. A repo's .pr_agent.toml alone must
     # not be able to name an arbitrary same-owner private sibling: the actor check bounds who
@@ -136,6 +147,11 @@ def should_skip_config_key(section: str, key: str, skip_keys=()) -> bool:
 # GitHub Action. The runner reads it after the command has applied its arguments, so a comment
 # such as `/review --github_action_config.fail_on_tool_errors=false` could turn a failed review
 # into a green workflow; the workflow's operator sets it instead.
+# extra_instructions is the trusted instruction channel: it is rendered verbatim
+# into every tool's system prompt. A comment argument such as
+# `/review --pr_reviewer.extra_instructions="..."` must never be able to write it,
+# so it is CLI-host-only for every tool section that consumes it (repo-config
+# rejection is enforced separately via REPO_HOST_ONLY_KEYS_BY_SECTION).
 CLI_HOST_ONLY_KEYS_BY_SECTION = {
     "config": frozenset({
         "branch_issue_regex",
@@ -147,11 +163,13 @@ CLI_HOST_ONLY_KEYS_BY_SECTION = {
     }),
     "github_action_config": frozenset({"fail_on_tool_errors"}),
     "ignore": frozenset({"regex"}),
-    "pr_code_suggestions": frozenset({"parallel_calls"}),
-    "pr_questions": frozenset({"resolve_threads"}),
-    "pr_reviewer": frozenset({"max_number_of_calls"}),
+    "pr_code_suggestions": frozenset({"parallel_calls", "extra_instructions"}),
+    "pr_questions": frozenset({"resolve_threads", "extra_instructions"}),
+    "pr_reviewer": frozenset({"max_number_of_calls", "extra_instructions"}),
+    "pr_add_docs": frozenset({"extra_instructions"}),
+    "pr_description": frozenset({"extra_instructions"}),
+    "pr_update_changelog": frozenset({"extra_instructions", "push_changelog_changes"}),
     "pr_similar_issue": frozenset({"force_update_dataset"}),
-    "pr_update_changelog": frozenset({"push_changelog_changes"}),
 }
 
 # Keys a per-directory `.pr_agent.toml` can never override, even when their section is
@@ -177,7 +195,7 @@ CLI_HOST_ONLY_KEYS_BY_SECTION = {
 # a nested file cannot multiply AI calls independently of the host-trusted defaults.
 PER_DIRECTORY_HOST_ONLY_KEYS_BY_SECTION = {
     "pr_reviewer": frozenset({
-        "enable_large_pr_chunking", "max_number_of_calls",
+        "enable_large_pr_chunking", "max_number_of_calls", "extra_instructions",
         "inline_key_issues", "enable_review_labels_security",
         "enable_review_labels_effort", "require_estimate_effort_to_review",
         "require_security_review", "require_ticket_analysis_review", "max_previous_findings_chars",
@@ -185,9 +203,17 @@ PER_DIRECTORY_HOST_ONLY_KEYS_BY_SECTION = {
     "pr_description": frozenset({
         "publish_labels", "enable_large_pr_handling", "max_ai_calls", "async_ai_calls",
         "generate_ai_title", "publish_description_as_comment",
-        "publish_description_as_comment_persistent",
+        "publish_description_as_comment_persistent", "extra_instructions",
     }),
-    "pr_questions": frozenset({"resolve_threads", "use_conversation_history"}),
+    "pr_questions": frozenset({"resolve_threads", "use_conversation_history", "extra_instructions"}),
+    # extra_instructions renders verbatim into the tool's system prompt, so a
+    # contributor-editable nested .pr_agent.toml must never supply it.
+    "pr_add_docs": frozenset({"extra_instructions"}),
+    "pr_update_changelog": frozenset({"extra_instructions"}),
+    "pr_analyze": frozenset({"extra_instructions"}),
+    "pr_test": frozenset({"extra_instructions"}),
+    "pr_improve_component": frozenset({"extra_instructions"}),
+    "pr_custom_prompt": frozenset({"extra_instructions"}),
     "pr_code_suggestions": frozenset({
         "committable_code_suggestions",
         # The deprecated pre-1.0 spelling stays host-only for the same reason: a nested file
@@ -199,6 +225,7 @@ PER_DIRECTORY_HOST_ONLY_KEYS_BY_SECTION = {
         "commitable_code_suggestions",
         "max_number_of_calls", "parallel_calls", "max_discussion_context_chars",
         "approve_pr_on_self_review", "demand_code_suggestions_self_review",
+        "extra_instructions",
     }),
     "pr_similar_issue": frozenset({"force_update_dataset", "max_issues_to_scan", "vectordb", "skip_comments"}),
 }
@@ -255,7 +282,7 @@ REPO_PER_DIRECTORY_OVERRIDABLE_SECTIONS = {
     "pr_code_suggestions": None,
     "pr_custom_prompt": None,
     "pr_add_docs": None,
-    "pr_update_changelog": frozenset({"extra_instructions", "add_pr_link"}),
+    "pr_update_changelog": frozenset({"add_pr_link"}),
     "pr_analyze": None,
     "pr_test": None,
     "pr_improve_component": None,

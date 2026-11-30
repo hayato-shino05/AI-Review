@@ -5,7 +5,9 @@ from enum import Enum
 from pathlib import Path
 from typing import Optional
 
+from pr_agent.algo import feedback_store
 from pr_agent.algo.pr_processing import get_pr_diff
+from pr_agent.algo.repo_memory import repo_memory_root
 from pr_agent.algo.token_budget import AttemptTokenBudget
 from pr_agent.algo.token_handler import TokenHandler
 from pr_agent.algo.utils import ModelType, get_model
@@ -95,7 +97,7 @@ class PRFeedback:
 
             repo_name = getattr(self.git_provider, "repo", None) or "default_repo"
             repo_safe = str(repo_name).replace("/", "_")
-            base_path = Path("/opt/AI-Review/repo_memory" if Path("/opt/AI-Review").exists() else "/opt/devbox/opt/AI-Review/repo_memory")
+            base_path = repo_memory_root()
             memory_dir = base_path / repo_safe
             memory_dir.mkdir(parents=True, exist_ok=True)
             feedback_file = memory_dir / "feedback.jsonl"
@@ -210,7 +212,7 @@ class PRFeedback:
 
         # Token budget fitting
         settings = get_settings()
-        model = settings.config.get("model", "openai/newapi/nvidia/nemotron-3.5-super-vl-120b-a12b")
+        model = settings.config.get("model", "openai/openrouter/nvidia/nemotron-3-ultra-550b-a55b:free")
 
         variables = {"diff": diff, "verdict": verdict, "finding": finding,
                      "evidence": evidence, "invariant": invariant}
@@ -285,9 +287,8 @@ class PRFeedback:
             )
 
     async def _append_feedback(self, feedback_file: Path, entry: dict) -> None:
-        """Append feedback entry to JSONL file."""
-        with open(feedback_file, "a", encoding="utf-8") as f:
-            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        """Append feedback entry to JSONL file (rotates past the size cap)."""
+        feedback_store.append_jsonl(feedback_file, entry)
 
     def _format_validation_report(
         self,

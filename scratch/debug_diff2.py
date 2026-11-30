@@ -1,0 +1,77 @@
+import asyncio
+from starlette_context import context, request_cycle_context
+from pr_agent.config_loader import get_settings
+from pr_agent.git_providers import get_git_provider_with_context
+from pr_agent.algo.token_budget import AttemptTokenBudget
+from pr_agent.algo.token_handler import TokenHandler
+from pr_agent.algo.pr_processing import get_pr_diff
+
+settings = get_settings(use_context=False)
+scope_data = {
+    "settings": settings,
+    "installation_id": settings.github.installation_id
+}
+cm = request_cycle_context(scope_data)
+cm.__enter__()
+
+try:
+    git_provider = get_git_provider_with_context("https://github.com/hayato-shino05/library-management/pull/266")
+    diff = get_pr_diff(
+        git_provider,
+        TokenHandler(
+            getattr(git_provider, "pr", None),
+            {},
+            "",
+            ""
+        ),
+        "openai/openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+        add_line_numbers_to_hunks=True,
+        disable_extra_lines=True,
+    )
+    
+    print("Diff length:", len(diff))
+    
+    VALIDATION_USER_PROMPT = """=== PR DIFF (đã có line numbers) ===
+{diff}
+
+=== PHẢN HỒI CẦN THẨM ĐỊNH ===
+Verdict gốc: {verdict}
+Mục tiêu: {finding}
+Bằng chứng user cung cấp: {evidence}
+Quy tắc user đề xuất: {invariant}
+
+=== YÊU CẦU ===
+1. Đối chiếu từng claim trong feedback với code thực tế trong diff
+2. Xác định điểm đúng/sai với evidence cụ thể (line number, code snippet)
+3. Đúc kết invariant REPO-WIDE (không chứa tên biến/hàm/file cụ thể)
+4. Trả về JSON theo format yêu cầu
+"""
+
+    variables = {
+        "diff": diff,
+        "verdict": "FALSE_POSITIVE",
+        "finding": "Lỗi múi giờ formatDateTime",
+        "evidence": "App này chỉ phục vụ độc giả nội bộ Nhật Bản (JST), không cần hiển thị múi giờ",
+        "invariant": "Hệ thống phục vụ thị trường đơn quốc gia JST mặc định không cần badge timezone"
+    }
+    
+    user_prompt = VALIDATION_USER_PROMPT.format(**variables)
+    
+    print("User prompt (formatted) length:", len(user_prompt))
+    
+    # Check character at 7616 in the template string itself
+    if len(user_prompt) > 7616:
+        ch = user_prompt[7616]
+        code = ord(ch)
+        hex_code = format(code, "04X")
+        print("Char at 7616 in template:  + ch +  (U+" + hex_code + ")")
+        print("Context: ..." + user_prompt[7600:7630] + "...")
+    
+    # Find all non-ASCII characters in the template
+    print("\nNon-ASCII characters in template:")
+    for i, ch in enumerate(user_prompt):
+        if ord(ch) > 127:
+            print(f"  Position {i}: {ch} (U+{ord(ch):04X})")
+    
+finally:
+    cm.__exit__(None, None, None)

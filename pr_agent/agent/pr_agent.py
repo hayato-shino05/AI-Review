@@ -75,6 +75,42 @@ command2class = {
 
 commands = list(command2class.keys())
 
+# Commands whose tools consume the extra_instructions injected by
+# pr_agent.servers.review_upgrade.apply_review_upgrade.
+_REVIEW_UPGRADE_ACTIONS = frozenset({
+    "review", "review_pr", "auto_review", "answer",
+    "describe", "describe_pr",
+    "improve", "improve_code",
+    "ask", "ask_question", "ask_line",
+})
+
+
+def _apply_review_upgrade_for_command(pr_url: str) -> None:
+    """Apply elite review instructions + learned invariants on non-webhook paths.
+
+    The webhook handlers call apply_review_upgrade before dispatch; this hook
+    gives CLI/direct PRAgent invocations (e.g. `pr-agent --pr_url=... review`)
+    the same coverage. PR title/body are fetched best-effort for language
+    detection; provider failures fall back to the default language.
+    """
+    from pr_agent.servers.review_upgrade import apply_review_upgrade
+
+    pr_title = pr_body = ""
+    try:
+        provider = get_git_provider_with_context(pr_url)
+        get_title = getattr(provider, "get_title", None)
+        get_body = getattr(provider, "get_pr_description_full", None)
+        if callable(get_title):
+            pr_title = get_title() or ""
+        if callable(get_body):
+            pr_body = get_body() or ""
+    except Exception:
+        get_logger().warning(
+            "Review upgrade: could not fetch PR title/body for language detection"
+        )
+    apply_review_upgrade(pr_title=pr_title, pr_body=pr_body)
+
+
 def publish_incomplete_files_comment(
     pr_url: str, error: IncompleteProviderPullRequestFilesError
 ) -> None:
@@ -417,6 +453,18 @@ class PRAgent:
 
         # Update settings from args
         args = update_settings_from_args(args)
+
+        # Mirror the webhook path: github_app.py calls apply_review_upgrade
+        # before dispatch, so CLI/direct invocations get the same elite
+        # instructions and learned invariants. The upgrade block is
+        # marker-delimited and merged, so re-application is idempotent.
+        if isinstance(action, str) and action.lstrip("/").lower() in _REVIEW_UPGRADE_ACTIONS:
+            try:
+                _apply_review_upgrade_for_command(pr_url)
+            except Exception:
+                get_logger().exception(
+                    "Failed to apply review upgrade; continuing with base instructions"
+                )
 
         # Append the response language in the extra instructions
         response_language = get_settings().config.get('response_language', 'en-us')
