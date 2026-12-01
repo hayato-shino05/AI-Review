@@ -235,6 +235,13 @@ finding_verification_total_timeout_seconds=180 # wall-clock cap across all verif
 # [Informational] or dropped. Missing confidence always keeps the finding (fail-open).
 finding_confidence_threshold=0.4 # 0.0-1.0 cutoff; findings below it are gated
 finding_confidence_action="demote" # "demote" = [Informational] label, "drop" = remove finding
+# Pre-existing tier (opt-in, also SHINO_PREEXISTING_TIER=1): the review prompt asks
+# each finding for a calibrated `confidence` and an `origin` of
+# introduced|pre_existing|uncertain, and the verifier re-classifies origin while
+# using rubric-anchored confidence anchors. Findings classified pre_existing are
+# demoted to a [Pre-existing] label and capped at the lowest severity tier so
+# they do not count toward blocking. Off by default.
+preexisting_tier_enabled=false
 # Static-analysis triage (opt-in): run configured linters (ruff/bandit/eslint/semgrep/...)
 # on the changed files and annotate LLM findings a linter also flags. Also enabled by
 # SHINO_STATIC_TRIAGE=1. Fails open — linter problems never block a review.

@@ -30,7 +30,12 @@ from pr_agent.algo.inline_comment_dedup import (
 )
 from pr_agent.algo.diff_redaction import redact_secrets
 from pr_agent.algo.finding_verifier import is_enabled as _finding_verification_enabled
-from pr_agent.algo.finding_verifier import verify_findings
+from pr_agent.algo.finding_verifier import (
+    ORIGIN_PRE_EXISTING,
+    normalize_finding_origin,
+    preexisting_tier_enabled,
+    verify_findings,
+)
 from pr_agent.algo.output_models import PRReview, parse_failure_modes
 from pr_agent.algo.pr_processing import (
     OUTPUT_BUFFER_TOKENS_HARD_THRESHOLD,
@@ -322,6 +327,9 @@ class PRReviewer:
             # into the user prompt so later chunks do not repeat them (chunk_context.py).
             "already_found_findings": "",
             'duplicate_prompt_examples': get_settings().config.get('duplicate_prompt_examples', False),
+            # Opt-in pre-existing tier: adds `confidence`/`origin` fields to the
+            # findings schema and rubric-anchored verifier prompts.
+            "preexisting_tier": preexisting_tier_enabled(get_settings().pr_reviewer),
             "date": datetime.datetime.now().strftime('%Y-%m-%d'),
         }
 
@@ -1010,7 +1018,9 @@ class PRReviewer:
                 config=get_settings().pr_reviewer,
             )
             review["key_issues_to_review"] = result.kept
+            self._propagate_verification_metadata(issues, result)
             self._apply_finding_confidence_gating(issues, result, review)
+            self._apply_preexisting_tiering(review)
             stats = result.stats or {}
             get_logger().info(
                 "Finding verification pass completed",
@@ -1096,6 +1106,69 @@ class PRReviewer:
         except Exception as e:
             get_logger().warning(
                 f"Static triage skipped after an unexpected error: {type(e).__name__}: {e}")
+
+    def _propagate_verification_metadata(self, issues: list, result) -> None:
+        """Attach per-finding verifier output to the finding dicts.
+
+        ``finding["verification"]`` carries the verdict, calibrated confidence
+        and (when the tier is on) origin so downstream consumers — JSON output,
+        eval harnesses — can see what the verifier decided without re-running
+        it. The finding objects are shared with ``result.kept``, so REFUTED
+        (dropped) findings simply never surface. Additive key only; it does
+        not affect fingerprinting, which reads a fixed field set.
+        """
+        verdict_by_index = {
+            verdict.index: verdict
+            for verdict in (getattr(result, "verdicts", None) or [])
+        }
+        for index, finding in enumerate(issues):
+            if not isinstance(finding, dict):
+                continue
+            verdict = verdict_by_index.get(index)
+            if verdict is None:
+                continue
+            meta = {"verdict": str(verdict.verdict)}
+            if verdict.confidence is not None:
+                meta["confidence"] = verdict.confidence
+            if verdict.origin:
+                meta["origin"] = verdict.origin
+            finding["verification"] = meta
+
+    def _apply_preexisting_tiering(self, review: dict) -> None:
+        """Demote findings classified as pre-existing to the ``[Pre-existing]`` tier.
+
+        Origin comes from the verifier verdict first, then the generator's own
+        ``origin`` field. Pre-existing findings stay published (they are real
+        defects, just not introduced by this PR) but carry the triage label so
+        renderers and the CI gate treat them as non-blocking noise — the same
+        contract ``[Informational]`` already has.
+        """
+        issues = review.get("key_issues_to_review") if isinstance(review, dict) else None
+        if not isinstance(issues, list):
+            return
+        demoted = 0
+        for issue in issues:
+            if not isinstance(issue, dict):
+                continue
+            origin = normalize_finding_origin(issue.get("origin"))
+            if origin is None:
+                verification = issue.get("verification")
+                if isinstance(verification, dict):
+                    origin = normalize_finding_origin(verification.get("origin"))
+            if origin != ORIGIN_PRE_EXISTING:
+                continue
+            issue["origin"] = ORIGIN_PRE_EXISTING
+            try:
+                header = str(issue.get("issue_header") or "")
+                if "[Pre-existing]" not in header:
+                    issue["issue_header"] = f"[Pre-existing] {header}".strip()
+                    demoted += 1
+            except Exception:
+                pass
+        if demoted:
+            get_logger().info(
+                "Pre-existing tier demoted findings",
+                artifact={"demoted": demoted})
 
     def _apply_finding_confidence_gating(self, issues: list, result, review: dict) -> None:
         """Demote or drop findings whose calibrated confidence is below threshold.

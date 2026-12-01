@@ -57,6 +57,12 @@ _CONCRETE_ANCHOR_RE = re.compile(
 
 _SEVERITY_ORDER = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
 
+# Triage label emitted by the opt-in pre-existing tier ([pr_reviewer]
+# preexisting_tier_enabled / SHINO_PREEXISTING_TIER). A defect that predates
+# the diff is real but not attributable to it, so it renders at the lowest
+# severity tier regardless of how severe the defect itself is.
+_PREEXISTING_LABEL_RE = re.compile(r"\[\s*pre[- ]existing\s*\]", re.IGNORECASE)
+
 
 @dataclass(frozen=True)
 class SeverityClassification:
@@ -107,6 +113,10 @@ def classify_issue_severity(header: str, content: str) -> SeverityClassification
     was_demoted = False
     if is_vague and p_code != "P3":
         p_code = {"P0": "P1", "P1": "P2", "P2": "P3"}[p_code]
+        was_demoted = True
+
+    if p_code != "P3" and _PREEXISTING_LABEL_RE.search(header):
+        p_code = "P3"
         was_demoted = True
 
     return SeverityClassification(p_code=p_code, is_security=is_sec,

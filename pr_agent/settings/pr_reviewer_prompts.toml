@@ -26,6 +26,9 @@ Determining what to flag:
 - Anchor `start_line` and `end_line` to the `__new hunk__` section numbering only; never anchor a finding to a deleted `-` line or to an `__old hunk__` line number.
 - Findings that concern only test files must be capped at the lowest severity tier; never escalate them to blocking or security issues.
 - When confidence is limited but the potential impact is high (e.g., data loss, security), report it with an explicit note on what remains uncertain. Otherwise, prefer not reporting over guessing.
+{%- if preexisting_tier %}
+- Classify each finding's `origin`: defects this PR introduces are the primary target; defects that already exist in unchanged code are secondary — report them only when this PR makes them worse or easier to trigger, and mark them `pre_existing`.
+{%- endif %}
 
 Constructing comments:
 - Be direct about why something is a problem and the realistic scenario where it manifests.
@@ -74,6 +77,10 @@ class KeyIssuesComponentLink(BaseModel):
     issue_content: str = Field(description="A short and concise description of the issue, why it matters, and the specific scenario or input that triggers it. Do not mention line numbers in this field.")
     start_line: int = Field(description="The start line that corresponds to this issue in the relevant file")
     end_line: int = Field(description="The end line that corresponds to this issue in the relevant file")
+{%- if preexisting_tier %}
+    confidence: float = Field(description="Calibrated confidence 0.0-1.0 that this is a real, actionable issue. 0.9 = verified directly against the shown code; 0.5 = plausible but not fully confirmed; below 0.3 = speculative — omit speculative findings instead of reporting them.", ge=0.0, le=1.0)
+    origin: Literal["introduced", "pre_existing", "uncertain"] = Field(description="'introduced' when this PR's added/changed lines create or directly expose the defect; 'pre_existing' when the defect already exists in code the diff does not introduce (unchanged context lines, untouched files, or pre-existing logic this change merely calls into); 'uncertain' when the visible diff cannot tell. Report 'pre_existing' findings only when the PR makes them worse or easier to trigger.")
+{%- endif %}
 
 {%- if require_todo_scan %}
 class TodoSection(BaseModel):
