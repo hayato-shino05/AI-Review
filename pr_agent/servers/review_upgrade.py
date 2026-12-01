@@ -1146,7 +1146,7 @@ For each issue above, determine whether it is valid and should be fixed. If so, 
     # 6. UPDATE PR BODY DIRECTLY ON GITHUB!
     try:
         if hasattr(git_provider, "pr") and git_provider.pr:
-            current_body = git_provider.pr.body or ""
+            current_body = getattr(git_provider.pr, "body", "") or ""
             if "<!-- greptile_comment -->" in current_body:
                 current_body = current_body.split("<!-- greptile_comment -->")[0].rstrip()
             new_pr_body = current_body + "\n\n\n" + greptile_block
