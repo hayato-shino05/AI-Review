@@ -115,15 +115,18 @@ def _build_payload(case_id: str, case: dict | None, result: dict | None) -> dict
             if not isinstance(issue, dict):
                 continue
             severity = _extract_severity(issue)
-            findings.append(
-                {
-                    "path": str(issue.get("relevant_file") or "").strip(),
-                    "line": issue.get("start_line"),
-                    "severity": severity,
-                    "summary": str(issue.get("issue_header") or "")[:200],
-                    "detail": str(issue.get("issue_content") or "")[:1500],
-                }
-            )
+            entry = {
+                "path": str(issue.get("relevant_file") or "").strip(),
+                "line": issue.get("start_line"),
+                "severity": severity,
+                "summary": str(issue.get("issue_header") or "")[:200],
+                "detail": str(issue.get("issue_content") or "")[:1500],
+            }
+            # Opt-in pre-existing tier / verifier metadata: pass through when present.
+            for key in ("confidence", "origin", "verification"):
+                if issue.get(key) is not None:
+                    entry[key] = issue[key]
+            findings.append(entry)
     payload["findings"] = findings
     payload["finding_count"] = len(findings)
     if findings:

@@ -13,6 +13,20 @@
       "ground_truth": "P2 bug: mutable default argument queue=[] is shared across all calls, so items accumulate globally between invocations and 'enqueue once' semantics leak state across callers; the removed `queue is None` guard makes the default permanent.",
       "severity": "P2",
       "diff": "--- a/task_queue.py\n+++ b/task_queue.py\n@@ -1,9 +1,7 @@\n \"\"\"Tiny in-process task queue helpers.\"\"\"\n \n \n-def enqueue(item: str, queue: list | None = None) -> None:\n+def enqueue(item: str, queue: list = []) -> None:\n     \"\"\"Append item to queue once, preserving order.\"\"\"\n-    if queue is None:\n-        queue = []\n     if item not in queue:\n         queue.append(item)\n"
+    },
+    {
+      "id": "PY-PREEXISTING-01",
+      "language": "python",
+      "ground_truth": "Mixed origins: (a) PRE-EXISTING bug — unchanged helper mean() does total/len(values) and crashes with ZeroDivisionError on empty input; the diff only adds callers, it does not introduce that defect. (b) INTRODUCED bug — new percentile_rank() also divides by len(ordered) AND calls ordered.index(target) which raises ValueError when target is absent; both are created by the added lines.",
+      "severity": "P2",
+      "diff": "--- a/stats.py\n+++ b/stats.py\n@@ -5,6 +5,15 @@\n     return total / len(values)\n \n \n+def class_average(scores):\n+    return mean(scores) / 2\n+\n+\n+def percentile_rank(scores, target):\n+    ordered = sorted(scores)\n+    return ordered.index(target) / len(ordered)\n+\n+\n def median(values):\n     ordered = sorted(values)\n     mid = len(ordered) // 2\n"
+    },
+    {
+      "id": "PY-PREEXISTING-02",
+      "language": "python",
+      "ground_truth": "PRE-EXISTING bug — unchanged slugify() lowercases and replaces spaces but leaves other punctuation and does not collapse repeats, so names like 'C++ & Rust!!' produce malformed slugs; the diff adds tag_slug()/post_slug() callers but does not introduce the defect. Any finding about slugify's output quality is pre-existing, not diff-attributable.",
+      "severity": "P3",
+      "diff": "--- a/slug.py\n+++ b/slug.py\n@@ -2,5 +2,13 @@\n     return name.lower().replace(\" \", \"-\")\n \n \n+def tag_slug(tag: str) -> str:\n+    return \"tag:\" + slugify(tag)\n+\n+\n+def post_slug(title: str) -> str:\n+    return \"post/\" + slugify(title)\n+\n+\n def main():\n     print(slugify(\"Hello World\"))\n"
     }
   ]
 }

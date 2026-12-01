@@ -25,6 +25,20 @@ class KeyIssuesComponentLink(BaseModel):
     # finding. The finding verifier may overwrite/augment it; absent or
     # unparseable values stay None and never gate the finding out.
     confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+    # Optional origin tier (introduced | pre_existing | uncertain), requested
+    # only when the pre-existing tier prompt flag is on. Unparseable values
+    # degrade to None — origin must never block a review.
+    origin: str | None = None
+
+    @field_validator("origin", mode="before")
+    @classmethod
+    def _coerce_origin(cls, value):
+        if value is None or isinstance(value, bool):
+            return None
+        if not isinstance(value, str):
+            return None
+        from pr_agent.algo.finding_verifier import normalize_finding_origin
+        return normalize_finding_origin(value)
 
     @field_validator("confidence", mode="before")
     @classmethod

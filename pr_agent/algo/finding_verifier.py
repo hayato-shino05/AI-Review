@@ -37,6 +37,7 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import json
+import os
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -59,6 +60,11 @@ SETTING_ENABLED = "finding_verification_enabled"
 SETTING_BATCH_SIZE = "finding_verification_batch_size"
 SETTING_TIMEOUT = "finding_verification_timeout_seconds"
 SETTING_TOTAL_TIMEOUT = "finding_verification_total_timeout_seconds"
+# Opt-in pre-existing tier + confidence rubric (SHINO_PREEXISTING_TIER=1 or
+# [pr_reviewer].preexisting_tier_enabled). Off by default: the verifier prompt
+# and verdict schema stay byte-identical to the pre-tier behavior.
+SETTING_PREEXISTING_TIER = "preexisting_tier_enabled"
+ENV_PREEXISTING_TIER = "SHINO_PREEXISTING_TIER"
 
 _VERDICT_CONFIRMED = "CONFIRMED"
 _VERDICT_REFUTED = "REFUTED"
@@ -81,6 +87,32 @@ class FindingVerdict(StrEnum):
     UNPARSED = "UNPARSED"  # no usable verdict produced; kept like INSUFFICIENT_EVIDENCE
 
 
+# Finding origin (introduced-by-diff vs pre-existing), only populated when the
+# pre-existing tier is enabled. Values are canonical; aliases are folded by
+# ``normalize_finding_origin``.
+ORIGIN_INTRODUCED = "introduced"
+ORIGIN_PRE_EXISTING = "pre_existing"
+ORIGIN_UNCERTAIN = "uncertain"
+_KNOWN_ORIGINS = frozenset({ORIGIN_INTRODUCED, ORIGIN_PRE_EXISTING, ORIGIN_UNCERTAIN})
+_ORIGIN_ALIASES = {
+    "introduced": ORIGIN_INTRODUCED, "new": ORIGIN_INTRODUCED,
+    "introduced_by_diff": ORIGIN_INTRODUCED, "diff_introduced": ORIGIN_INTRODUCED,
+    "regression": ORIGIN_INTRODUCED,
+    "pre_existing": ORIGIN_PRE_EXISTING,
+    "preexisting": ORIGIN_PRE_EXISTING, "existing": ORIGIN_PRE_EXISTING,
+    "pre_existing_issue": ORIGIN_PRE_EXISTING, "not_introduced": ORIGIN_PRE_EXISTING,
+    "uncertain": ORIGIN_UNCERTAIN, "unknown": ORIGIN_UNCERTAIN,
+    "cannot_determine": ORIGIN_UNCERTAIN, "undetermined": ORIGIN_UNCERTAIN,
+}
+
+
+def normalize_finding_origin(value: Any) -> str | None:
+    """Coerce a model-reported origin label to the canonical trio; ``None`` when unusable."""
+    if not isinstance(value, str):
+        return None
+    return _ORIGIN_ALIASES.get(value.strip().lower().replace(" ", "_").replace("-", "_"))
+
+
 @dataclass
 class VerdictRecord:
     """One verifier verdict mapped back to its source finding (0-based index)."""
@@ -92,6 +124,9 @@ class VerdictRecord:
     # Calibrated 0.0-1.0 confidence the verifier assigns to its verdict;
     # None when the model did not provide a usable value (fail-open: keep).
     confidence: float | None = None
+    # introduced | pre_existing | uncertain — only populated when the
+    # pre-existing tier is enabled; None otherwise.
+    origin: str | None = None
 
 
 @dataclass
@@ -140,6 +175,26 @@ def is_enabled(config: Any = None) -> bool:
         except Exception:
             value = None
     return _as_bool(value if value is not None else _setting(SETTING_ENABLED, True))
+
+
+def preexisting_tier_enabled(config: Any = None) -> bool:
+    """Whether the opt-in pre-existing tier + confidence rubric is active.
+
+    ``SHINO_PREEXISTING_TIER`` env wins when set (same truthy/falsy vocabulary
+    as ``_as_bool``); otherwise ``[pr_reviewer].preexisting_tier_enabled``;
+    default off.
+    """
+    raw = os.environ.get(ENV_PREEXISTING_TIER)
+    if raw is not None and raw.strip():
+        return _as_bool(raw)
+    value = None
+    if config is not None:
+        try:
+            value = config.get(SETTING_PREEXISTING_TIER) if isinstance(config, dict) \
+                else getattr(config, SETTING_PREEXISTING_TIER, None)
+        except Exception:
+            value = None
+    return _as_bool(value) if value is not None else _as_bool(_setting(SETTING_PREEXISTING_TIER, False))
 
 
 def _int_setting(name: str, default: int) -> int:
@@ -247,6 +302,32 @@ Rules:
 
 Respond with ONLY a JSON array, no prose, no markdown fences:
 [{"index": <finding number>, "verdict": "CONFIRMED"|"REFUTED"|"INSUFFICIENT_EVIDENCE", "evidence": "file:line ...", "reason": "...", "confidence": <0.0-1.0>}]"""
+
+# Opt-in variant (SHINO_PREEXISTING_TIER / preexisting_tier_enabled): adds an
+# origin classification per finding and replaces the vague confidence line with
+# explicit rubric anchors so scores spread instead of clustering at ~1.0.
+_SYSTEM_PROMPT_TIER = _SYSTEM_PROMPT.replace(
+    '- Also report "confidence": your calibrated confidence in the verdict, a number from 0.0 (a guess) to 1.0 (certain, directly supported by the cited lines). Use low values (<0.4) whenever the evidence is thin.\n\n'
+    'Respond with ONLY a JSON array, no prose, no markdown fences:\n'
+    '[{"index": <finding number>, "verdict": "CONFIRMED"|"REFUTED"|"INSUFFICIENT_EVIDENCE", "evidence": "file:line ...", "reason": "...", "confidence": <0.0-1.0>}]',
+    '''- Also report "origin": where the defect comes from, one of:
+  - "introduced": the defect is created or directly exposed by lines this diff adds or changes.
+  - "pre_existing": the defect already exists in code the diff does not introduce (unchanged context lines, untouched files, or pre-existing logic the change merely calls into).
+  - "uncertain": the provided context does not contain enough code to tell which case applies.
+- Also report "confidence": your calibrated confidence in the verdict, a number from 0.0 to 1.0, using these anchors:
+  - 0.9: the verdict is directly supported by the cited lines; a reader can verify it without further context.
+  - 0.7: strongly indicated by the cited lines with only minor inference required.
+  - 0.5: plausible but you could not fully confirm it from the shown code.
+  - 0.3 or below: speculative; reserve for cases where the evidence is thin or ambiguous.
+  Do not default to high values: if you had to assume anything about code outside the shown diff, confidence must be 0.6 or lower.
+
+Respond with ONLY a JSON array, no prose, no markdown fences:
+[{"index": <finding number>, "verdict": "CONFIRMED"|"REFUTED"|"INSUFFICIENT_EVIDENCE", "evidence": "file:line ...", "reason": "...", "confidence": <0.0-1.0>, "origin": "introduced"|"pre_existing"|"uncertain"}]''',
+)
+
+
+def _system_prompt(tier_enabled: bool) -> str:
+    return _SYSTEM_PROMPT_TIER if tier_enabled else _SYSTEM_PROMPT
 
 
 def _build_user_prompt(batch: Sequence[Any], offset: int, diff_context: str) -> str:
@@ -457,6 +538,8 @@ def verify_findings(
                              "batches": 0, "model": None, "chunks_skipped": 0,
                              "batch_failures": 0}
     enabled = is_enabled(config)
+    tier_enabled = preexisting_tier_enabled(config)
+    stats["preexisting_tier"] = tier_enabled
     if not findings_list:
         return VerificationResult(stats=stats, enabled=enabled)
 
@@ -506,7 +589,8 @@ def verify_findings(
             batch_timeout = min(call_timeout, deadline - time.monotonic())
             try:
                 raw = await _call_chat_fn(
-                    chat_fn, _SYSTEM_PROMPT, _build_user_prompt(batch, start, diff_text), batch_timeout
+                    chat_fn, _system_prompt(tier_enabled),
+                    _build_user_prompt(batch, start, diff_text), batch_timeout
                 )
             except Exception as e:
                 # Per-batch failure (timeout, provider error): keep this batch's
@@ -548,6 +632,7 @@ def verify_findings(
                         reason=str(entry.get("reason") or "")[:500],
                         evidence=str(entry.get("evidence") or "")[:300],
                         confidence=_normalize_confidence(entry.get("confidence")),
+                        origin=normalize_finding_origin(entry.get("origin")) if tier_enabled else None,
                     )
                 )
         stats["batches"] = (len(findings_list) + size - 1) // size
@@ -577,9 +662,12 @@ def verify_findings(
         "confirmed": sum(1 for r in records if r.verdict == FindingVerdict.CONFIRMED),
         "insufficient_evidence": sum(1 for r in records if r.verdict == FindingVerdict.INSUFFICIENT_EVIDENCE),
         "unparsed": sum(1 for r in records if r.verdict == FindingVerdict.UNPARSED),
+        "origin_pre_existing": sum(1 for r in records if r.origin == ORIGIN_PRE_EXISTING),
     })
     return VerificationResult(kept=kept, dropped=dropped, verdicts=records, stats=stats, enabled=enabled)
 
 
 __all__ = ["DEFAULT_BATCH_SIZE", "DEFAULT_TIMEOUT_SECONDS", "FindingVerdict",
-           "VerificationResult", "VerdictRecord", "is_enabled", "verify_findings"]
+           "ORIGIN_INTRODUCED", "ORIGIN_PRE_EXISTING", "ORIGIN_UNCERTAIN",
+           "VerificationResult", "VerdictRecord", "is_enabled",
+           "normalize_finding_origin", "preexisting_tier_enabled", "verify_findings"]

@@ -188,18 +188,19 @@ _CI_GATE_REVIEW_COMMANDS = frozenset({"review", "review_pr"})
 # labels ([Informational], [Already-Addressed], [False-Positive]) are emitted
 # by confidence-gated demotion and triage passes, so they are noise too.
 _CI_GATE_LOW_SEVERITY_RE = re.compile(
-    r"\[(nit|question|p3|informational|already[- ]addressed|false[- ]positive)\]"
-    r"|\bseverity\s*[:=]\s*(nit|question|p3|informational|already[- ]addressed|false[- ]positive)\b",
+    r"\[(nit|question|p3|informational|already[- ]addressed|false[- ]positive|pre[- ]existing)\]"
+    r"|\bseverity\s*[:=]\s*(nit|question|p3|informational|already[- ]addressed|false[- ]positive|pre[- ]existing)\b",
     re.IGNORECASE)
 _CI_GATE_LOW_SEVERITY_VALUES = frozenset({
     "nit", "question", "p3", "informational",
     "already-addressed", "already addressed", "false-positive", "false positive",
+    "pre-existing", "pre existing",
 })
 # Triage labels emitted only by the confidence-demotion/triage passes; unlike
 # [nit]/[p3] they essentially never appear in reviewed code, so they are safe
 # markers for the markdown (best-effort) gate path.
 _CI_GATE_TRIAGE_LABEL_RE = re.compile(
-    r"\[(informational|already[- ]addressed|false[- ]positive)\]", re.IGNORECASE)
+    r"\[(informational|already[- ]addressed|false[- ]positive|pre[- ]existing)\]", re.IGNORECASE)
 _CI_GATE_BLOCKING_RE = re.compile(
     r"\[(p0|blocking)\]|\bseverity\s*[:=]\s*(p0|blocking)\b", re.IGNORECASE)
 
