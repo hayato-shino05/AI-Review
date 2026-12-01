@@ -70,3 +70,18 @@ Nguyên tắc: không promote lên PLAN.md cho tới khi có A/B proof trên cor
 - [ ] **Benchmark-as-reward-signal** (ContextCRBench → +61.98% self-evolving): closed-loop eval→improvement pipeline.
 - [ ] **AACR-Bench annotation recipe**: AI-assisted + human-expert-verified → 285% more latent-defect coverage vs raw PR comments — recipe tốt hơn scrape PR comments cho corpus T1.
 - [ ] Review trong proprietary/internal Git hosts (Tencent 工蜂, JD Coding) — pattern webhook→review agent, applicable nếu repo không public.
+
+### Bổ sung từ audit cross-check (các mechanism sót lại)
+
+- [ ] **Repo graph / codebase semantic index** (Greptile core moat: AST→docstrings→embeddings; Augment Context Engine): khác biệt lớn nhất vs diff-only review — heaviest lift, nhưng là thứ duy nhất giải thích "bugs invisible from diff". Lộ trình khả thi: bắt đầu bằng symbol index (tree-sitter) + embedding retrieval thay vì full graph.
+- [ ] **Related/similar PR retrieval** (Graphite): gửi related PRs + related codebase sections vào review request — precedent-aware review.
+- [ ] **Cross-repository context** (Copilot, preview): search related public repos cho dependents/docs.
+- [ ] **Structured reasoning JSON per finding** (Cubic): emit `{"reasoning","finding","confidence"}` trước finding → tracing decision logic cắt FP 51% qua 3 arch revisions. Rẻ để thử — chỉ đổi output schema.
+- [ ] **Dual-model trivial-vs-complex triage** (CodeRabbit): cheap model classify diff trivial (docs/renames) → skip ~50% cost. Khác model_routing (size-based) — đây là content-based.
+- [ ] **Semi-formal reasoning prompting** (arXiv 2603.01896): explicit premises + execution-path traces + formal conclusions — patch-equivalence 78%→88%.
+- [ ] **Output discipline** (Coval): constrained read-only agent, findings chỉ trên changed lines, MAX 3 findings, "usually silent" posture — chống noise bằng kỷ luật output thay vì filter sau.
+- [ ] **Incremental/delta review** (Bito): chỉ review changes kể từ lần review trước — giảm cost + noise trên push liên tiếp.
+- [ ] **Pre-PR fast check tier** (Devin SWE-check): purpose-trained/nhỏ model check local trước khi PR mở — two-tier fast→deep.
+- [ ] **Review depth tiers per repo** (Anthropic Quick/Standard/Deep; Greptile 1/3/10 credits): config per-repo độ sâu review — gắn với risk-tier routing.
+- [ ] **Checklist-based auditable coverage** (review-code.dev): fixed rule-category checklist, report categories đã check — auditability thay vì freeform.
+- [ ] **Textual context > code context** (ContextCRBench finding): prioritize issue/PR description vào prompt — củng cố ticket-aware validation, rẻ.
