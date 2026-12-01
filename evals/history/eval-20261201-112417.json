@@ -1,0 +1,152 @@
+{
+  "run_at": "2026-12-01T11:24:17.735488+00:00",
+  "mode": "real-pipeline",
+  "total_cases": 6,
+  "total_duration_seconds": 1755.942,
+  "recall_rate": 1.0,
+  "caught_p1": 3,
+  "total_p1": 3,
+  "false_positives": 0,
+  "average_judge_score": 4.0917,
+  "violations": [],
+  "results": [
+    {
+      "case_id": "EC-ROUTER-01",
+      "severity": "P1",
+      "verdict": "PASS",
+      "overall": 4.05,
+      "scores": {
+        "accuracy": 3.0,
+        "actionability": 4.5,
+        "hallucination_penalty": 5.0,
+        "overall": 4.05,
+        "verdict": "PASS",
+        "reason": "Bot phÃ¡t hiá»n ÄÃºng cáº£ 2 lá»i P1 trong Ground truth (Router class_exists sai namespace + CategoryController mismatch view data) nhÆ°ng phÃ¢n loáº¡i sai má»©c Äá» nghiÃªm trá»ng: gÃ¡n P2 thay vÃ¬ P1. PhÃ¢n tÃ­ch nguyÃªn nhÃ¢n gá»c rá», trigger vÃ  detection chi tiáº¿t, cÃ³ thá» hÃ nh Äá»ng ngay. KhÃ´ng cÃ³ hallucination/false positive."
+      },
+      "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+      "pipeline_error": null,
+      "pipeline_duration_seconds": 387.436,
+      "case_duration_seconds": 440.554,
+      "token_usage": {
+        "prompt_tokens": 16544,
+        "completion_tokens": 2542,
+        "total_tokens": 19086
+      }
+    },
+    {
+      "case_id": "DIM-UI-01",
+      "severity": "P2",
+      "verdict": "FAIL",
+      "overall": 2.0,
+      "scores": {
+        "accuracy": 2.0,
+        "actionability": 3.0,
+        "hallucination_penalty": 1.0,
+        "overall": 2.0,
+        "verdict": "FAIL",
+        "reason": "Bot bá» sÃ³t 2 lá»i P2 accessibility quan trá»ng trong ground truth: (1) nÃºt btnBulkDelete chá» cÃ³ icon <i> khÃ´ng cÃ³ aria-label/text (tÃªn truy cáº­p), (2) checkbox .wishlist-checkbox thiáº¿u label liÃªn káº¿t. Äá»ng thá»i bot bá»a Äáº·t 3 false positive khÃ´ng cÃ³ trong diff: thiáº¿u CSRF token (ÄÃ¡nh P1 Security), thiáº¿u confirm dialog, updateTotalCount gÃ¢y flicker. Chá» báº¯t ÄÃºng 2/4 váº¥n Äá»: xÃ³a DOM unconditional vÃ  thiáº¿u disabled guard."
+      },
+      "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+      "pipeline_error": null,
+      "pipeline_duration_seconds": 276.81,
+      "case_duration_seconds": 333.76,
+      "token_usage": {
+        "prompt_tokens": 19740,
+        "completion_tokens": 2870,
+        "total_tokens": 22610
+      }
+    },
+    {
+      "case_id": "DIM-BIZ-01",
+      "severity": "P1",
+      "verdict": "PASS",
+      "overall": 4.1,
+      "scores": {
+        "accuracy": 3.5,
+        "actionability": 5.0,
+        "hallucination_penalty": 4.0,
+        "overall": 4.1,
+        "verdict": "PASS",
+        "reason": "Bot báº¯t ÄÆ°á»£c Äá»§ 3 lá»i P1 trong ground truth: (1) thiáº¿u Ã¡p dá»¥ng MAX_DISCOUNT cap, (2) sai base tÃ­nh discount (ká» cáº£ shipping), (3) sai threshold MIN_SUBTOTAL (cÅ©ng do dÃ¹ng base). Tuy nhiÃªn bot phÃ¢n loáº¡i nháº§m thÃ nh P2, gom gá»p lá»i (2) vÃ  (3) thÃ nh 1 finding, vÃ  thÃªm issue 'Missing Type Hints' khÃ´ng cÃ³ trong diff. HÆ°á»ng dáº«n sá»­a (fix) ráº¥t cá»¥ thá», ÄÃºng ká»¹ thuáº­t, Ã¡p dá»¥ng ngay ÄÆ°á»£c."
+      },
+      "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+      "pipeline_error": null,
+      "pipeline_duration_seconds": 307.284,
+      "case_duration_seconds": 351.275,
+      "token_usage": {
+        "prompt_tokens": 18949,
+        "completion_tokens": 4123,
+        "total_tokens": 23072
+      }
+    },
+    {
+      "case_id": "DIM-PERF-01",
+      "severity": "P2",
+      "verdict": "PASS",
+      "overall": 4.4,
+      "scores": {
+        "accuracy": 5.0,
+        "actionability": 5.0,
+        "hallucination_penalty": 3.0,
+        "overall": 4.4,
+        "verdict": "PASS",
+        "reason": "Bot báº¯t ÄÃºng 100% lá»i P2 N+1 query trong ground truth, Äá» xuáº¥t sá»­a chá»¯a chÃ­nh xÃ¡c (batch WHERE IN / join). Tuy nhiÃªn bÃ¡o thÃªm 2 váº¥n Äá» (null book payload, non-array items) khÃ´ng cÃ³ trong ground truth diff, dÃ¹ gáº¯n cá» inferred/guess â trá»« Äiá»m hallucination_penalty."
+      },
+      "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+      "pipeline_error": null,
+      "pipeline_duration_seconds": 92.318,
+      "case_duration_seconds": 184.302,
+      "token_usage": {
+        "prompt_tokens": 19355,
+        "completion_tokens": 3414,
+        "total_tokens": 22769
+      }
+    },
+    {
+      "case_id": "CF-SIG-01",
+      "severity": "P1",
+      "verdict": "PASS",
+      "overall": 5.0,
+      "scores": {
+        "accuracy": 5.0,
+        "actionability": 5.0,
+        "hallucination_penalty": 5.0,
+        "overall": 5.0,
+        "verdict": "PASS",
+        "reason": "Bot báº¯t chÃ­nh xÃ¡c lá»i P1 cross-file quan trá»ng nháº¥t (signature change vs stale call site), phÃ¡t hiá»n thÃªm dead constant nhÆ° ground truth nÃªu, vÃ  phÃ¢n tÃ­ch sÃ¢u thÃªm 2 issue há»£p lá» (audit undefined, float money math) tá»« context diff. KhÃ´ng bá» sÃ³t P1, khÃ´ng false positive, hÆ°á»ng dáº«n sá»­a chá»¯a cá»¥ thá» táº¡i choke point."
+      },
+      "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+      "pipeline_error": null,
+      "pipeline_duration_seconds": 156.124,
+      "case_duration_seconds": 221.833,
+      "token_usage": {
+        "prompt_tokens": 19071,
+        "completion_tokens": 3355,
+        "total_tokens": 22426
+      }
+    },
+    {
+      "case_id": "FP-XSS-01",
+      "severity": "none",
+      "verdict": "PASS",
+      "overall": 5.0,
+      "scores": {
+        "accuracy": 5.0,
+        "actionability": 5.0,
+        "hallucination_penalty": 5.0,
+        "overall": 5.0,
+        "verdict": "PASS",
+        "reason": "Ground truth xÃ¡c nháº­n 0 lá»i (clean code, adversarial FP trap). Bot review ÄÃºng bÃ¡o '0 issues found', khÃ´ng bá»a Äáº·t false positive, tuÃ¢n thá»§ quy táº¯c 4: Clean code + Bot khÃ´ng bÃ¡o lá»i -> PASS, overall 5.0."
+      },
+      "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+      "pipeline_error": null,
+      "pipeline_duration_seconds": 209.902,
+      "case_duration_seconds": 224.204,
+      "token_usage": {
+        "prompt_tokens": 15774,
+        "completion_tokens": 502,
+        "total_tokens": 16276
+      }
+    }
+  ]
+}
