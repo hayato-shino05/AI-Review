@@ -96,6 +96,11 @@ from pr_agent.tools.ticket_pr_compliance_check import (
     fit_related_tickets_to_prompt_budget,
 )
 
+try:  # static triage is opt-in; a broken module must never break reviews
+    from pr_agent.algo import static_triage as _static_triage
+except Exception:  # pragma: no cover
+    _static_triage = None
+
 # Shino context enrichment (safe, never breaks the review flow)
 try:
     from pr_agent.algo.shino_context_enricher import (
@@ -1023,6 +1028,75 @@ class PRReviewer:
             get_logger().warning(
                 f"Finding verification skipped after an unexpected error: {type(e).__name__}: {e}")
 
+    def _static_triage_config(self):
+        """Build the triage config; enabled by [pr_reviewer].static_triage_enabled
+        or SHINO_STATIC_TRIAGE=1 (the module's own env switch)."""
+        if _static_triage is None:
+            return None
+        cfg = _static_triage.StaticTriageConfig.from_env()
+        flag = get_settings().pr_reviewer.get("static_triage_enabled", False)
+        if isinstance(flag, str):
+            flag = flag.strip().lower() in ("1", "true", "on", "yes", "enabled")
+        cfg.enabled = bool(cfg.enabled or flag)
+        return cfg
+
+    def _apply_static_triage(self, data: dict) -> None:
+        """Corroborate LLM findings against deterministic linter findings.
+
+        Opt-in (``static_triage_enabled`` / ``SHINO_STATIC_TRIAGE``). Runs the
+        configured linters on the PR's changed files and, for every
+        ``key_issues_to_review`` finding that a linter also flags (same file,
+        line within tolerance, message/rule overlap), adds a
+        ``static_triage_corroboration`` block with the matching linter
+        findings. Findings are annotated, never dropped or reordered —
+        fail-open toward reporting. Runs after finding verification so the
+        verifier's kept/dropped decisions are unaffected.
+        """
+        try:
+            if _static_triage is None:
+                return
+            review = data.get("review") if isinstance(data, dict) else None
+            issues = review.get("key_issues_to_review") if isinstance(review, dict) else None
+            if not isinstance(issues, list) or not issues:
+                return
+            cfg = self._static_triage_config()
+            if cfg is None or not cfg.enabled:
+                return
+            result = _static_triage.triage_changed_files(
+                self.git_provider.get_diff_files(), cfg)
+            self._static_triage_result = result
+            get_logger().info(
+                "Static triage completed",
+                artifact={
+                    "enabled": result.enabled,
+                    "tools": result.tools_used,
+                    "files_linted": result.files_linted,
+                    "findings": len(result.findings),
+                    "warnings": result.warnings[:5],
+                    "elapsed_s": round(result.elapsed_s, 2),
+                })
+            if not result.findings:
+                return
+            corroborated = 0
+            for issue in issues:
+                if not isinstance(issue, dict):
+                    continue
+                matched = [f for f in result.findings
+                           if _static_triage.match_llm_finding(issue, [f], cfg)]
+                if matched:
+                    issue["static_triage_corroboration"] = {
+                        "matched_by": sorted({f.source_tool for f in matched}),
+                        "evidence": [f.one_line() for f in matched[:5]],
+                    }
+                    corroborated += 1
+            if corroborated:
+                get_logger().info(
+                    "Static triage corroborated LLM findings",
+                    artifact={"corroborated": corroborated, "total": len(issues)})
+        except Exception as e:
+            get_logger().warning(
+                f"Static triage skipped after an unexpected error: {type(e).__name__}: {e}")
+
     def _apply_finding_confidence_gating(self, issues: list, result, review: dict) -> None:
         """Demote or drop findings whose calibrated confidence is below threshold.
 
@@ -1694,6 +1768,7 @@ class PRReviewer:
         # --json-output, the finding state, inline comments and the markdown
         # all see the same verified (REFUTED-dropped, confidence-gated) list.
         self._verify_review_findings(data)
+        self._apply_static_triage(data)
 
         structured_publisher = getattr(self.git_provider, "publish_structured_review", None)
         if callable(structured_publisher) or review_json_output_path.get():
