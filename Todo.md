@@ -13,10 +13,12 @@ Nguyên tắc: không promote lên PLAN.md cho tới khi có A/B proof trên cor
 - [ ] Retest passes=3 trên hard corpus — BLOCKED bởi OpenRouter quota (reset 00:00 UTC 2026-12-02). Lệnh sẵn: `SHINO_REVIEW_PASSES=3 EVAL_CASE_TIMEOUT_SECONDS=1500 python evals/runner.py --dry-run --corpus evals/corpus/review_cases_hard.json --case <7 cases>`.
 - [ ] Cost đã đo: ~2.5-3x LLM calls/review.
 
-## T3 — Dimension review (feat/re-dims @ 5bdf938, retest đang chạy)
-- [ ] INCONCLUSIVE cũ: detection delta ~0 trên corpus bão hòa; FP delta 0.
-- [ ] DIM-UI-01 fail cả 2 modes do reviewer không surface `wishlist.php` — hard corpus case đã include markup; retest sẽ cho biết coverage gap còn không.
-- [ ] Retest trên hard corpus pending (agent đang chạy / quota).
+## T3 — Dimension review (feat/re-dims @ a362af6)
+- [x] Coverage gap ROOT CAUSE found: KHÔNG phải pipeline bug — `get_pr_diff` surface đầy đủ `wishlist.php`; model-level gap vì base instructions thiếu UI/UX/a11y taxonomy → dimensions flag đúng là fix.
+- [x] OFF-arm hard corpus: DIM-UI-01 FAIL 2.0 (a11y missed), DIM-BIZ-01 PASS 4.1, DIM-PERF-01 PASS 4.4, CF-SIG-01 PASS 5.0, EC-ROUTER-01 PASS 4.05, FP-XSS-01 PASS 5.0.
+- [x] ON-arm partial: DIM-BIZ-01 PASS 4.7 với dimension findings (`[BLOCKING] Spec Violation`/`Missing Cap`); CF-SIG-01 review bắt đúng seeded bug (judge unobtained); còn lại infra-blocked.
+- [ ] ON-arm hoàn chỉnh sau quota reset — lệnh: `PR_REVIEWER__REVIEW_DIMENSIONS_ENABLED=true python evals/runner.py --dry-run --corpus evals/corpus/review_cases_hard.json --case DIM-UI-01 --case DIM-PERF-01 --case EC-ROUTER-01 --case FP-XSS-01`.
+- [ ] ⚠️ Discovery: `settings_prod/.secrets.toml` load SAU root → override `ai_timeout`/`fallback_models` — edits vào root bị ignore cho các keys đó.
 
 ## T4 — Cross-file context (feat/re-crossfile @ c00a24b)
 - [x] Proof case PROVEN với verifier mạnh: fuzzyMatch signature break → diff-only INSUFFICIENT_EVIDENCE vs crossfile CONFIRMED 0.95 cite đúng `query-slice.ts:124`.
