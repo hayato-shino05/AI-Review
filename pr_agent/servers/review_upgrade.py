@@ -581,6 +581,46 @@ _REPO_IDENTITY_ENV_VARS = (
 )
 
 
+def repo_slug_from_url(url: str) -> str:
+    """Best-effort ``owner/repo`` slug from a provider PR/API URL.
+
+    The webhook server does not run inside CI, so the ``*_REPOSITORY`` env
+    vars are unset and learned-invariant scoping silently fell back to
+    scanning every repo's memory store. Deriving the slug from the PR URL
+    (which every dispatch path already has) restores per-repo isolation.
+    Returns "" when the URL shape is unrecognized — callers then keep the
+    documented env-var/legacy-glob behaviour.
+    """
+    if not url or not isinstance(url, str):
+        return ""
+    # GitHub API: https://api.github.com/repos/{owner}/{repo}/pulls/N
+    m = re.search(r"/repos/([^/?#]+/[^/?#]+)", url)
+    if m:
+        return m.group(1)
+    # GitHub web / generic host: https://github.com/{owner}/{repo}/pull/N
+    m = re.search(r"github\.com/([^/?#]+/[^/?#]+)", url)
+    if m:
+        return m.group(1)
+    # GitLab API: .../projects/{url-encoded-or-nested-path}/-/merge_requests/N
+    # or .../projects/{path}/merge_requests/N
+    m = re.search(r"/projects/([^?#]+?)(?:/-/|/merge_requests|/pipelines|/repository)", url)
+    if m:
+        from urllib.parse import unquote
+        return unquote(m.group(1)).strip("/")
+    # GitLab web: https://gitlab.com/{group}/{project}/-/merge_requests/N
+    m = re.search(r"gitlab\.com/([^?#]+?)/-/", url)
+    if m:
+        return m.group(1).strip("/")
+    # Bitbucket API/web: .../repositories/{workspace}/{repo}/... or
+    # https://bitbucket.org/{workspace}/{repo}/pull-requests/N
+    m = re.search(r"/repositories/([^/?#]+/[^/?#]+)", url) or re.search(
+        r"bitbucket\.org/([^/?#]+/[^/?#]+)", url
+    )
+    if m:
+        return m.group(1)
+    return ""
+
+
 def _current_repo_memory_dir(memory_base):
     """Return the repo_memory subdirectory for the repository under review.
 
@@ -760,10 +800,11 @@ def apply_review_upgrade(comment_text: str = "", pr_title: str = "", pr_body: st
 # 3. Smart Command Preprocessor
 # ---------------------------------------------------------------------------
 
-def preprocess_bot_comment(comment_body: str | object, pr_title: str = "", pr_body: str = "") -> str:
+def preprocess_bot_comment(comment_body: str | object, pr_title: str = "", pr_body: str = "", repo: str = "") -> str:
     """
     Transform natural @shino-review mentions into slash commands,
     while auto-detecting language and injecting elite review system prompts.
+    ``repo`` is the owner/repo slug used to scope learned invariants.
     """
     if not isinstance(comment_body, str) or not comment_body.strip():
         return str(comment_body or "")
@@ -779,23 +820,23 @@ def preprocess_bot_comment(comment_body: str | object, pr_title: str = "", pr_bo
     if not match:
         if "@shino-review" in text.lower():
             cleaned = re.sub(r'@shino-review(?:\[bot\])?', '', text, flags=re.IGNORECASE).strip()
-            return _format_command(cleaned, pr_title, pr_body)
+            return _format_command(cleaned, pr_title, pr_body, repo=repo)
         # Even for raw slash commands (e.g. /review), apply language upgrade!
         if text.startswith("/"):
-            apply_review_upgrade(comment_text=text, pr_title=pr_title, pr_body=pr_body)
+            apply_review_upgrade(comment_text=text, pr_title=pr_title, pr_body=pr_body, repo=repo)
         return comment_body
 
     rest = match.group(1).strip()
-    return _format_command(rest, pr_title, pr_body)
+    return _format_command(rest, pr_title, pr_body, repo=repo)
 
 
-def _format_command(rest: str, pr_title: str = "", pr_body: str = "") -> str:
+def _format_command(rest: str, pr_title: str = "", pr_body: str = "", repo: str = "") -> str:
     if not rest:
-        apply_review_upgrade(comment_text="", pr_title=pr_title, pr_body=pr_body)
+        apply_review_upgrade(comment_text="", pr_title=pr_title, pr_body=pr_body, repo=repo)
         return "/review"
 
     if rest.startswith("/"):
-        apply_review_upgrade(comment_text=rest, pr_title=pr_title, pr_body=pr_body)
+        apply_review_upgrade(comment_text=rest, pr_title=pr_title, pr_body=pr_body, repo=repo)
         return rest
 
     first_word, *remainder = rest.split(maxsplit=1)
@@ -818,17 +859,17 @@ def _format_command(rest: str, pr_title: str = "", pr_body: str = "") -> str:
     if first_word_lower in KNOWN_COMMANDS:
         cmd = KNOWN_COMMANDS[first_word_lower]
         if not remainder_str:
-            apply_review_upgrade(comment_text=first_word, pr_title=pr_title, pr_body=pr_body)
+            apply_review_upgrade(comment_text=first_word, pr_title=pr_title, pr_body=pr_body, repo=repo)
             return f"/{cmd}"
         if cmd == "review" and not remainder_str.startswith("-"):
             # Natural instructions: e.g. "review the line on 58 in file security.rs"
-            apply_review_upgrade(comment_text=remainder_str, pr_title=pr_title, pr_body=pr_body, user_focus=remainder_str)
+            apply_review_upgrade(comment_text=remainder_str, pr_title=pr_title, pr_body=pr_body, user_focus=remainder_str, repo=repo)
             return "/review"
-        apply_review_upgrade(comment_text=remainder_str, pr_title=pr_title, pr_body=pr_body)
+        apply_review_upgrade(comment_text=remainder_str, pr_title=pr_title, pr_body=pr_body, repo=repo)
         return f"/{cmd} {remainder_str}"
 
     # Natural question or line comment -> /ask
-    apply_review_upgrade(comment_text=rest, pr_title=pr_title, pr_body=pr_body)
+    apply_review_upgrade(comment_text=rest, pr_title=pr_title, pr_body=pr_body, repo=repo)
     return f"/ask {rest}"
 
 
@@ -909,7 +950,10 @@ def format_and_publish_benchmark_review(data: dict, git_provider, main_language:
                 "content": str(issue.get("issue_content", "")),
             })
         profile = str(get_settings().pr_reviewer.get("review_profile", "balanced"))
-        kept = filter_findings_fast(findings, diff_hunks, suppressed=suppressed, profile=profile)
+        kept = filter_findings_fast(
+            findings, diff_hunks, suppressed=suppressed, profile=profile,
+            repo=str(getattr(git_provider, "repo", "") or ""),
+        )
         kept_set = set(kept)
         filtered_issues = [issue for i, issue in enumerate(key_issues) if i in kept_set]
 

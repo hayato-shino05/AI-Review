@@ -93,7 +93,7 @@ def _apply_review_upgrade_for_command(pr_url: str) -> None:
     the same coverage. PR title/body are fetched best-effort for language
     detection; provider failures fall back to the default language.
     """
-    from pr_agent.servers.review_upgrade import apply_review_upgrade
+    from pr_agent.servers.review_upgrade import apply_review_upgrade, repo_slug_from_url
 
     pr_title = pr_body = ""
     try:
@@ -108,7 +108,7 @@ def _apply_review_upgrade_for_command(pr_url: str) -> None:
         get_logger().warning(
             "Review upgrade: could not fetch PR title/body for language detection"
         )
-    apply_review_upgrade(pr_title=pr_title, pr_body=pr_body)
+    apply_review_upgrade(pr_title=pr_title, pr_body=pr_body, repo=repo_slug_from_url(pr_url))
 
 
 def publish_incomplete_files_comment(

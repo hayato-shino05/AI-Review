@@ -1,4 +1,9 @@
-from pr_agent.servers.review_upgrade import apply_review_upgrade, preprocess_bot_comment, detect_language
+from pr_agent.servers.review_upgrade import (
+    apply_review_upgrade,
+    detect_language,
+    preprocess_bot_comment,
+    repo_slug_from_url,
+)
 import asyncio
 import copy
 import hmac
@@ -190,9 +195,18 @@ async def handle_comments_on_pr(body: dict[str, Any],
     comment_body = body.get("comment", {}).get("body")
     pr_title = body.get("issue", {}).get("title", "")
     pr_body = body.get("issue", {}).get("body", "")
+    # Repo slug scopes learned invariants to this repository's memory store;
+    # the webhook payload carries it even before api_url is resolved below.
+    repo_hint = repo_slug_from_url(
+        (body.get("comment") or {}).get("pull_request_url")
+        or ((body.get("issue") or {}).get("pull_request") or {}).get("url")
+        or ""
+    )
     if comment_body and isinstance(comment_body, str):
         orig_body = comment_body
-        comment_body = preprocess_bot_comment(comment_body, pr_title=pr_title, pr_body=pr_body)
+        comment_body = preprocess_bot_comment(
+            comment_body, pr_title=pr_title, pr_body=pr_body, repo=repo_hint
+        )
         if comment_body != orig_body:
             get_logger().info(f"Smart preprocessor translated: {orig_body!r} -> {comment_body!r}")
     if comment_body and isinstance(comment_body, str) and not comment_body.lstrip().startswith("/"):
@@ -254,7 +268,8 @@ async def handle_new_pr_opened(body: dict[str, Any],
         return {}
     pr_title = pull_request.get("title", "")
     pr_body = pull_request.get("body", "")
-    apply_review_upgrade(pr_title=pr_title, pr_body=pr_body)
+    repo_slug = (body.get("repository") or {}).get("full_name") or repo_slug_from_url(api_url)
+    apply_review_upgrade(pr_title=pr_title, pr_body=pr_body, repo=repo_slug)
     if action in normalize_setting_list(get_settings().github_app.handle_pr_actions, split_commas=True):
         # logic to ignore PRs with specific titles (e.g. "[Auto] ...")
         apply_repo_settings(api_url)
@@ -329,6 +344,13 @@ async def handle_pull_request_review_submitted(body: dict[str, Any],
         return {}
 
     apply_repo_settings(api_url)
+    # Mirror the other auto-command entry points: without this the
+    # review_commands path skips apply_review_upgrade entirely, so elite
+    # instructions AND learned invariants never reach the prompt.
+    pr_title = pull_request.get("title", "")
+    pr_body = pull_request.get("body", "")
+    repo_slug = (body.get("repository") or {}).get("full_name") or repo_slug_from_url(api_url)
+    apply_review_upgrade(pr_title=pr_title, pr_body=pr_body, repo=repo_slug)
     review = body.get("review", {})
     review_state = review.get("state", "") if isinstance(review, dict) else ""
     review_author_type = ""
@@ -372,7 +394,8 @@ async def handle_push_trigger_for_new_commits(body: dict[str, Any],
         return {}
     pr_title = pull_request.get("title", "")
     pr_body = pull_request.get("body", "")
-    apply_review_upgrade(pr_title=pr_title, pr_body=pr_body)
+    repo_slug = (body.get("repository") or {}).get("full_name") or repo_slug_from_url(api_url)
+    apply_review_upgrade(pr_title=pr_title, pr_body=pr_body, repo=repo_slug)
 
     # we need to apply the repo settings to get the correct settings for the PR.
     # This is quite expensive - a call to the git provider is made for each PR event.
