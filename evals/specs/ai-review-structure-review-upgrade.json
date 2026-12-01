@@ -1,0 +1,55 @@
+{
+  "suite": "ai-review-structure-review-upgrade",
+  "description": "pr_agent/servers/review_upgrade.py must keep the review upgrade pipeline: apply_review_upgrade entrypoint, language detection, idempotent upgrade block markers, learned-invariant sanitization, and severity badge formatting.",
+  "layer": "structural",
+  "owner": "ai-review-maintainer",
+  "lastReviewedAt": "2026-11-30",
+  "targets": {
+    "files": ["pr_agent/servers/review_upgrade.py"]
+  },
+  "invariants": [
+    {
+      "id": "upgrade_apply_entrypoint",
+      "type": "regex_match",
+      "pattern": "def apply_review_upgrade\\(",
+      "description": "apply_review_upgrade entrypoint exists"
+    },
+    {
+      "id": "upgrade_language_detection",
+      "type": "regex_match",
+      "pattern": "def detect_language\\(",
+      "description": "Language detection for locale-specific instruction sets exists"
+    },
+    {
+      "id": "upgrade_block_begin_marker",
+      "type": "regex_match",
+      "pattern": "_UPGRADE_BLOCK_BEGIN\\s*=\\s*\"<!-- pr-agent-review-upgrade:begin -->\"",
+      "description": "Upgrade block begin marker is declared"
+    },
+    {
+      "id": "upgrade_block_end_marker",
+      "type": "regex_match",
+      "pattern": "_UPGRADE_BLOCK_END\\s*=\\s*\"<!-- pr-agent-review-upgrade:end -->\"",
+      "description": "Upgrade block end marker is declared"
+    },
+    {
+      "id": "upgrade_strip_block",
+      "type": "regex_match",
+      "pattern": "def _strip_upgrade_block\\(",
+      "description": "_strip_upgrade_block exists so injected upgrades stay idempotent"
+    },
+    {
+      "id": "upgrade_invariant_sanitization",
+      "type": "regex_match",
+      "pattern": "def _sanitize_learned_invariant_line\\(",
+      "description": "Learned-invariant line sanitizer exists (repo memory cannot inject raw prompt text)"
+    },
+    {
+      "id": "upgrade_severity_badges",
+      "type": "regex_match",
+      "pattern": "def format_severity_badges\\(",
+      "description": "Severity badge formatter exists"
+    }
+  ],
+  "canary": "evals-canary-d975f3a8707dd1ea"
+}

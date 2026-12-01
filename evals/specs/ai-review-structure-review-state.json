@@ -1,0 +1,55 @@
+{
+  "suite": "ai-review-structure-review-state",
+  "description": "pr_agent/algo/review_finding_state.py must keep persistent finding state: hidden HTML marker with ACTIVE/RESOLVED states, conservative reconcile_review_findings, stable finding keys, resolved-section rendering, and append_review_state marker budget guard.",
+  "layer": "structural",
+  "owner": "ai-review-maintainer",
+  "lastReviewedAt": "2026-11-30",
+  "targets": {
+    "files": ["pr_agent/algo/review_finding_state.py"]
+  },
+  "invariants": [
+    {
+      "id": "state_marker_namespace",
+      "type": "regex_match",
+      "pattern": "_STATE_MARKER_NAMESPACE\\s*=\\s*\"<!-- pr-agent-review-state",
+      "description": "Hidden state marker namespace is declared"
+    },
+    {
+      "id": "state_valid_states",
+      "type": "regex_match",
+      "pattern": "_VALID_STATES\\s*=\\s*\\{\"ACTIVE\", \"RESOLVED\"\\}",
+      "description": "Only ACTIVE and RESOLVED states are valid"
+    },
+    {
+      "id": "state_reconcile_entrypoint",
+      "type": "regex_match",
+      "pattern": "def reconcile_review_findings\\(",
+      "description": "reconcile_review_findings entrypoint exists"
+    },
+    {
+      "id": "state_allow_resolution_gate",
+      "type": "regex_match",
+      "pattern": "allow_resolution",
+      "description": "Resolution requires explicit allow_resolution gate (conservative resolution)"
+    },
+    {
+      "id": "state_stable_finding_key",
+      "type": "regex_match",
+      "pattern": "def _stable_finding_key\\(",
+      "description": "Stable finding key derivation exists for cross-run identity"
+    },
+    {
+      "id": "state_append_entrypoint",
+      "type": "regex_match",
+      "pattern": "def append_review_state\\(",
+      "description": "append_review_state entrypoint exists for publishing state into review comments"
+    },
+    {
+      "id": "state_max_resolved_cap",
+      "type": "regex_match",
+      "pattern": "DEFAULT_MAX_RESOLVED_FINDINGS\\s*=\\s*20",
+      "description": "Resolved-findings cap constant (20) is present"
+    }
+  ],
+  "canary": "evals-canary-3926e1ef0e82b70d"
+}
