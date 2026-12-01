@@ -1,0 +1,55 @@
+# Todo.md — Validation backlog (INCONCLUSIVE / REFUTED / unexplored)
+
+Nguyên tắc: không promote lên PLAN.md cho tới khi có A/B proof trên corpus khó hơn.
+
+## T1 — Corpus mở rộng (BLOCKER cho mọi recall claim)
+- [ ] Corpus hiện tại bão hòa: P1 recall 3/3, judge 5.0 mọi model → không đo được delta.
+- [ ] Cần 10-20 cases với bug KHÓ hơn: multi-file interactions, caller-breakage, business-logic spec violations, UI/UX seeds — baseline phải MISS ít nhất 1-2 P1 thì ensemble/dimension/crossfile mới đo được.
+- [ ] Nguồn: bugfix commits thật trong /opt/devbox/opt/test-repos/* (lấy parent-of-fix diff làm "buggy PR"), hoặc Greptile benchmark protocol (50 real bug-fix PRs traced to introducing commits).
+- [ ] Thêm metric "Outdated Rate" (ByteDance): tỉ lệ flagged lines bị dev sửa sau đó — noise proxy rẻ.
+
+## T2 — Ensemble multi-pass (branch `proof/ensemble`, commit 9e874f7)
+- [ ] INCONCLUSIVE: recall untestable (corpus ceiling); phát hiện noise growth — `merge_review_chunks._key_issue_identity` chỉ dedup exact (file,header,content), reworded duplicates sống sót → judge phạt hallucination (5.0→4.58).
+- [ ] TODO trước khi retest: wire `fuzzy_dedup.findings_fuzzy_match` vào merge path; test trên multi-file/multi-hunk diff (permutation hiện degenerate trên single-file cases).
+- [ ] Cost đã đo: ~2.5-3x LLM calls/review.
+
+## T3 — Dimension review (branch `proof/dimensions`, commit bac9e6c)
+- [ ] INCONCLUSIVE: 3 seeded cases (DIM-UI/BIZ/PERF từ EC-book) — detection delta ~0 vì baseline đã bắt spec-violation + N+1; FP delta 0; ON cải thiện severity calibration nhẹ.
+- [ ] DIM-UI-01 FAIL cả 2 modes: reviewer không surface `wishlist.php` (markup) — chỉ report `wishlist.js`. **Điều tra coverage gap upstream** (diff prep hay file selection drop PHP/markup?).
+- [ ] Retest khi có corpus T1 với UI/business-logic bugs baseline miss.
+
+## T4 — Cross-file context (branch `proof/crossfile`, commit 974cb6b)
+- [ ] INCONCLUSIVE→có điều kiện: strong model (deepseek) CONFIRMED caller-break 2/2 với evidence chính xác; weak model (nemotron-nano) REFUTED sai 3/4 runs (confabulated "callers were updated") — **false-negative risk**.
+- [ ] Trước khi bật: gate theo verifier model strength, hoặc thêm rubric "verify each caller snippet" vào prompt. Module `crossfile_context.py` sẵn sàng (env `SHINO_CROSSFILE_CONTEXT=1`).
+
+## T5 — Reflector verifier (branch `proof/verifier`, commit 13db7c4)
+- [ ] REFUTED trên weak model: false-REFUTED seeded P1 (TOCTOU) với fabricated quote, conf 0.95-1.0, nondeterministic.
+- [ ] Chỉ retry nếu `model_weak` được nâng cấp (model mạnh hơn) — falsification framing có thể đúng với model đủ mạnh. Giữ opt-in `SHINO_VERIFIER_MODE=reflector`, default off.
+
+## T6 — Confidence threshold (quickwins Q2)
+- [ ] INCONCLUSIVE: verifier confidences cluster 0.95-1.0 hoặc absent → sweep 0.3/0.4/0.5 flat. Giữ 0.4.
+- [ ] Cần calibration data: log confidence distribution trên corpus lớn hơn; cân nhắc per-category thresholds (Uber uReview).
+
+## T7 — Model sensitivity (branch `proof/models`)
+- [ ] H1 inconclusive (corpus ceiling), H2 (model inversion ~10% cross-family recall) không test được — cần corpus T1 + author-family attribution.
+- [ ] Action đã rõ: apply P0.4 (đổi primary + gỡ gemma-4-31b).
+
+## T8 — Ops hygiene phát hiện trong proof
+- [ ] `repo_memory/.circuit_state.json` bị eval runs modify → thêm vào .gitignore hoặc tách runtime state.
+- [ ] `evals/judge.py` fix xong; `/opt/devbox/tmp/test_finding_verifier.py` hardcode path `/opt/devbox/opt/AI-Review` → sửa dùng worktree-relative.
+- [ ] Pre-existing bug: `format_and_publish_benchmark_review` lỗi `'PullRequestMimic' object has no attribute 'body'` trên plain-diff path (xảy ra cả khi flags off).
+- [ ] Verifier nondeterminism: cùng finding REFUTED ở run này, kept ở run khác — cân nhắc verify 2 lần / majority vote cho findings quan trọng (liên quan ensemble learnings).
+- [ ] `tmp/proof/` artifacts trong worktrees — dọn hoặc gitignore.
+
+## T9 — Research backlog chưa explore (cần proof agent riêng)
+- [ ] TREX-style runtime validation (Baz sandbox, Greptile TREX): cài deps + chạy app + browser test — nặng nhất, ROI cao nhất cho UI bugs.
+- [ ] Recursive summarization / review memory across pushes (CodeRabbit) — cho large PRs.
+- [ ] Risk-tier routing trước deep review (Meta RADAR percentile gates; quickwins Q3 mechanism sẵn).
+- [ ] Per-finding confidence + severity tier "pre-existing issue" (Anthropic purple, Cubic confidence JSON, Baz verdicts Confirmed/Refuted/Insufficient).
+- [ ] Learnings/memories loop: org-scoped NL preferences (Semgrep Memories, CodeRabbit learnings, Augment learning loop, Greptile review history).
+- [ ] Thorough/Precise review styles (Augment P/R dial).
+- [ ] Diff restructuring: regroup edits by logic + dedup copy/move (Devin Review) — rẻ, giảm noise.
+- [ ] Ticket-aware validation: Jira/issue acceptance criteria → requirement traceability (Qodo).
+- [ ] "Pull don't push" agentic context retrieval (Cubic) vs pre-stuffed prompts.
+- [ ] MCP gateway cho intent context (Greptile step 4, Augment Context Engine MCP).
+- [ ] Eval honesty upgrades: ReviewBench-style grounded-F1, label own PRs (Greptile protocol), dogfooding accept/reject flywheel (Graphite/Braintrust).
