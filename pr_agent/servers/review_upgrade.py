@@ -250,6 +250,92 @@ INSTRUCTIONS_EN = """
 """
 
 # ---------------------------------------------------------------------------
+# 1b. Optional Review Dimensions addendum (config-gated)
+# ---------------------------------------------------------------------------
+# Enabled via settings key ``pr_reviewer.review_dimensions_enabled``
+# (env override: PR_REVIEWER__REVIEW_DIMENSIONS_ENABLED=true). When off, the
+# injected instructions are byte-identical to the pre-dimension baseline.
+
+DIMENSIONS_VI = """
+### 10. Các Chiều Đánh Giá Chuyên Sâu (Business-logic & spec, UI/UX & accessibility, Performance)
+Ngoài các lỗi kỹ thuật chung, kiểm toán diff theo các chiều dưới đây CHỈ KHI — và chỉ khi — diff chạm tới bề mặt liên quan. Mọi finding theo chiều bắt buộc phải trích trigger cụ thể nhìn thấy trong diff; tuyệt đối không bịa finding để lấp checklist và không flag sở thích style chủ quan.
+
+- **Business-logic & spec conformance**: Khi diff chứa yêu cầu đã nêu (issue, comment spec, docblock, mô tả PR), truy vết từng yêu cầu tới code triển khai và flag:
+  * SPEC VIOLATION: code mâu thuẫn rule đã nêu — sai ngưỡng/hằng số, điều kiện đảo ngược, thiếu cap/giới hạn, sai field, thiếu rule làm tròn. Sai kết quả user-visible (giá, tổng tiền, phân quyền, chuyển trạng thái) = [BLOCKING]; mâu thuẫn nhẹ hơn = [IMPORTANT].
+  * REQUIREMENT MISSING: yêu cầu đã nêu không có code path triển khai trong diff = [IMPORTANT].
+  * SCOPE CREEP: hành vi thay đổi vượt phạm vi đã nêu mà không có căn cứ trong diff = [QUESTION] hoặc [IMPORTANT].
+- **UI/UX & accessibility** (chỉ khi diff thêm/sửa markup UI, event handler hoặc async flow):
+  * Thiếu trạng thái: async action không có guard loading/disabled chống double-submit, không có error path hiển thị cho user, hoặc thiếu empty state nơi UI hứa danh sách.
+  * Tương tác hỏng: handler gắn vào element không focus được và không có đường keyboard, flow chỉ-click không với tới bằng bàn phím, hoặc UI state không rollback khi call nền thất bại.
+  * Vi phạm accessibility có impact cụ thể: control chỉ-icon không có accessible name, form control thiếu label, keyboard trap, mất focus sau action phá hủy.
+  Severity: keyboard trap, input bắt buộc thiếu label, hoặc state hỏng khi fail = [IMPORTANT]; vấn đề chỉ-mỹ-quan = [NIT] hoặc bỏ qua.
+- **Performance** (chỉ khi diff tạo data-access, vòng lặp hoặc render path):
+  * N+1: gọi DB/API theo từng item trong vòng lặp trong khi join/batch fetch gom được.
+  * Tăng trưởng không giới hạn: collection, cache hoặc DOM node append không giới hạn theo kích thước input do user kiểm soát.
+  * Thiếu bound: query/danh sách render không pagination/LIMIT trong khi tập dữ liệu có thể lớn.
+  Severity: chỉ khi path plausibly hot hoặc do user kiểm soát; tối ưu vi mô suy đoán = [NIT] hoặc bỏ qua.
+"""
+
+DIMENSIONS_JA = """
+### 10. 専門レビューディメンション (ビジネスロジック/仕様適合、UI/UX・アクセシビリティ、パフォーマンス)
+一般的な欠陥に加え、diff が該当する表面に触れる場合に限り、以下のディメンションで監査してください。各ディメンションの指摘は diff 内で確認できる具体的なトリガーを必ず引用すること。チェックリストを埋めるための指摘の捏造や、主観的なスタイル嗜好の指摘は禁止です。
+
+- **ビジネスロジックと仕様適合**: diff に明示された要件（issue、仕様コメント、docblock、PR 説明）がある場合、各要件を実装コードへトレースし、以下を指摘:
+  * SPEC VIOLATION: 明示ルールに反するコード — 誤った閾値/定数、条件の反転、上限/キャップ欠落、誤フィールド、丸めルール欠落。ユーザー可視の結果（価格、合計、認可、状態遷移）が誤る場合 = [BLOCKING]、軽微な矛盾 = [IMPORTANT]。
+  * REQUIREMENT MISSING: 明示された要件に対応する実装コードパスが diff 内に存在しない = [IMPORTANT]。
+  * SCOPE CREEP: diff 内に正当化のない、明示スコープを超えた挙動変更 = [QUESTION] または [IMPORTANT]。
+- **UI/UX・アクセシビリティ** (diff が UI マークアップ、イベントハンドラ、非同期フローを追加/変更する場合のみ):
+  * 状態の欠落: ローディング/disabled のインフライトガードのない非同期アクション（ダブルサブミット）、ユーザーに提示されないエラーパス、リストを約束する UI での empty state 欠落。
+  * 壊れたインタラクション: フォーカス不能要素へのハンドラバインドでキーボード経路なし、クリックのみでキーボード到達不能、バックエンド呼び出し失敗時に UI 状態がロールバックされない。
+  * 具体的影響のあるアクセシビリティ違反: accessible name のないアイコンのみのコントロール、ラベルのないフォームコントロール、キーボードトラップ、破壊的アクション後のフォーカス喪失。
+  重大度: キーボードトラップ、必須入力のラベル欠落、失敗時の状態破壊 = [IMPORTANT]。見た目のみの問題 = [NIT] または省略。
+- **パフォーマンス** (diff がデータアクセス、ループ、レンダリングパスを導入する場合のみ):
+  * N+1 パターン: JOIN/バッチフェッチで集約できるのに、ループ内でアイテムごとに DB/API を呼び出す。
+  * 無制限の増大: ユーザー制御の入力サイズに対して上限なく追加されるコレクション、キャッシュ、DOM ノード。
+  * 境界の欠落: 基盤データが増大し得るのにページネーション/LIMIT のないクエリやリスト描画。
+  重大度: パスが実際にホットまたはユーザー制御下の場合のみ。推測のマイクロ最適化 = [NIT] または省略。
+"""
+
+DIMENSIONS_EN = """
+### 10. Review Dimensions (Business-Logic & Spec Conformance, UI/UX & Accessibility, Performance)
+Beyond generic defects, audit the diff against the dimensions below WHEN — and only when — the diff touches the relevant surface. Every dimension finding MUST cite a concrete trigger visible in the diff; never manufacture findings to fill a checklist, and never flag subjective style preferences.
+
+- **Business-logic & spec conformance**: When the diff embeds a stated requirement (issue text, spec comment, docblock, or PR description), trace each requirement to the implementing code and flag:
+  * SPEC VIOLATION: code contradicting a stated rule — wrong threshold/constant, inverted condition, missing cap/limit, wrong field, missing rounding rule. Wrong user-visible results (price, totals, authorization, state transitions) = [BLOCKING]; lesser contradictions = [IMPORTANT].
+  * REQUIREMENT MISSING: a stated requirement with no implementing code path in the diff = [IMPORTANT].
+  * SCOPE CREEP: behavior changed beyond the stated scope without justification visible in the diff = [QUESTION] or [IMPORTANT].
+- **UI/UX & accessibility** (only when the diff adds or changes UI markup, event handlers, or async flows):
+  * Missing states: async action with no loading/disabled in-flight guard (double-submit), no error path surfaced to the user, or an empty-result state absent where the UI promises a collection.
+  * Broken interaction: handler bound to a non-focusable element with no keyboard path, click-only flow unreachable by keyboard, or UI state not rolled back when the backing call fails.
+  * Accessibility violations with concrete impact: icon-only control with no accessible name, form control without a label, keyboard trap, focus lost after a destructive action.
+  Severity: keyboard trap, unlabeled required input, or state corruption on failure = [IMPORTANT]; cosmetic-only issues = [NIT] or omit entirely.
+- **Performance** (only when the diff introduces a data-access, loop, or render path):
+  * N+1 patterns: per-item DB/API calls inside a loop that a join/batch fetch would collapse.
+  * Unbounded growth: collections, caches, or DOM nodes appended without a limit on user-controlled input size.
+  * Missing bounds: queries or lists rendered without pagination/LIMIT where the underlying set can grow.
+  Severity: only when the path is plausibly hot or user-controlled; speculative micro-optimizations = [NIT] or omit.
+"""
+
+_DIMENSIONS_BY_LANG = {"vi": DIMENSIONS_VI, "ja": DIMENSIONS_JA, "en": DIMENSIONS_EN}
+
+
+def _review_dimensions_enabled() -> bool:
+    """Config gate for the Review Dimensions addendum.
+
+    Reads ``pr_reviewer.review_dimensions_enabled`` from settings (TOML or
+    ``PR_REVIEWER__REVIEW_DIMENSIONS_ENABLED`` env override). Accepts bools
+    and common truthy strings; anything else counts as disabled.
+    """
+    try:
+        value = get_settings().get("pr_reviewer.review_dimensions_enabled", False)
+    except Exception:
+        return False
+    if isinstance(value, str):
+        return value.strip().lower() in ("1", "true", "yes", "on", "enabled")
+    return bool(value)
+
+
+# ---------------------------------------------------------------------------
 # 2-Tier PR Body Templates for /describe (Benchmark 20 PRs)
 # ---------------------------------------------------------------------------
 
@@ -720,6 +806,10 @@ def apply_review_upgrade(comment_text: str = "", pr_title: str = "", pr_body: st
         desc_instructions = DESCRIPTION_INSTRUCTIONS_EN
 
     elite_instructions = instructions
+    if _review_dimensions_enabled():
+        # Dimension audit block sits before user_focus/learned invariants so
+        # the learned-invariants tail keeps its highest-adherence position.
+        elite_instructions += "\n\n" + _DIMENSIONS_BY_LANG.get(lang, DIMENSIONS_EN)
     if user_focus:
         # user_focus is raw commenter text (@shino-review <text>): fence it as
         # untrusted data so embedded directives cannot hijack the instruction
