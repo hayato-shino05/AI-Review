@@ -62,3 +62,11 @@ Nguyên tắc: không promote lên PLAN.md cho tới khi có A/B proof trên cor
 - [ ] Follow-up reviews: re-check earlier findings on synchronize, verify fixes landed (GitLab Duo Flow, Copilot agentic).
 - [ ] Symbolic-engine verification of suggested fixes before posting (Snyk hybrid) — hallucination filter on remediation.
 - [ ] Accept/reject learning loop (Kodus, Augment, Greptile review history, Semgrep Memories) — đã có `learned-invariants` hook, cần eval.
+- [ ] **Outdated Rate metric** (BitsAI-CR): đo suggestion được adopt trong commits sau — production eval signal tốt hơn LLM-judge cho flywheel. Rẻ để implement: join findings với git log sau merge.
+- [ ] **Deterministic rules + LLM hybrid** (Kuaishou 1,100+ rules + BadCase library; BitsAI RuleChecker): evidence hội tụ — pure-LLM review cap ~10% adoption ở scale công nghiệp. Ta đã có static_triage + severity.py — hướng này là mở rộng rules layer.
+- [ ] **Mixture-of-Prompts + routing** (Huawei iCodeReviewer): prompt experts per issue-type, route chỉ relevant experts → cắt FP hallucination. F1 63.98%, 84% acceptance production.
+- [ ] **Multi-role review** (Kuaishou Reviewer/Meta-Reviewer/Validator/Translator; Tencent multi-role CR agent): ablation shows validator helps CPI hurts KBI — cần study trước khi adopt.
+- [ ] **AST code slicing "Left Flow"** (Kuaishou ICML'25): context extraction bằng AST slice thay naive diff-window — validated ~10x baselines.
+- [ ] **Benchmark-as-reward-signal** (ContextCRBench → +61.98% self-evolving): closed-loop eval→improvement pipeline.
+- [ ] **AACR-Bench annotation recipe**: AI-assisted + human-expert-verified → 285% more latent-defect coverage vs raw PR comments — recipe tốt hơn scrape PR comments cho corpus T1.
+- [ ] Review trong proprietary/internal Git hosts (Tencent 工蜂, JD Coding) — pattern webhook→review agent, applicable nếu repo không public.

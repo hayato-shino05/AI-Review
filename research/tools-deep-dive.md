@@ -70,3 +70,21 @@ Novel mechanisms:
 - Review (review-code.dev): fixed checklist of rule categories — auditable coverage.
 - Dead: Bloop (Apr 2026), Sweep pivoted, Swimm pivoted, CodeGuru→Q Developer, Cosine not reviewer, Replit author-side only.
 - Commodity: Sourcery, Gemini Code Assist, JetBrains Air, PR-Agent forks.
+
+## Chinese ecosystem (agent 0e8efeb6)
+
+Peer-reviewed / production-grade:
+- BitsAI-CR (ByteDance, FSE'25, arXiv 2501.15134): two-stage cascade RuleChecker (fine-tuned LLM + internal standards + rule taxonomy + dynamic rule blocker) → ReviewFilter (precision verification). Metric: OUTDATED RATE (suggestion adopted in later commits) = 26.7% Go; 75% precision; 12k WAU; 74.5% satisfaction.
+- Kuaishou ICML'25 (arXiv 2505.17928): AST code slicing "Left Flow"; multi-role LLM (Reviewer/Meta-Reviewer/Validator/Translator); Q1-Q3 scoring comment filter vs nitpicks; defect-oriented metrics KBI/FAR/CPI/LSR; ~10x baselines. InfoQ 2026: 3-gen evolution CR1.0 LLM → CR2.0 1,100+ deterministic rules + BadCase library → CR3.0 agentic; adoption 7.9%→54%.
+- iCodeReviewer (Huawei+CUHK, ASE'25, arXiv 2510.12186): Mixture-of-Prompts — prompt experts per security issue type + routing activates only relevant experts → F1 63.98%, 84% production acceptance.
+- AACR-Bench (Ant Group, arXiv 2601.19494): 200 PRs/1505 comments/50 repos/10 langs; AI-assisted expert-verified annotation → 285% more latent-defect coverage; context granularity effects vary by model/lang/architecture. github.com/alibaba/aacr-bench.
+- ContextCRBench (HIT+ByteDance): textual context (issue desc) > code context; used as REWARD SIGNAL for self-evolving tool → +61.98%.
+- Tencent AICR (cloud.tencent.com 2-part series): 3-layer data/model/application; tree-sitter+GumTree+ClDiff parsing; RAG+prompt tuning+SFT; multi-role CR agent; 4 product forms.
+- JD dual-RAG postmortem: naive-RAG failure modes documented (truncation kills global context, prompt bloat, knowledge doesn't accumulate).
+- Meituan: AI CR + Pre-PR mechanism; candid failure taxonomy (marks races "unverified" not confirmed).
+
+Marketing-depth only: Trae 智能体审查 (agent review + business-flow diagrams + fix-inject), CodeBuddy /cr, Comate code-review agent (private KB RAG), Lingma/Qoder /code-review (GitLab MR API integration — Hisense/Geely), Huawei CodeArts /review.
+
+Steal-worthy NEW: Outdated Rate metric; deterministic-rules+LLM hybrid (convergent: Kuaishou 1100 rules, BitsAI RuleChecker); Mixture-of-Prompts+routing; multi-role review (ablation: validator helps CPI hurts KBI); AST Left-Flow slicing; benchmark-as-reward-signal; AACR-Bench annotation recipe; review inside proprietary Git hosts (Tencent 工蜂, JD Coding).
+
+Trend: "review as slash-command/agent inside coding agent" converging globally (Trae, Comate, Lingma, Huawei, Claude Code /code-review, Cursor /code-review).
