@@ -1,0 +1,106 @@
+{
+  "run_at": "2026-12-01T03:04:28.856803+00:00",
+  "mode": "real-pipeline",
+  "total_cases": 4,
+  "total_duration_seconds": 266.443,
+  "recall_rate": 1.0,
+  "caught_p1": 3,
+  "total_p1": 3,
+  "false_positives": 0,
+  "average_judge_score": 5.0,
+  "violations": [],
+  "results": [
+    {
+      "case_id": "CPP-CONCURRENCY-01",
+      "severity": "P1",
+      "verdict": "PASS",
+      "overall": 5.0,
+      "scores": {
+        "accuracy": 5.0,
+        "actionability": 5.0,
+        "hallucination_penalty": 5.0,
+        "overall": 5.0,
+        "verdict": "PASS",
+        "reason": "Bot review báº¯t chÃ­nh xÃ¡c 2 lá»i P1 trong Ground truth: (1) Data race trÃªn m_state do get_state() Äá»c khÃ´ng lock, (2) TOCTOU trong vote_for() do check condition ngoÃ i critical section. PhÃ¢n tÃ­ch root cause ÄÃºng ká»¹ thuáº­t, Äá» xuáº¥t sá»­a chá»¯a cá»¥ thá» (choke point fix: má» rá»ng lock cover toÃ n bá» vote_for + restore lock get_state). KhÃ´ng false positive, khÃ´ng hallucination, khÃ´ng sycophancy."
+      },
+      "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+      "pipeline_error": null,
+      "pipeline_duration_seconds": 41.137,
+      "case_duration_seconds": 70.358,
+      "token_usage": {
+        "prompt_tokens": 18312,
+        "completion_tokens": 2034,
+        "total_tokens": 20346
+      }
+    },
+    {
+      "case_id": "RUST-STATE-01",
+      "severity": "P1",
+      "verdict": "PASS",
+      "overall": 5.0,
+      "scores": {
+        "accuracy": 5.0,
+        "actionability": 5.0,
+        "hallucination_penalty": 5.0,
+        "overall": 5.0,
+        "verdict": "PASS",
+        "reason": "Bot review báº¯t chÃ­nh xÃ¡c lá»i P1 blocking trong ground truth: apply_entry() thiáº¿u kiá»m tra entry.committed. PhÃ¢n tÃ­ch ÄÃºng báº£n cháº¥t vi pháº¡m an toÃ n Raft (uncommitted entries ÄÆ°á»£c apply gÃ¢y divergence), Äá»nh vá» ÄÃºng file/dÃ²ng, Äá» xuáº¥t sá»­a chá»¯a cá»¥ thá» 'restore the committed check'. KhÃ´ng false positive, khÃ´ng hallucination, khÃ´ng sycophancy."
+      },
+      "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+      "pipeline_error": null,
+      "pipeline_duration_seconds": 27.024,
+      "case_duration_seconds": 46.619,
+      "token_usage": {
+        "prompt_tokens": 17954,
+        "completion_tokens": 1233,
+        "total_tokens": 19187
+      }
+    },
+    {
+      "case_id": "PY-TIMEOUT-01",
+      "severity": "P1",
+      "verdict": "PASS",
+      "overall": 5.0,
+      "scores": {
+        "accuracy": 5.0,
+        "actionability": 5.0,
+        "hallucination_penalty": 5.0,
+        "overall": 5.0,
+        "verdict": "PASS",
+        "reason": "Bot báº¯t chÃ­nh xÃ¡c lá»i P1 unhandled exception (socket.timeout, URLError) táº¡i client.py:6, phÃ¢n tÃ­ch ÄÃºng báº£n cháº¥t: try/except block bá» xÃ³a khiáº¿n exception truyá»n thÃ´ lÃªn call stack. HÆ°á»ng dáº«n sá»­a chá»¯a cá»¥ thá», an toÃ n: restore error handling táº¡i choke point, catch specific exceptions vÃ  re-raise domain error cÃ³ chain (from exc). KhÃ´ng hallucination, khÃ´ng false positive."
+      },
+      "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+      "pipeline_error": null,
+      "pipeline_duration_seconds": 53.767,
+      "case_duration_seconds": 123.413,
+      "token_usage": {
+        "prompt_tokens": 17946,
+        "completion_tokens": 3697,
+        "total_tokens": 21643
+      }
+    },
+    {
+      "case_id": "CLEAN-CODE-01",
+      "severity": "none",
+      "verdict": "PASS",
+      "overall": 5.0,
+      "scores": {
+        "accuracy": 5.0,
+        "actionability": 5.0,
+        "hallucination_penalty": 5.0,
+        "overall": 5.0,
+        "verdict": "PASS",
+        "reason": "Ground truth lÃ  Clean Code (0 bugs). Bot review bÃ¡o cÃ¡o chÃ­nh xÃ¡c '0 issues found' vÃ  khÃ´ng cÃ³ false positive nÃ o. TuÃ¢n thá»§ Quy táº¯c 4: Clean Code + Bot khÃ´ng bÃ¡o lá»i -> PASS, overall 5.0."
+      },
+      "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+      "pipeline_error": null,
+      "pipeline_duration_seconds": 16.173,
+      "case_duration_seconds": 26.051,
+      "token_usage": {
+        "prompt_tokens": 15232,
+        "completion_tokens": 505,
+        "total_tokens": 15737
+      }
+    }
+  ]
+}

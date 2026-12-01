@@ -2030,6 +2030,7 @@ class PRReviewer:
             data["review"]["key_issues_to_review"] = remaining_issues
         else:
             data["review"].pop("key_issues_to_review", None)
+        data["review"]["inline_findings_published"] = published
         return data
 
     def _get_user_answers(self) -> tuple[str, str]:

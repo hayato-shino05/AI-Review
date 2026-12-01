@@ -826,11 +826,15 @@ class PRDescription:
             sanitized = sanitize_diagram(self.data.pop('changes_diagram'))
             if sanitized:
                 description_settings = get_settings().pr_description
-                self.data['changes_diagram'] = apply_diagram_direction(
-                    sanitized,
-                    description_settings.pr_diagram_direction,
-                    description_settings.pr_diagram_direction_threshold,
-                )
+                repaired = repair_mermaid_diagram(sanitized)
+                if repaired:
+                    self.data['changes_diagram'] = apply_diagram_direction(
+                        repaired,
+                        description_settings.pr_diagram_direction,
+                        description_settings.pr_diagram_direction_threshold,
+                    )
+                else:
+                    get_logger().warning("Dropping unparseable mermaid diagram from PR description")
         if 'pr_files' in self.data:
             self.data['pr_files'] = self.data.pop('pr_files')
 
@@ -1250,8 +1254,10 @@ def sanitize_diagram(diagram_raw: str) -> str:
 
 
 DIAGRAM_HEADER_PATTERN = re.compile(r'^(\s*(?:flowchart|graph)\s+)(?:TB|TD|BT|RL|LR)\b(.*)$')
-DIAGRAM_CONNECTOR_PATTERN = re.compile(r'(<?[-=.~]{2,}[->ox]?)')
+DIAGRAM_HEADER_SPLIT_PATTERN = re.compile(r'^(\s*(?:flowchart|graph)\s+(?:TB|TD|BT|RL|LR))\b(.*)$')
+DIAGRAM_QUOTED_SPAN_PATTERN = re.compile(r'"(?:[^"\\]|\\.)*"')
 DIAGRAM_NODE_ID_PATTERN = re.compile(r'[A-Za-z0-9_]+')
+DIAGRAM_CONNECTOR_PATTERN = re.compile(r'(<?[-=.~]{2,}[->ox]?)')
 DIAGRAM_QUOTED_LABEL_PATTERN = re.compile(r'"[^"]*"')
 DIAGRAM_PIPE_LABEL_PATTERN = re.compile(r'\|[^|]*\|')  # pipe-form edge labels: -->|text|
 DIAGRAM_SHAPE_PATTERN = re.compile(r'\[[^\[\]]*\]|\([^()]*\)|\{[^{}]*\}')
@@ -1316,6 +1322,148 @@ def _longest_diagram_chain(edges: list[tuple[str, str]]) -> int:
     for node in TopologicalSorter(predecessors).static_order():  # CycleError is a ValueError
         longest[node] = 1 + max((longest[p] for p in predecessors[node]), default=0)
     return max(longest.values(), default=0)
+
+
+DIAGRAM_PROTECTED_SPAN_PATTERN = re.compile(r'\[[^\[\]]*\]|\([^()]*\)|\{[^{}]*\}|\|[^|\n]*\|')
+DIAGRAM_NON_EDGE_PREFIXES = ('subgraph', 'end', 'style', 'classdef', 'class', 'click',
+                             'linkstyle', 'direction', 'acc_title', 'acc_descr', 'default',
+                             'flowchart', 'graph', 'flowchart-v2', 'sequencediagram',
+                             'classdiagram', 'statediagram', 'erdiagram', 'gantt', 'pie',
+                             'gitgraph', 'mindmap', 'timeline')
+
+
+def _repair_quoted_node_ids(line: str, label_to_id: dict, counter: list) -> tuple[str, bool]:
+    """Rewrite bare "quoted" node ids in an edge line as id["quoted"].
+
+    Returns (repaired_line, has_bare_quote_left). Quoted text inside shapes
+    (`A["label"]`), pipe labels (`-->|"label"|`) and middle labels (`-- "x" -->`)
+    is left alone; the caller skips those chunks.
+    """
+    parts = DIAGRAM_CONNECTOR_PATTERN.split(line)
+    out = []
+    bare_left = False
+    for index, chunk in enumerate(parts):
+        if index % 2 == 1:
+            out.append(chunk)
+            continue
+        if index and parts[index - 1] in DIAGRAM_LABEL_OPENERS:
+            out.append(chunk)  # middle label chunk, not a node group
+            continue
+        rebuilt = []
+        pos = 0
+        for span in DIAGRAM_PROTECTED_SPAN_PATTERN.finditer(chunk):
+            segment = chunk[pos:span.start()]
+            segment, found = _replace_bare_quotes(segment, label_to_id, counter)
+            bare_left = bare_left or found
+            rebuilt.append(segment)
+            rebuilt.append(span.group(0))
+            pos = span.end()
+        segment = chunk[pos:]
+        segment, found = _replace_bare_quotes(segment, label_to_id, counter)
+        bare_left = bare_left or found
+        rebuilt.append(segment)
+        out.append(''.join(rebuilt))
+    return ''.join(out), bare_left
+
+
+def _replace_bare_quotes(segment: str, label_to_id: dict, counter: list) -> tuple[str, bool]:
+    found = False
+
+    def repl(match: re.Match) -> str:
+        nonlocal found
+        found = True
+        inner = match.group(0)[1:-1]
+        if inner not in label_to_id:
+            label_to_id[inner] = f'n{counter[0]}'
+            counter[0] += 1
+        return f'{label_to_id[inner]}["{inner}"]'
+
+    return DIAGRAM_QUOTED_SPAN_PATTERN.sub(repl, segment), found
+
+
+def _is_mermaid_edge_line(line: str) -> bool:
+    stripped = line.strip()
+    if not stripped or stripped.startswith('%%'):
+        return False
+    first = stripped.split(None, 1)[0].lower()
+    if first in DIAGRAM_NON_EDGE_PREFIXES:
+        return False
+    return bool(DIAGRAM_CONNECTOR_PATTERN.search(_strip_diagram_labels(stripped)))
+
+
+def _has_bare_quote(line: str) -> bool:
+    """True when a node-position chunk still holds a raw '"' outside shapes/labels."""
+    parts = DIAGRAM_CONNECTOR_PATTERN.split(line)
+    for index, chunk in enumerate(parts):
+        if index % 2 == 1:
+            continue
+        if index and parts[index - 1] in DIAGRAM_LABEL_OPENERS:
+            continue
+        if '"' in DIAGRAM_PROTECTED_SPAN_PATTERN.sub('', chunk):
+            return True
+    return False
+
+
+def repair_mermaid_diagram(diagram: str) -> str:
+    """Normalize mermaid flowcharts the model commonly emits invalid.
+
+    Handles the observed failure modes: a node/edge written on the `flowchart LR`
+    header line, and bare "quoted" strings used as node ids (mermaid requires
+    `id["label"]`). Returns '' when the diagram cannot be salvaged, so callers
+    drop it instead of publishing syntax GitHub cannot render.
+    """
+    try:
+        lines = diagram.split('\n')
+        existing_ids = set(DIAGRAM_NODE_ID_PATTERN.findall(diagram))
+        counter = [1]
+        while f'n{counter[0]}' in existing_ids:
+            counter[0] += 1
+        label_to_id = {}
+        repaired_lines = []
+        changed = False
+        header_fixed = False
+        header_found = False
+        saw_edge_line = False
+
+        for line in lines:
+            header = DIAGRAM_HEADER_SPLIT_PATTERN.match(line)
+            if header and not header_fixed:
+                header_fixed = True
+                header_found = True
+                rest = header.group(2).strip()
+                if rest and not rest.startswith('%%'):
+                    repaired_lines.append(header.group(1))
+                    line = rest
+                    changed = True
+                else:
+                    repaired_lines.append(line)
+                    if rest:
+                        repaired_lines.append(rest)
+                    continue
+            if _is_mermaid_edge_line(line):
+                saw_edge_line = True
+                new_line, _ = _repair_quoted_node_ids(line, label_to_id, counter)
+                if new_line != line:
+                    changed = True
+                repaired_lines.append(new_line)
+            else:
+                repaired_lines.append(line)
+
+        # Edges without a flowchart/graph header are not renderable; other diagram
+        # types (sequenceDiagram, ...) have no edge lines here and pass through.
+        if saw_edge_line and not header_found:
+            return ''
+        # Any bare quote still sitting in a node position means the diagram is
+        # beyond mechanical repair.
+        for line in repaired_lines:
+            if _is_mermaid_edge_line(line) and _has_bare_quote(line):
+                return ''
+        if not changed:
+            return diagram
+        return '\n'.join(repaired_lines)
+    except Exception as e:
+        get_logger().debug(f"Failed to repair the diagram: {e}")
+        return ''
 
 
 def apply_diagram_direction(diagram: str, direction: str, threshold: int) -> str:

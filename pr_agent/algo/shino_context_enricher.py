@@ -312,19 +312,48 @@ def calculate_calibrated_confidence_score(
     return int(round(score))
 
 
+def _patch_line_counts(patch: str) -> tuple[int, int]:
+    adds = dels = 0
+    for line in (patch or "").splitlines():
+        if line.startswith("+++") or line.startswith("---"):
+            continue
+        if line.startswith("+"):
+            adds += 1
+        elif line.startswith("-"):
+            dels += 1
+    return adds, dels
+
+
 def _file_stats(diff_file: Any) -> dict[str, Any]:
     if isinstance(diff_file, dict):
-        return {
-            "filename": diff_file.get("filename") or diff_file.get("path") or "",
-            "additions": int(diff_file.get("additions") or 0),
-            "deletions": int(diff_file.get("deletions") or 0),
-            "status": diff_file.get("status") or diff_file.get("edit_type") or "",
-        }
+        filename = diff_file.get("filename") or diff_file.get("path") or ""
+        additions = diff_file.get("additions")
+        if additions is None:
+            additions = diff_file.get("num_plus_lines")
+        deletions = diff_file.get("deletions")
+        if deletions is None:
+            deletions = diff_file.get("num_minus_lines")
+        status = diff_file.get("status") or diff_file.get("edit_type") or ""
+        patch = diff_file.get("patch") or ""
+    else:
+        filename = getattr(diff_file, "filename", None) or getattr(diff_file, "path", "") or ""
+        additions = getattr(diff_file, "additions", None)
+        if additions is None:
+            additions = getattr(diff_file, "num_plus_lines", None)
+        deletions = getattr(diff_file, "deletions", None)
+        if deletions is None:
+            deletions = getattr(diff_file, "num_minus_lines", None)
+        status = getattr(diff_file, "status", None) or getattr(diff_file, "edit_type", "") or ""
+        patch = getattr(diff_file, "patch", "") or ""
+    if not isinstance(additions, int) or additions < 0 or not isinstance(deletions, int) or deletions < 0:
+        patch_adds, patch_dels = _patch_line_counts(patch)
+        additions = patch_adds if not isinstance(additions, int) or additions < 0 else additions
+        deletions = patch_dels if not isinstance(deletions, int) or deletions < 0 else deletions
     return {
-        "filename": getattr(diff_file, "filename", None) or getattr(diff_file, "path", "") or "",
-        "additions": int(getattr(diff_file, "additions", 0) or 0),
-        "deletions": int(getattr(diff_file, "deletions", 0) or 0),
-        "status": getattr(diff_file, "status", None) or getattr(diff_file, "edit_type", "") or "",
+        "filename": filename,
+        "additions": int(additions or 0),
+        "deletions": int(deletions or 0),
+        "status": status,
     }
 
 

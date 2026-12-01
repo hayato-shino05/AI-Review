@@ -1041,9 +1041,19 @@ def format_and_publish_benchmark_review(data: dict, git_provider, main_language:
     all_patch = "\n".join(redact_secrets(getattr(f, "patch", "") or "") for f in diff_files)
     diagram = generate_dynamic_mermaid(diff_filenames, all_patch)
 
+    # Findings moved to inline comments are popped from key_issues_to_review
+    # before this second render; surface the count instead of "no findings".
+    inline_published = int(review.get("inline_findings_published") or 0)
+
     # 5. Assemble Greptile Block (Matches Omoide #104 & Document-Manager #85 exactly)
     latest_commit_url = git_provider.get_latest_commit_url() if hasattr(git_provider, "get_latest_commit_url") else "#"
-    findings_rendered = "\n".join(findings_html) if findings_html else "No blocking findings identified."
+    if findings_html:
+        findings_rendered = "\n".join(findings_html)
+    elif inline_published:
+        findings_rendered = (f"{inline_published} finding(s) identified and published as "
+                             "inline review comments on the diff.")
+    else:
+        findings_rendered = "No blocking findings identified."
     agent_prompts_rendered = "\n".join(agent_prompt_issues)
 
     # Real dynamic summary replacing the static sample block. Feed it
@@ -1053,11 +1063,18 @@ def format_and_publish_benchmark_review(data: dict, git_provider, main_language:
         summary_files = [{
             "filename": redact_secrets(
                 getattr(f, "filename", None) or getattr(f, "path", "") or str(f)),
-            "additions": getattr(f, "additions", 0) or 0,
-            "deletions": getattr(f, "deletions", 0) or 0,
+            "num_plus_lines": getattr(f, "num_plus_lines", -1),
+            "num_minus_lines": getattr(f, "num_minus_lines", -1),
+            "patch": getattr(f, "patch", "") or "",
             "status": getattr(f, "status", None) or getattr(f, "edit_type", "") or "",
         } for f in diff_files]
         summary_body = build_real_diff_summary(summary_files, filtered_issues)
+        if inline_published and not filtered_issues:
+            summary_body = "\n".join(
+                line for line in summary_body.splitlines()
+                if "Khong co issue nao duoc lien ket" not in line
+            )
+            summary_body += f"\n- Da dang {inline_published} findings duoi dang inline comments."
     else:
         summary_body = "No diff summary available."
     summary_block = f"<details open><summary>Summary</summary>\n\n{summary_body}\n</details>"
