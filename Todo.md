@@ -53,3 +53,9 @@ Nguyên tắc: không promote lên PLAN.md cho tới khi có A/B proof trên cor
 - [ ] "Pull don't push" agentic context retrieval (Cubic) vs pre-stuffed prompts.
 - [ ] MCP gateway cho intent context (Greptile step 4, Augment Context Engine MCP).
 - [ ] Eval honesty upgrades: ReviewBench-style grounded-F1, label own PRs (Greptile protocol), dogfooding accept/reject flywheel (Graphite/Braintrust).
+- [ ] Risk-scored PR triage + auto-approve low-risk (LiveReview — modeled on Meta RADAR; closest to new paradigm).
+- [ ] Logic-gap detection: PR description/issue promises vs implemented code (Codacy); missing-test-for-critical-function detection.
+- [ ] Steps-of-reproduction + exportable "prompt for AI agent" per finding (CodeAnt UX).
+- [ ] Follow-up reviews: re-check earlier findings on synchronize, verify fixes landed (GitLab Duo Flow, Copilot agentic).
+- [ ] Symbolic-engine verification of suggested fixes before posting (Snyk hybrid) — hallucination filter on remediation.
+- [ ] Accept/reject learning loop (Kodus, Augment, Greptile review history, Semgrep Memories) — đã có `learned-invariants` hook, cần eval.

@@ -54,3 +54,19 @@
 2. Verification beats generation: Graphite vote/CoT/self-critique, Baz sandbox proof, Sonar verified fixes, Semgrep Memories.
 3. Benchmarks mostly self-published; only Martian semi-independent → high precision correlates with low recall.
 4. Status churn: Graphite→Cursor→SpaceX, Windsurf→Devin, Tabnine sunset, Semgrep Assistant→Multimodal.
+
+## Long-tail sweep (agent 2422bcd1)
+
+Novel mechanisms:
+- LiveReview (livereview.hexmos.com): risk-scored PR triage — LLM+incident-ML+code-graph scores PR, auto-approves lowest-risk 30-50%, blast-radius ordering. Modeled on Meta RADAR. Self-hostable, free.
+- Codacy AI Reviewer: logic-gap detection — PR description promises vs actual code; missing unit test detection for critical functions; complexity-surge advice.
+- CodeAnt AI: every finding has steps-of-reproduction + "Prompt for AI Agent" export; AI Learnings feedback loop.
+- Snyk Agent Fix: hybrid symbolic+LLM — proposed fixes re-verified by rule engine before posting (hallucination filter on remediation).
+- GitLab Duo Code Review Flow (beta): agentic cross-file review + FOLLOW-UP reviews re-checking earlier findings; Copilot: cross-repo context + pass fixes to cloud agent.
+- Kodus (AGPL, BYO-LLM): learns from accept/reject history; MCP connectors Jira/Notion.
+- Bito: indexes codebase (AST+embeddings) + commits/issues/docs/Slack; incremental reviews; merges third-party findings.
+- Gito (OSS, BYO-LLM): stateless, high-confidence focus.
+- CC Auto Review: findings must cite file:line + failure mechanism or downgrade; risk score 0-100.
+- Review (review-code.dev): fixed checklist of rule categories — auditable coverage.
+- Dead: Bloop (Apr 2026), Sweep pivoted, Swimm pivoted, CodeGuru→Q Developer, Cosine not reviewer, Replit author-side only.
+- Commodity: Sourcery, Gemini Code Assist, JetBrains Air, PR-Agent forks.
