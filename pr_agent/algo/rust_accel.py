@@ -389,12 +389,23 @@ def _is_specific_suppression_keyword(keyword: str) -> bool:
     return True
 
 
-def _get_active_suppressions() -> List[tuple]:
-    """Load active false-positive suppressions and repository invariants from repo_memory."""
+def _get_active_suppressions(repo: str = "") -> List[tuple]:
+    """Load active false-positive suppressions and repository invariants from repo_memory.
+
+    ``repo`` is the ``owner/repo`` slug of the repository under review (as
+    stored by ``pr_feedback`` in ``<owner>_<repo>/feedback.jsonl``). When
+    known, only that repo's store is read — feedback learned on one
+    repository must not suppress findings on another. When empty, all stores
+    are scanned (legacy fallback, e.g. plain-diff runs with no repo identity).
+    """
     try:
         memory_base = repo_memory_root()
         if not memory_base.is_dir():
             return []
+        if repo:
+            feedback_files = [memory_base / str(repo).replace("/", "_") / "feedback.jsonl"]
+        else:
+            feedback_files = sorted(memory_base.glob("*/feedback.jsonl"))
         seen = set()
         items: List[tuple] = []
 
@@ -408,7 +419,7 @@ def _get_active_suppressions() -> List[tuple]:
             seen.add(pair)
             items.append(pair)
 
-        for jf in sorted(memory_base.glob("*/feedback.jsonl")):
+        for jf in feedback_files:
             try:
                 # Keep only the tail of each file: the most recent feedback is
                 # the most likely to still describe the current codebase.
@@ -436,6 +447,7 @@ def filter_findings_fast(
     diff_files: Sequence,
     suppressed: Sequence[Sequence[str]] | None = None,
     profile: str = "balanced",
+    repo: str = "",
 ) -> List[int]:
     """Filter findings via native Rust libshino_native.so.
 
@@ -450,7 +462,7 @@ def filter_findings_fast(
     unavailable. The returned char* buffer from Rust is freed via
     shino_free_str inside try/finally.
     """
-    all_suppressed = list(suppressed or []) + _get_active_suppressions()
+    all_suppressed = list(suppressed or []) + _get_active_suppressions(repo=repo)
 
     lib = _load_lib()
     if lib is None:
