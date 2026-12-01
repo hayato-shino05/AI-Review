@@ -38,6 +38,7 @@ from evals import runner as eval_runner  # noqa: E402  (reuses _run_pipeline_rev
 
 CORPUS_PATH = eval_runner.CORPUS_PATH
 EXTRA_CASES_PATH = BASE_DIR / "cases" / "extra_cases.json"
+DIMENSION_CASES_PATH = BASE_DIR / "cases" / "dimension_cases.json"
 
 # Severity ranking for the "max_severity" rollup. The review schema carries no
 # formal enum; issues may embed [BLOCKING]/[IMPORTANT]/[NIT]/[QUESTION] badges
@@ -55,7 +56,7 @@ _BADGE_RE_ORDER = ["blocking", "important", "nit", "question"]
 
 def _load_cases() -> dict:
     cases: dict = {}
-    for path in (CORPUS_PATH, EXTRA_CASES_PATH):
+    for path in (CORPUS_PATH, EXTRA_CASES_PATH, DIMENSION_CASES_PATH):
         if not path.exists():
             continue
         data = json.loads(path.read_text(encoding="utf-8"))
