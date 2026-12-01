@@ -2,50 +2,65 @@
 
 Nguyên tắc: không promote lên PLAN.md cho tới khi có A/B proof trên corpus khó hơn.
 
-## T1 — Corpus mở rộng (BLOCKER cho mọi recall claim)
-- [ ] Corpus hiện tại bão hòa: P1 recall 3/3, judge 5.0 mọi model → không đo được delta.
-- [ ] Cần 10-20 cases với bug KHÓ hơn: multi-file interactions, caller-breakage, business-logic spec violations, UI/UX seeds — baseline phải MISS ít nhất 1-2 P1 thì ensemble/dimension/crossfile mới đo được.
-- [ ] Nguồn: bugfix commits thật trong /opt/devbox/opt/test-repos/* (lấy parent-of-fix diff làm "buggy PR"), hoặc Greptile benchmark protocol (50 real bug-fix PRs traced to introducing commits).
-- [ ] Thêm metric "Outdated Rate" (ByteDance): tỉ lệ flagged lines bị dev sửa sau đó — noise proxy rẻ.
+## T1 — Corpus mở rộng — ✅ DONE (feat/corpus merged @ 85191b8)
+- [x] Corpus cũ bão hòa → đã build `evals/corpus/review_cases_hard.json`: 14 cases từ bugfix commits thật (codegrove/EC-book/News-X reversed) + seeded multi-file/UI/business-logic/auth/perf cases + adversarial clean FP-XSS-01. Generator: `evals/corpus/gen_hard_cases.py`.
+- [x] Baseline đo được: **P1 recall 3/5** — misses thật: CF-SIG-01 (cross-file signature break), EC-ROUTER-01 (class_exists + view-contract), DIM-UI-01 (PHP a11y). `evals/runner.py --corpus` flag wired.
+- [ ] Outdated Rate metric (ByteDance) — chưa implement.
 
-## T2 — Ensemble multi-pass (branch `proof/ensemble`, commit 9e874f7)
-- [ ] INCONCLUSIVE: recall untestable (corpus ceiling); phát hiện noise growth — `merge_review_chunks._key_issue_identity` chỉ dedup exact (file,header,content), reworded duplicates sống sót → judge phạt hallucination (5.0→4.58).
-- [ ] TODO trước khi retest: wire `fuzzy_dedup.findings_fuzzy_match` vào merge path; test trên multi-file/multi-hunk diff (permutation hiện degenerate trên single-file cases).
+## T2 — Ensemble multi-pass (feat/re-ensemble @ 076071a)
+- [x] Fuzzy dedup fix DONE: `merge_review_chunks` opt-in `fuzzy_key_issues` collapses reworded duplicates (unit-verified); chỉ ảnh hưởng ensemble path.
+- [x] `EVAL_CASE_TIMEOUT_SECONDS` env override added (ensemble N calls > 480s default).
+- [ ] Retest passes=3 trên hard corpus — BLOCKED bởi OpenRouter quota (reset 00:00 UTC 2026-12-02). Lệnh sẵn: `SHINO_REVIEW_PASSES=3 EVAL_CASE_TIMEOUT_SECONDS=1500 python evals/runner.py --dry-run --corpus evals/corpus/review_cases_hard.json --case <7 cases>`.
 - [ ] Cost đã đo: ~2.5-3x LLM calls/review.
 
-## T3 — Dimension review (branch `proof/dimensions`, commit bac9e6c)
-- [ ] INCONCLUSIVE: 3 seeded cases (DIM-UI/BIZ/PERF từ EC-book) — detection delta ~0 vì baseline đã bắt spec-violation + N+1; FP delta 0; ON cải thiện severity calibration nhẹ.
-- [ ] DIM-UI-01 FAIL cả 2 modes: reviewer không surface `wishlist.php` (markup) — chỉ report `wishlist.js`. **Điều tra coverage gap upstream** (diff prep hay file selection drop PHP/markup?).
-- [ ] Retest khi có corpus T1 với UI/business-logic bugs baseline miss.
+## T3 — Dimension review (feat/re-dims @ 5bdf938, retest đang chạy)
+- [ ] INCONCLUSIVE cũ: detection delta ~0 trên corpus bão hòa; FP delta 0.
+- [ ] DIM-UI-01 fail cả 2 modes do reviewer không surface `wishlist.php` — hard corpus case đã include markup; retest sẽ cho biết coverage gap còn không.
+- [ ] Retest trên hard corpus pending (agent đang chạy / quota).
 
-## T4 — Cross-file context (branch `proof/crossfile`, commit 974cb6b)
-- [ ] INCONCLUSIVE→có điều kiện: strong model (deepseek) CONFIRMED caller-break 2/2 với evidence chính xác; weak model (nemotron-nano) REFUTED sai 3/4 runs (confabulated "callers were updated") — **false-negative risk**.
-- [ ] Trước khi bật: gate theo verifier model strength, hoặc thêm rubric "verify each caller snippet" vào prompt. Module `crossfile_context.py` sẵn sàng (env `SHINO_CROSSFILE_CONTEXT=1`).
+## T4 — Cross-file context (feat/re-crossfile @ c00a24b)
+- [x] Proof case PROVEN với verifier mạnh: fuzzyMatch signature break → diff-only INSUFFICIENT_EVIDENCE vs crossfile CONFIRMED 0.95 cite đúng `query-slice.ts:124`.
+- [ ] Corpus ON run pending — `/tmp/crossfile-proof/on_rerun.py` sẵn sàng (per-case SHINO_CROSSFILE_REPO map), chạy sau quota reset. Chú ý: chỉ CG/EC/NX/DIM/CF-SIG cases exercise feature (hand-crafted cases → empty-repo fail-open).
+- [ ] gpt-4o-mini test: crossfile KHÔNG fix được false-REFUTED khi verifier yếu → model strength là binding constraint (ủng hộ model_weak upgrade/unset).
 
-## T5 — Reflector verifier (branch `proof/verifier`, commit 13db7c4)
-- [ ] REFUTED trên weak model: false-REFUTED seeded P1 (TOCTOU) với fabricated quote, conf 0.95-1.0, nondeterministic.
-- [ ] Chỉ retry nếu `model_weak` được nâng cấp (model mạnh hơn) — falsification framing có thể đúng với model đủ mạnh. Giữ opt-in `SHINO_VERIFIER_MODE=reflector`, default off.
+## T5 — Reflector verifier (feat/re-verifier @ 884d4d0)
+- [x] Với verifier MẠNH (nemotron-3-ultra): outcome parity chính xác — 15 findings (5 TP + 10 FP) keep/drop giống hệt current mode; TOCTOU P1 KHÔNG bị false-REFUTED → feared regression bị bác bỏ.
+- [ ] Hard-corpus A/B pending (quota) — rerun `tmp/ab_corpus.py current|reflector` sau reset trước khi quyết định default. Hiện opt-in `SHINO_VERIFIER_MODE=reflector`, default off.
+- [ ] Lưu ý: model_weak giờ unset → verifier dùng primary deepseek (khác ultra đã test) — retest nên dùng cùng config production.
 
-## T6 — Confidence threshold (quickwins Q2)
-- [ ] INCONCLUSIVE: verifier confidences cluster 0.95-1.0 hoặc absent → sweep 0.3/0.4/0.5 flat. Giữ 0.4.
-- [ ] Cần calibration data: log confidence distribution trên corpus lớn hơn; cân nhắc per-category thresholds (Uber uReview).
+## T6 — Confidence threshold + tiers (feat/confidence merged @ 47d0b42)
+- [x] **Pre-existing tier PROVEN (directional)**: origin classification introduced/pre_existing/uncertain → `[Pre-existing]` header + P3 cap + loại khỏi blocking; opt-in `SHINO_PREEXISTING_TIER`/`preexisting_tier_enabled`, default off. 2 case mới PY-PREEXISTING-01/02.
+- [x] Rubric-anchored verifier confidence **REFUTED**: anchors collapse mọi verdict về đúng 0.90 — tệ hơn prompt cũ (spread 0.30-1.0). Khuyến nghị: giữ origin tier, KHÔNG dùng rubric anchors.
+- [ ] Confidence calibration trên corpus lớn hơn; per-category thresholds (Uber uReview).
+- [ ] `num_max_findings` thực tế = 3 (docs cũ ghi 6 — cần sync).
 
-## T7 — Model sensitivity (branch `proof/models`)
-- [ ] H1 inconclusive (corpus ceiling), H2 (model inversion ~10% cross-family recall) không test được — cần corpus T1 + author-family attribution.
-- [ ] Action đã rõ: apply P0.4 (đổi primary + gỡ gemma-4-31b).
+## T7 — Model sensitivity (feat/models)
+- [x] model_weak unset → verifier dùng primary deepseek + fallback chain (theo yêu cầu user: không hardcode model thứ hai). Trade-off: verifier cùng family với generator → blind spot tương quan; muốn verifier độc lập thì set model_weak về model khác family (opt-in).
+- [ ] H1/H2 retest trên hard corpus sau quota reset (author-family attribution vẫn thiếu).
 
-## T8 — Ops hygiene phát hiện trong proof
-- [x] `evals/judge.py` hardcoded key → đã fix trong evalfix (merged).
-- [ ] **Quyết định `.secrets.toml` flags** (commit e17ea2e): `require_merge_recommendation=true` kích hoạt CI gate `_ci_gate_review_signals` chưa được proof an toàn — giữ ON hay set false trước khi merge research branch vào main.
-- [ ] `repo_memory/.circuit_state.json` bị eval runs modify → thêm vào .gitignore hoặc tách runtime state.
-- [ ] `/opt/devbox/tmp/test_finding_verifier.py` hardcode path `/opt/devbox/opt/AI-Review` → sửa dùng worktree-relative.
-- [ ] Pre-existing bug: `format_and_publish_benchmark_review` lỗi `'PullRequestMimic' object has no attribute 'body'` trên plain-diff path (xảy ra cả khi flags off).
-- [ ] Verifier nondeterminism: cùng finding REFUTED ở run này, kept ở run khác — cân nhắc verify 2 lần / majority vote cho findings quan trọng (liên quan ensemble learnings).
-- [ ] Dọn 8 worktrees `/opt/devbox/opt/AI-Review-wt/*` + `tmp/proof/` artifacts sau khi retest xong; giữ lại các branch `proof/*` làm reference.
-- [ ] Upgrade `model_weak` (hiện nemotron-3-nano-omni free-tier): nhiều REFUTED-verdict đến từ verifier yếu — reflector (T5) và crossfile (T4) đều cần verifier mạnh hơn mới retest công bằng.
-- [ ] Verify `bandit`/`ruff` resolve trong systemd service context trước khi bật `static_triage_enabled` (xem PLAN P0.2).
+## T8 — Ops hygiene — ✅ DONE (feat/review-upgrades @ b224837 + fixes)
+- [x] `evals/judge.py` hardcoded key → fix trong evalfix (merged).
+- [x] `require_merge_recommendation=false` — CI gate `_ci_gate_review_signals` chưa proven → conservative; `require_risk_assessment`+`require_failure_modes` vẫn true.
+- [x] `repo_memory/.circuit_state.json` → .gitignore.
+- [x] tmp test files → `AI_REVIEW_ROOT` env override.
+- [x] `PullRequestMimic.body` crash → getattr guard (9c32f7b).
+- [x] static_triage systemd PATH: `_resolve_tool_exe` + `_argv_for` resolve qua venv sibling (fix cả symlink bug `.resolve()`→`.absolute()`).
+- [x] model_weak: unset → primary+fallback chain (xem T7).
+- [ ] Verify `bandit`/`ruff` resolve trong service context khi bật `static_triage_enabled` (code đã fix, cần smoke test live).
+- [ ] Dọn worktrees `/opt/devbox/opt/AI-Review-wt/*` + `wt2/*` sau retests.
+- [ ] Verifier nondeterminism: cân nhắc verify 2 lần cho findings quan trọng.
 
 ## T9 — Research backlog chưa explore (cần proof agent riêng)
+
+### Wave-1 execution results (feat/* branches, chờ merge quyết định)
+- [x] **Learnings loop PROVEN** → merged (feat/learnings @ e6415fd): cross-repo memory leak fix + review_commands upgrade wiring.
+- [x] **Structured reasoning JSON REFUTED** (feat/reasoning @ 2a4d438): Cubic claim không tái hiện — FP-CLEAN-01 false-positive 3/4 ON vs 0/4 OFF, judge 4.07 vs 4.83. Giữ opt-in off.
+- [x] **Trivial triage opt-in** (feat/triage @ 2a96aab): hoạt động đúng nhưng net token-negative trên diff nhỏ — chỉ đáng trên PR lớn; classifier precision risk đã fix.
+- [x] **Output discipline INCONCLUSIVE** (feat/discipline @ eec37b3): directional positive (findings ≤ OFF, drop chỉ secondary, nhanh ~15%) — chờ hard corpus retest.
+- [x] **Diff structuring INCONCLUSIVE** (feat/diffstruct @ 8f7f262): move-noise không giảm; insight — lever là prompt-side ("không report pre-existing trong MOVE-ONLY files") không phải reorder.
+- [x] **Pre-existing tier** → merged opt-in (feat/confidence, xem T6).
+
+### Backlog chưa thử
 - [ ] TREX-style runtime validation (Baz sandbox, Greptile TREX): cài deps + chạy app + browser test — nặng nhất, ROI cao nhất cho UI bugs.
 - [ ] Recursive summarization / review memory across pushes (CodeRabbit) — cho large PRs.
 - [ ] Risk-tier routing trước deep review (Meta RADAR percentile gates; quickwins Q3 mechanism sẵn).
