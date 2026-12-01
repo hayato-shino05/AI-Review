@@ -79,6 +79,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from dataclasses import dataclass, field
@@ -216,6 +217,20 @@ _TOOL_EXTENSIONS: dict[str, set[str]] = {
 }
 
 
+def _resolve_tool_exe(exe: str) -> Optional[str]:
+    """Resolve a linter executable: PATH first, then the venv bin dir next to
+    ``sys.executable`` (systemd services often run without venv on PATH)."""
+    found = shutil.which(exe)
+    if found:
+        return found
+    # Do NOT .resolve() sys.executable: venv pythons are symlinks to the system
+    # interpreter, and resolving would point at /usr/bin instead of venv/bin.
+    sibling = Path(sys.executable).absolute().parent / exe
+    if sibling.exists():
+        return str(sibling)
+    return None
+
+
 def _detect_tools(requested: Optional[Iterable[str]] = None) -> list[str]:
     """Return names of linters available on PATH.  ``requested`` narrows the
     set; unknown names are kept (they may be user-provided scripts that
@@ -228,13 +243,22 @@ def _detect_tools(requested: Optional[Iterable[str]] = None) -> list[str]:
     for name in candidates:
         # Accept "python -m ruff" style entries too.
         exe = name.split()[0]
-        if shutil.which(exe):
+        if _resolve_tool_exe(exe):
             found.append(name)
     return found
 
 
 def _argv_for(tool: str, target: Path) -> list[str]:
-    """Build the command line for one tool on one file."""
+    """Build the command line for one tool on one file, with argv[0] resolved
+    to an absolute path so the subprocess works when venv/bin is not on PATH."""
+    argv = _argv_for_unresolved(tool, target)
+    resolved = _resolve_tool_exe(argv[0])
+    if resolved:
+        argv[0] = resolved
+    return argv
+
+
+def _argv_for_unresolved(tool: str, target: Path) -> list[str]:
     t = tool.strip()
     if t == "ruff":
         return ["ruff", "check", "--output-format=json", "--no-cache", str(target)]
