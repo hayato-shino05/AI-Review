@@ -1669,7 +1669,10 @@ class PRReviewer:
         except (TypeError, ValueError):
             max_findings = None
         self.prediction_data = merge_review_chunks(
-            outputs, related_tickets=raw_vars.get("related_tickets"), max_findings=max_findings)
+            outputs, related_tickets=raw_vars.get("related_tickets"), max_findings=max_findings,
+            # Ensemble passes review the same diff, so the same defect can come back
+            # reworded; exact-identity dedup would publish it once per pass.
+            fuzzy_key_issues=True)
         self.prediction = "\n\n".join(predictions)
         get_logger().info(
             f"Ensemble review merged {len(outputs)}/{passes} passes into one review",
