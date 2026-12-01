@@ -5,12 +5,34 @@ from __future__ import annotations
 import json
 import re
 import time
+import tomllib
+from pathlib import Path
 from typing import Any, Dict
 
 import requests
 
-ROUTER_URL = "http://127.0.0.1:20128/v1/chat/completions"
-ROUTER_KEY = "sk-dc042321c94f2e3e-3nvxhz-8f0ac825"
+REPO_ROOT = Path(__file__).resolve().parent.parent
+SECRETS_PATH = REPO_ROOT / ".secrets.toml"
+DEFAULT_ROUTER_URL = "http://127.0.0.1:20128/v1/chat/completions"
+
+
+def _load_router_config() -> tuple[str, str]:
+    """Đọc [openai] key + api_base từ .secrets.toml của repo đang chạy."""
+    try:
+        with open(SECRETS_PATH, "rb") as fh:
+            data = tomllib.load(fh)
+        openai_cfg = data.get("openai") or {}
+        key = str(openai_cfg.get("key") or "").strip()
+        base = str(openai_cfg.get("api_base") or "").strip().rstrip("/")
+    except FileNotFoundError:
+        key, base = "", ""
+    if not key:
+        raise RuntimeError(f"[openai] key not found in {SECRETS_PATH}")
+    url = f"{base}/chat/completions" if base else DEFAULT_ROUTER_URL
+    return url, key
+
+
+ROUTER_URL, ROUTER_KEY = _load_router_config()
 PRIMARY_MODEL = "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free"
 FALLBACK_MODEL = "openrouter/baidu/ernie-5.5-flash-preview:free"
 TIMEOUT_SECONDS = 45

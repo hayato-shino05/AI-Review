@@ -21,7 +21,7 @@ const path = require('path');
 const http = require('http');
 const https = require('https');
 
-const PROJECT_ROOT = '/opt/devbox/opt/AI-Review';
+const PROJECT_ROOT = process.env.AI_REVIEW_ROOT || '/opt/devbox/opt/AI-Review';
 const ENGINE_RUNNER = '/opt/devbox/root/.claude/evals/runner.js';
 const SPECS_DIR = path.join(PROJECT_ROOT, 'evals', 'specs');
 const RUNS_DIR = path.join(PROJECT_ROOT, 'evals', 'runs');
