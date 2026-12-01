@@ -47,20 +47,59 @@ Baseline (evalfix, commit `12f43fa`): structural 9/9 suites PASS (50/50 checks),
 
 ---
 
-## P2 — Research-backed, CHƯA proof → backlog (xem Todo.md)
+## P2 — Validation backlog (INCONCLUSIVE / REFUTED / unexplored)
 
-Từ research (Greptile/Cubic/Qodo/Anthropic/Meta/Google/Baz...), các hướng có evidence bên ngoài nhưng chưa test trên hệ thống mình:
-- Multi-pass ensemble + permuted ordering (SWR-Bench +43% F1 claim) — INCONCLUSIVE ở đây.
+Từ research (Greptile/Cubic/Qodo/Anthropic/Meta/Google/Baz/Chinese ecosystem...), các hướng có evidence bên ngoài nhưng chưa test trên hệ thống mình. Chi tiết đầy đủ + evidence links: xem `Todo.md` T1-T9 và `research/`.
+
+### Đã thử — INCONCLUSIVE/REFUTED (branches trong bảng dưới)
+- Multi-pass ensemble + permuted ordering (SWR-Bench +43% F1 claim) — INCONCLUSIVE.
 - Dimension-specialized review (business-logic/UI-UX/perf) — INCONCLUSIVE.
 - Cross-file caller context cho verifier — INCONCLUSIVE (weak-model risk).
 - Diff-only reflector verifier (AACR-Bench style) — REFUTED trên weak model.
-- TREX-style runtime validation (Baz/Greptile) — chưa thử.
-- Recursive summarization cho large PRs (CodeRabbit) — chưa thử.
-- Risk-tier routing trước deep review (Meta RADAR funnel) — chưa thử.
-- Per-finding confidence + "pre-existing issue" severity tier (Anthropic purple / Cubic confidence field).
-- Learnings/memories loop (Semgrep Memories, CodeRabbit learnings, Augment learning loop).
-- Two review styles Thorough/Precise (Augment) — precision/recall dial.
-- Diff restructuring (Devin Review: regroup edits by logic, dedup moves) — rẻ, đáng thử.
+- Confidence threshold sweep — INCONCLUSIVE (confidences cluster 0.95-1.0).
+- Model sensitivity/inversion — INCONCLUSIVE (corpus ceiling).
+
+### Chưa thử — context/retrieval (moat lớn nhất)
+- Repo graph / codebase semantic index (Greptile AST→embeddings, Augment Context Engine) — lộ trình: tree-sitter symbol index + embedding retrieval.
+- Related/similar PR retrieval (Graphite); cross-repository context (Copilot).
+- "Pull don't push" agentic retrieval (Cubic); MCP gateway intent context (Greptile/Augment).
+- AST code slicing "Left Flow" (Kuaishou ICML'25); textual context > code context (ContextCRBench).
+
+### Chưa thử — verification/precision
+- TREX-style runtime validation (Baz/Greptile); symbolic fix verification (Snyk).
+- Structured reasoning JSON per finding {reasoning,finding,confidence} (Cubic — FP -51%).
+- Semi-formal reasoning prompting (arXiv 2603.01896 — patch-equivalence 78→88%).
+- Per-finding confidence + "pre-existing issue" severity tier (Anthropic/Cubic/Baz).
+- Output discipline: max findings, changed-lines only, silence bias (Coval).
+- Checklist-based auditable coverage (review-code.dev).
+
+### Chưa thử — architecture/orchestration
+- Multi-role review (Kuaishou/Tencent); mixture-of-prompts + routing (Huawei iCodeReviewer).
+- Deterministic rules + LLM hybrid mở rộng (Kuaishou 1,100+ rules + BadCase library).
+- Dimension specialists; Thorough/Precise review styles (Augment P/R dial).
+- Review depth tiers per repo (Anthropic Quick/Standard/Deep; Greptile credits).
+- Risk-tier routing trước deep review (Meta RADAR funnel; LiveReview auto-approve).
+- Follow-up reviews re-check findings on synchronize (GitLab Duo Flow, Copilot).
+- Incremental/delta review since last review (Bito); pre-PR fast check tier (Devin SWE-check).
+
+### Chưa thử — product/UX
+- Logic-gap detection: PR promises vs code (Codacy); missing-test-for-critical-function.
+- Steps-of-reproduction + exportable agent prompt per finding (CodeAnt).
+- Learnings/memories loop (Semgrep/CodeRabbit/Augment/Kodus/Greptile).
+- Ticket-aware validation: issue/PR acceptance criteria traceability (Qodo).
+- Diff restructuring: regroup edits by logic, dedup moves (Devin Review).
+- Review trong proprietary Git hosts (Tencent 工蜂 pattern — webhook→agent).
+
+### Chưa thử — eval/flywheel
+- Outdated Rate metric (BitsAI-CR) — suggestion adoption trong commits sau.
+- Benchmark-as-reward-signal closed loop (ContextCRBench +61.98%).
+- AACR-Bench annotation recipe cho corpus T1 (+285% latent-defect coverage).
+- Eval honesty: ReviewBench grounded-F1, label own PRs, dogfooding accept/reject flywheel.
+- Dual-model trivial-vs-complex triage (CodeRabbit — ~50% cost cut).
+
+### Infra/ops cần trước (từ Todo T8)
+- Corpus mở rộng T1 — BLOCKER cho mọi recall claim.
+- Quyết định `.secrets.toml` CI-gate flags; upgrade `model_weak`; dọn worktrees; fix `PullRequestMimic.body` bug; verifier nondeterminism; PATH check cho static tools trong systemd.
 
 ---
 
