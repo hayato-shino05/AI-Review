@@ -235,6 +235,10 @@ finding_verification_total_timeout_seconds=180 # wall-clock cap across all verif
 # [Informational] or dropped. Missing confidence always keeps the finding (fail-open).
 finding_confidence_threshold=0.4 # 0.0-1.0 cutoff; findings below it are gated
 finding_confidence_action="demote" # "demote" = [Informational] label, "drop" = remove finding
+# Static-analysis triage (opt-in): run configured linters (ruff/bandit/eslint/semgrep/...)
+# on the changed files and annotate LLM findings a linter also flags. Also enabled by
+# SHINO_STATIC_TRIAGE=1. Fails open — linter problems never block a review.
+static_triage_enabled=false
 
 [pr_description] # /describe #
 publish_labels=false
