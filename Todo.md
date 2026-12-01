@@ -35,24 +35,27 @@ Nguyên tắc: không promote lên PLAN.md cho tới khi có A/B proof trên cor
 - [ ] Action đã rõ: apply P0.4 (đổi primary + gỡ gemma-4-31b).
 
 ## T8 — Ops hygiene phát hiện trong proof
+- [x] `evals/judge.py` hardcoded key → đã fix trong evalfix (merged).
+- [ ] **Quyết định `.secrets.toml` flags** (commit e17ea2e): `require_merge_recommendation=true` kích hoạt CI gate `_ci_gate_review_signals` chưa được proof an toàn — giữ ON hay set false trước khi merge research branch vào main.
 - [ ] `repo_memory/.circuit_state.json` bị eval runs modify → thêm vào .gitignore hoặc tách runtime state.
-- [ ] `evals/judge.py` fix xong; `/opt/devbox/tmp/test_finding_verifier.py` hardcode path `/opt/devbox/opt/AI-Review` → sửa dùng worktree-relative.
+- [ ] `/opt/devbox/tmp/test_finding_verifier.py` hardcode path `/opt/devbox/opt/AI-Review` → sửa dùng worktree-relative.
 - [ ] Pre-existing bug: `format_and_publish_benchmark_review` lỗi `'PullRequestMimic' object has no attribute 'body'` trên plain-diff path (xảy ra cả khi flags off).
 - [ ] Verifier nondeterminism: cùng finding REFUTED ở run này, kept ở run khác — cân nhắc verify 2 lần / majority vote cho findings quan trọng (liên quan ensemble learnings).
-- [ ] `tmp/proof/` artifacts trong worktrees — dọn hoặc gitignore.
+- [ ] Dọn 8 worktrees `/opt/devbox/opt/AI-Review-wt/*` + `tmp/proof/` artifacts sau khi retest xong; giữ lại các branch `proof/*` làm reference.
+- [ ] Upgrade `model_weak` (hiện nemotron-3-nano-omni free-tier): nhiều REFUTED-verdict đến từ verifier yếu — reflector (T5) và crossfile (T4) đều cần verifier mạnh hơn mới retest công bằng.
+- [ ] Verify `bandit`/`ruff` resolve trong systemd service context trước khi bật `static_triage_enabled` (xem PLAN P0.2).
 
 ## T9 — Research backlog chưa explore (cần proof agent riêng)
 - [ ] TREX-style runtime validation (Baz sandbox, Greptile TREX): cài deps + chạy app + browser test — nặng nhất, ROI cao nhất cho UI bugs.
 - [ ] Recursive summarization / review memory across pushes (CodeRabbit) — cho large PRs.
 - [ ] Risk-tier routing trước deep review (Meta RADAR percentile gates; quickwins Q3 mechanism sẵn).
 - [ ] Per-finding confidence + severity tier "pre-existing issue" (Anthropic purple, Cubic confidence JSON, Baz verdicts Confirmed/Refuted/Insufficient).
-- [ ] Learnings/memories loop: org-scoped NL preferences (Semgrep Memories, CodeRabbit learnings, Augment learning loop, Greptile review history).
-- [ ] Thorough/Precise review styles (Augment P/R dial).
+- [ ] Eval honesty upgrades: ReviewBench-style grounded-F1, label own PRs (Greptile protocol), dogfooding accept/reject flywheel (Graphite/Braintrust).
 - [ ] Diff restructuring: regroup edits by logic + dedup copy/move (Devin Review) — rẻ, giảm noise.
 - [ ] Ticket-aware validation: Jira/issue acceptance criteria → requirement traceability (Qodo).
 - [ ] "Pull don't push" agentic context retrieval (Cubic) vs pre-stuffed prompts.
 - [ ] MCP gateway cho intent context (Greptile step 4, Augment Context Engine MCP).
-- [ ] Eval honesty upgrades: ReviewBench-style grounded-F1, label own PRs (Greptile protocol), dogfooding accept/reject flywheel (Graphite/Braintrust).
+- [ ] Thorough/Precise review styles (Augment P/R dial).
 - [ ] Risk-scored PR triage + auto-approve low-risk (LiveReview — modeled on Meta RADAR; closest to new paradigm).
 - [ ] Logic-gap detection: PR description/issue promises vs implemented code (Codacy); missing-test-for-critical-function detection.
 - [ ] Steps-of-reproduction + exportable "prompt for AI agent" per finding (CodeAnt UX).
