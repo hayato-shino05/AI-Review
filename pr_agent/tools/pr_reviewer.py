@@ -1399,7 +1399,14 @@ class PRReviewer:
                 paths = [f.filename for f in (self.git_provider.get_diff_files() or [])]
             except Exception:
                 paths = []
-        return [p for p in (paths or []) if isinstance(p, str)]
+        # GitHub returns PullRequestFile objects here, not bare strings.
+        out = []
+        for p in paths or []:
+            if isinstance(p, str):
+                out.append(p)
+            elif getattr(p, "filename", None):
+                out.append(p.filename)
+        return out
 
     def _repo_slug_for_settings(self) -> str:
         try:
