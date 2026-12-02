@@ -663,6 +663,27 @@ def extract_lang_override(text: str) -> Tuple[str, Optional[str]]:
     return text, None
 
 
+# Markers that begin bot-appended sections in the PR body. Once a review or
+# description has run, the body contains the bot's own output — often in a
+# different language — which would poison language detection on the next run.
+_BOT_BODY_MARKERS = (
+    "<!-- This is an auto-generated description by @shino-review.",
+    "<!-- greptile_comment -->",
+)
+
+
+def _strip_bot_body_sections(text: str) -> str:
+    """Return PR body text before the first bot-appended section."""
+    if not text:
+        return ""
+    cut = len(text)
+    for marker in _BOT_BODY_MARKERS:
+        idx = text.find(marker)
+        if idx != -1:
+            cut = min(cut, idx)
+    return text[:cut]
+
+
 def detect_language(comment_text: str = "", pr_title: str = "", pr_body: str = "") -> str:
     """
     Detect target language: 'ja', 'vi', or 'en'.
@@ -684,8 +705,8 @@ def detect_language(comment_text: str = "", pr_title: str = "", pr_body: str = "
         if re.search(vi_pattern, cleaned_comment):
             return "vi"
 
-    # 2. Check PR Title and Body
-    pr_meta = f"{pr_title or ''} {pr_body or ''}"
+    # 2. Check PR Title and Body (excluding bot-appended sections)
+    pr_meta = f"{pr_title or ''} {_strip_bot_body_sections(pr_body or '')}"
     if re.search(r'[぀-ゟ゠-ヿ㐀-䶿一-鿿]', pr_meta):
         return "ja"
     if re.search(r'[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđÀÁẠẢÃÂẦẤẬẨẪĂẰẮẶẲẴÈÉẸẺẼÊỀẾỆỂỄÌÍỊỈĨÒÓỌỎÕÔỒỐỘỔỖƠỜỚỢỞỠÙÚỤỦŨƯỪỨỰỬỮỲÝỴỶỸĐ]', pr_meta):
