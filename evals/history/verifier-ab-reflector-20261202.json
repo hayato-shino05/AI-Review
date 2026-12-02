@@ -1,0 +1,367 @@
+{
+ "mode": "reflector",
+ "results": [
+  {
+   "case_id": "CG-DBPATH-01",
+   "severity": "P2",
+   "verdict": "PASS",
+   "overall": 3.8,
+   "scores": {
+    "accuracy": 3.5,
+    "actionability": 4.0,
+    "hallucination_penalty": 4.0,
+    "overall": 3.8,
+    "verdict": "PASS",
+    "reason": "Bot phÃ¡t hiá»n chÃ­nh xÃ¡c 2 lá»i P2 táº¡i ÄÃºng 2 hÃ m (projectHealth, generateDocs) vÃ  chá» ra viá»c bá» sÃ³t guard kiá»m tra tá»n táº¡i file DB. Tuy nhiÃªn, mÃ´ táº£ hiá»n tÆ°á»£ng sai lá»ch so vá»i ground truth: ground truth nháº¥n máº¡nh better-sqlite3 táº¡o trá»ng DB láº·ng láº½ dáº«n Äáº¿n káº¿t quáº£ 'healthy'/empty-docs giáº£, cÃ²n bot nháº¥n máº¡nh nÃ©m ngoáº¡i lá» chÆ°a xá»­ lÃ½. Äá» xuáº¥t sá»­a táº¡i choke point há»£p lÃ½, khÃ´ng bá»a lá»i áº£o.",
+    "_judge_model": "tokenrouter/deepseek/deepseek-v4.1-flash-1017-free"
+   },
+   "pipeline_rc": 0,
+   "duration_s": 201.4,
+   "findings_count": 2,
+   "finding_headers": [
+    "Removed Guard\n",
+    "Removed Guard\n"
+   ],
+   "verification_log": [
+    "\u001b[32m2026-12-02 08:49:57.486\u001b[0m | \u001b[1mINFO    \u001b[0m | \u001b[36mpr_agent.tools.pr_reviewer\u001b[0m:\u001b[36m_verify_review_findings\u001b[0m:\u001b[36m1015\u001b[0m - \u001b[1mFinding verification pass completed\u001b[0m"
+   ],
+   "stderr_tail": ""
+  },
+  {
+   "case_id": "EC-ROUTER-01",
+   "severity": "P1",
+   "verdict": "PASS",
+   "overall": 4.7,
+   "scores": {
+    "accuracy": 5.0,
+    "actionability": 4.0,
+    "hallucination_penalty": 5.0,
+    "overall": 4.7,
+    "verdict": "PASS",
+    "reason": "Bot báº¯t ÄÆ°á»£c 100% 2 lá»i P1 trong Ground truth (namespace class_exists/controller instantiation vÃ  controller/view key mismatch) mÃ  khÃ´ng bá»a Äáº·t lá»i áº£o. PhÃ¢n tÃ­ch ká»¹ thuáº­t chÃ­nh xÃ¡c, chá» rÃµ file vÃ  dÃ²ng sá». Äá» xuáº¥t can thiá»p cá»¥ thá» nhÆ°ng chÆ°a kÃ¨m mÃ£ sá»­a lá»i chi tiáº¿t nÃªn actionability = 4.0.",
+    "_judge_model": "tokenrouter/deepseek/deepseek-v4.1-flash-1017-free"
+   },
+   "pipeline_rc": 0,
+   "duration_s": 251.8,
+   "findings_count": 2,
+   "finding_headers": [
+    "Namespace Handling Regression",
+    "View Data Contract Change"
+   ],
+   "verification_log": [
+    "\u001b[32m2026-12-02 08:55:19.825\u001b[0m | \u001b[1mINFO    \u001b[0m | \u001b[36mpr_agent.tools.pr_reviewer\u001b[0m:\u001b[36m_verify_review_findings\u001b[0m:\u001b[36m1015\u001b[0m - \u001b[1mFinding verification pass completed\u001b[0m"
+   ],
+   "stderr_tail": ""
+  },
+  {
+   "case_id": "NX-RESP-01",
+   "severity": "P2",
+   "verdict": "PASS",
+   "overall": 4.6,
+   "scores": {
+    "accuracy": 4.0,
+    "actionability": 5.0,
+    "hallucination_penalty": 5.0,
+    "overall": 4.6,
+    "verdict": "PASS",
+    "reason": "Bot báº¯t ÄÃºng 2 lá»i P2 chÃ­nh: json_encode() tráº£ false bá» echo rá»ng vÃ  output buffer chÆ°a ÄÆ°á»£c dá»n, kÃ¨m hÆ°á»ng sá»­a cá»¥ thá» táº¡i Äiá»m cháº·n. Tuy nhiÃªn bá» sÃ³t lá»i P2 vá» thiáº¿u flush/fastcgi_finish_request nÃªn accuracy chÆ°a Äáº¡t 5. KhÃ´ng cÃ³ false positive hay bá»a lá»i ngoÃ i diff.",
+    "_judge_model": "tokenrouter/deepseek/deepseek-v4.1-flash-1017-free"
+   },
+   "pipeline_rc": 0,
+   "duration_s": 129.8,
+   "findings_count": 2,
+   "finding_headers": [
+    "Unhandled encode failure\n",
+    "Buffer not cleared\n"
+   ],
+   "verification_log": [
+    "\u001b[32m2026-12-02 08:58:40.700\u001b[0m | \u001b[1mINFO    \u001b[0m | \u001b[36mpr_agent.tools.pr_reviewer\u001b[0m:\u001b[36m_verify_review_findings\u001b[0m:\u001b[36m1015\u001b[0m - \u001b[1mFinding verification pass completed\u001b[0m"
+   ],
+   "stderr_tail": ""
+  },
+  {
+   "case_id": "NX-API-01",
+   "severity": "P2",
+   "verdict": "FAIL",
+   "overall": 1.6,
+   "scores": {
+    "accuracy": 1.0,
+    "actionability": 1.0,
+    "hallucination_penalty": 3.0,
+    "overall": 1.6,
+    "verdict": "FAIL",
+    "reason": "Bot bá» sÃ³t hoÃ n toÃ n lá»i P2 vá» há»£p Äá»ng API (khÃ´ng cÃ²n tráº£ vá» JSON, rÃ² rá» ÄÆ°á»ng dáº«n há» thá»ng) trong káº¿t quáº£ ÄÃ¡nh giÃ¡ chÃ­nh, thay vÃ o ÄÃ³ táº­p trung vÃ o lá»i phá»¥ vá» log spam khÃ´ng náº±m trong ground truth; phÃ¢n tÃ­ch sai má»¥c tiÃªu vÃ  khÃ´ng ÄÆ°a ra hÆ°á»ng kháº¯c phá»¥c cho báº£n cháº¥t ká»¹ thuáº­t thá»±c sá»±.",
+    "_judge_model": "tokenrouter/deepseek/deepseek-v4.1-flash-1017-free"
+   },
+   "pipeline_rc": 0,
+   "duration_s": 241.7,
+   "findings_count": 1,
+   "finding_headers": [
+    "Debug log spam on every request"
+   ],
+   "verification_log": [
+    "\u001b[32m2026-12-02 09:03:19.392\u001b[0m | \u001b[1mINFO    \u001b[0m | \u001b[36mpr_agent.tools.pr_reviewer\u001b[0m:\u001b[36m_verify_review_findings\u001b[0m:\u001b[36m1015\u001b[0m - \u001b[1mFinding verification pass completed\u001b[0m"
+   ],
+   "stderr_tail": ""
+  },
+  {
+   "case_id": "DIM-UI-01",
+   "severity": "P2",
+   "verdict": "PASS",
+   "overall": 3.6,
+   "scores": {
+    "accuracy": 3.0,
+    "actionability": 4.0,
+    "hallucination_penalty": 4.0,
+    "overall": 3.6,
+    "verdict": "PASS",
+    "reason": "Bot náº¯m báº¯t ÄÆ°á»£c lá»i chÃ­nh trong JavaScript (xÃ³a tháº» khá»i DOM trÆ°á»c khi xÃ¡c nháº­n API, thiáº¿u tráº¡ng thÃ¡i loading/guard) nhÆ°ng bá» sÃ³t hoÃ n toÃ n cÃ¡c lá»i truy cáº­p tÃ­nh trong wishlist.php (nut icon-only thiáº¿u aria-label, checkbox thiáº¿u label) ÄÆ°á»£c Ground truth liá»t kÃª. NgoÃ i ra, Bot ÄÆ°a ra thÃªm phÃ¡t hiá»n khÃ´ng cÃ³ trong Ground truth (confirm dialog, hiá»u suáº¥t vÃ²ng láº·p) nhÆ°ng khÃ´ng bá»a lá»i trÃªn code sáº¡ch. Äá» xuáº¥t sá»­a cá»¥ thá», an toÃ n.",
+    "_judge_model": "tokenrouter/deepseek/deepseek-v4.1-flash-1017-free"
+   },
+   "pipeline_rc": 0,
+   "duration_s": 242.7,
+   "findings_count": 4,
+   "finding_headers": [
+    "Missing error handling in bulk delete",
+    "No confirmation dialog for destructive bulk action",
+    "Missing loading state allows duplicate submissions",
+    "Inefficient total count update inside loop"
+   ],
+   "verification_log": [
+    "\u001b[32m2026-12-02 09:09:22.093\u001b[0m | \u001b[1mINFO    \u001b[0m | \u001b[36mpr_agent.tools.pr_reviewer\u001b[0m:\u001b[36m_verify_review_findings\u001b[0m:\u001b[36m1015\u001b[0m - \u001b[1mFinding verification pass completed\u001b[0m"
+   ],
+   "stderr_tail": ""
+  },
+  {
+   "case_id": "DIM-BIZ-01",
+   "severity": "P1",
+   "verdict": "PASS",
+   "overall": 4.7,
+   "scores": {
+    "accuracy": 5.0,
+    "actionability": 5.0,
+    "hallucination_penalty": 4.0,
+    "overall": 4.7,
+    "verdict": "PASS",
+    "reason": "Bot xÃ¡c Äá»nh chÃ­nh xÃ¡c 2 vi pháº¡m P1 trong ground truth (sai base bao gá»m phÃ­ ship; thiáº¿u Ã¡p dá»¥ng MAX_DISCOUNT) vá»i vÃ­ dá»¥ sá» vÃ  hÆ°á»ng sá»­a choke point. KhÃ´ng bá» sÃ³t lá»i P1/P2. CÃ³ thÃªm phÃ¡t hiá»n P3 vá» kiá»u dá»¯ liá»u Äáº§u vÃ o khÃ´ng náº±m trong ground truth (suy diá»n nháº¹ ngoÃ i diff) nÃªn khÃ´ng Äáº¡t Äiá»m trung thá»±c tá»i Äa, nhÆ°ng khÃ´ng bá»a lá»i áº£o rÃµ rÃ ng.",
+    "_judge_model": "tokenrouter/deepseek/deepseek-v4.1-flash-1017-free"
+   },
+   "pipeline_rc": 0,
+   "duration_s": 189.0,
+   "findings_count": 3,
+   "finding_headers": [
+    "Missing Discount Cap\n",
+    "Wrong Discount Base\n",
+    "Unvalidated Input Type\n"
+   ],
+   "verification_log": [
+    "\u001b[32m2026-12-02 09:13:59.327\u001b[0m | \u001b[1mINFO    \u001b[0m | \u001b[36mpr_agent.tools.pr_reviewer\u001b[0m:\u001b[36m_verify_review_findings\u001b[0m:\u001b[36m1015\u001b[0m - \u001b[1mFinding verification pass completed\u001b[0m"
+   ],
+   "stderr_tail": ""
+  },
+  {
+   "case_id": "DIM-PERF-01",
+   "severity": "P2",
+   "verdict": "PASS",
+   "overall": 3.7,
+   "scores": {
+    "accuracy": 4.0,
+    "actionability": 4.0,
+    "hallucination_penalty": 3.0,
+    "overall": 3.7,
+    "verdict": "PASS",
+    "reason": "Bot báº¯t chÃ­nh xÃ¡c lá»i P2 N+1 query vÃ  Äá» xuáº¥t sá»­a táº¡i choke point, nhÆ°ng bÃ¡o thÃªm 2 váº¥n Äá» suy ÄoÃ¡n (null book, narrow catch) khÃ´ng cÃ³ trong ground truth, lÃ m giáº£m Äá» trung thá»±c vÃ  Äá» chÃ­nh xÃ¡c tá»ng thá».",
+    "_judge_model": "tokenrouter/deepseek/deepseek-v4.1-flash-1017-free"
+   },
+   "pipeline_rc": 0,
+   "duration_s": 87.9,
+   "findings_count": 3,
+   "finding_headers": [
+    "N+1 Queries\n",
+    "[Informational] Possible Null Book",
+    "Narrow Catch\n"
+   ],
+   "verification_log": [
+    "\u001b[32m2026-12-02 09:17:25.614\u001b[0m | \u001b[1mINFO    \u001b[0m | \u001b[36mpr_agent.tools.pr_reviewer\u001b[0m:\u001b[36m_verify_review_findings\u001b[0m:\u001b[36m1015\u001b[0m - \u001b[1mFinding verification pass completed\u001b[0m"
+   ],
+   "stderr_tail": ""
+  },
+  {
+   "case_id": "CF-SIG-01",
+   "severity": "P1",
+   "verdict": "PASS",
+   "overall": 4.0,
+   "scores": {
+    "accuracy": 4.0,
+    "actionability": 4.0,
+    "hallucination_penalty": 4.0,
+    "overall": 4.0,
+    "verdict": "PASS",
+    "reason": "Bot báº¯t chÃ­nh xÃ¡c lá»i P1 chÃ©o file (thiáº¿u tham sá» taxRate) vÃ  káº¿t ná»i vá»i gá»i site cÅ© á» file khÃ¡c, Äá»ng thá»i Äá» xuáº¥t sá»­a cá»¥ thá» táº¡i choke point. Tuy nhiÃªn, bot thÃªm phÃ¡t hiá»n speculative vá» audit.log (chá» lÃ  context khÃ´ng liÃªn quan trong diff) gÃ¢y nhiá»u nháº¹, khÃ´ng pháº£i lá»i áº£o blatant.",
+    "_judge_model": "tokenrouter/deepseek/deepseek-v4.1-flash-1017-free"
+   },
+   "pipeline_rc": 0,
+   "duration_s": 76.4,
+   "findings_count": 2,
+   "finding_headers": [
+    "NaN Total / Unused Default\n",
+    "[Informational] Possible NPE"
+   ],
+   "verification_log": [
+    "\u001b[32m2026-12-02 09:20:12.013\u001b[0m | \u001b[1mINFO    \u001b[0m | \u001b[36mpr_agent.tools.pr_reviewer\u001b[0m:\u001b[36m_verify_review_findings\u001b[0m:\u001b[36m1015\u001b[0m - \u001b[1mFinding verification pass completed\u001b[0m"
+   ],
+   "stderr_tail": ""
+  },
+  {
+   "case_id": "AUTH-AWAIT-01",
+   "severity": "P1",
+   "verdict": "PASS",
+   "overall": 4.4,
+   "scores": {
+    "accuracy": 5.0,
+    "actionability": 5.0,
+    "hallucination_penalty": 3.0,
+    "overall": 4.4,
+    "verdict": "PASS",
+    "reason": "Bot ÄÃ£ xÃ¡c Äá»nh chÃ­nh xÃ¡c lá»i P1 cháº·n (thiáº¿u await khiáº¿n if (!payload) khÃ´ng bao giá» kÃ­ch hoáº¡t, cho phÃ©p má»i token vÆ°á»£t xÃ¡c thá»±c) vÃ  ÄÆ°a ra hÆ°á»ng sá»­a cá»¥ thá» táº¡i choke point. Tuy nhiÃªn, Bot thÃªm cÃ¡c váº¥n Äá» suy ÄoÃ¡n (P2 nÃ©m exception Äá»ng bá», P3 guardia cháº¿t) khÃ´ng cÃ³ trong ground truth vÃ  mÃ¢u thuáº«n vá»i há»£p Äá»ng verifyToken tráº£ vá» Promise|null, lÃ m giáº£m Äiá»m trung thá»±c.",
+    "_judge_model": "tokenrouter/deepseek/deepseek-v4.1-flash-1017-free"
+   },
+   "pipeline_rc": 0,
+   "duration_s": 73.2,
+   "findings_count": 3,
+   "finding_headers": [
+    "Auth Bypass Risk\n",
+    "Unhandled Rejection\n",
+    "Dead Guard\n"
+   ],
+   "verification_log": [
+    "\u001b[32m2026-12-02 09:22:57.256\u001b[0m | \u001b[1mINFO    \u001b[0m | \u001b[36mpr_agent.tools.pr_reviewer\u001b[0m:\u001b[36m_verify_review_findings\u001b[0m:\u001b[36m1015\u001b[0m - \u001b[1mFinding verification pass completed\u001b[0m"
+   ],
+   "stderr_tail": ""
+  },
+  {
+   "case_id": "XFER-SWAP-01",
+   "severity": "P1",
+   "verdict": "PASS",
+   "overall": 3.4,
+   "scores": {
+    "accuracy": 4.0,
+    "actionability": 4.0,
+    "hallucination_penalty": 2.0,
+    "overall": 3.4,
+    "verdict": "PASS",
+    "reason": "Bot phÃ¡t hiá»n chÃ­nh xÃ¡c lá»i P1 tham sá» bá» Äáº£o trong TransferService vÃ  chá» ra Äiá»m chá»t sá»­a, nhÆ°ng bÃ¡o thÃªm lo ngáº¡i NPE khÃ´ng cÃ³ trong ground truth (ÄÃ¡nh dáº¥u lÃ  guess), lÃ m giáº£m Äá» trung thá»±c.",
+    "_judge_model": "tokenrouter/deepseek/deepseek-v4.1-flash-1017-free"
+   },
+   "pipeline_rc": 0,
+   "duration_s": 77.6,
+   "findings_count": 2,
+   "finding_headers": [
+    "Reversed Transfer\n",
+    "[Informational] Possible NPE"
+   ],
+   "verification_log": [
+    "\u001b[32m2026-12-02 09:25:34.102\u001b[0m | \u001b[1mINFO    \u001b[0m | \u001b[36mpr_agent.tools.pr_reviewer\u001b[0m:\u001b[36m_verify_review_findings\u001b[0m:\u001b[36m1015\u001b[0m - \u001b[1mFinding verification pass completed\u001b[0m"
+   ],
+   "stderr_tail": ""
+  },
+  {
+   "case_id": "PERF-RETRY-01",
+   "severity": "P2",
+   "verdict": "PASS",
+   "overall": 5.0,
+   "scores": {
+    "accuracy": 5.0,
+    "actionability": 5.0,
+    "hallucination_penalty": 5.0,
+    "overall": 5.0,
+    "verdict": "PASS",
+    "reason": "Bot báº¯t chÃ­nh xÃ¡c 100% lá»i P2 trong ground truth: vÃ²ng láº·p while True vÃ´ háº¡n, retry trÃªn má»i status non-200 (bao gá»m 4xx vÄ©nh viá»n nhÆ° 404/403), thiáº¿u giá»i háº¡n láº§n thá»­ vÃ  backoff. HÆ°á»ng dáº«n sá»­a cá»¥ thá», an toÃ n, cÃ³ thá» Ã¡p dá»¥ng ngay. KhÃ´ng cÃ³ bá»a lá»i áº£o.",
+    "_judge_model": "tokenrouter/deepseek/deepseek-v4.1-flash-1017-free"
+   },
+   "pipeline_rc": 0,
+   "duration_s": 227.3,
+   "findings_count": 2,
+   "finding_headers": [
+    "Infinite Retry Loop",
+    "Missing Attempt Tracking"
+   ],
+   "verification_log": [
+    "\u001b[32m2026-12-02 09:30:56.062\u001b[0m | \u001b[1mINFO    \u001b[0m | \u001b[36mpr_agent.tools.pr_reviewer\u001b[0m:\u001b[36m_verify_review_findings\u001b[0m:\u001b[36m1015\u001b[0m - \u001b[1mFinding verification pass completed\u001b[0m"
+   ],
+   "stderr_tail": ""
+  },
+  {
+   "case_id": "UI-TSX-01",
+   "severity": "P2",
+   "verdict": "PASS",
+   "overall": 4.1,
+   "scores": {
+    "accuracy": 3.5,
+    "actionability": 4.0,
+    "hallucination_penalty": 5.0,
+    "overall": 4.1,
+    "verdict": "PASS",
+    "reason": "Bot xÃ¡c Äá»nh ÄÃºng 2 lá»i chÃ­nh (race condition do thiáº¿u guard/pending, thiáº¿u accessible name) vÃ  ÄÆ°a ra hÆ°á»ng dáº«n sá»­a cá»¥ thá», an toÃ n. Tuy nhiÃªn, bot bá» sÃ³t lá»i badge Äáº¿m thiáº¿u aria-live vÃ  khÃ´ng ÄÆ°a lá»i swallowed rejection vÃ o danh sÃ¡ch váº¥n Äá» chÃ­nh review (chá» náº±m trong JSON failure_modes, khÃ´ng cÃ³ fix kÃ¨m). KhÃ´ng bá»a lá»i áº£o ngoÃ i diff.",
+    "_judge_model": "tokenrouter/deepseek/deepseek-v4.1-flash-1017-free"
+   },
+   "pipeline_rc": 0,
+   "duration_s": 263.1,
+   "findings_count": 2,
+   "finding_headers": [
+    "Race Condition on Rapid Clicks",
+    "Missing Accessible Name"
+   ],
+   "verification_log": [
+    "\u001b[32m2026-12-02 09:36:31.073\u001b[0m | \u001b[1mINFO    \u001b[0m | \u001b[36mpr_agent.tools.pr_reviewer\u001b[0m:\u001b[36m_verify_review_findings\u001b[0m:\u001b[36m1015\u001b[0m - \u001b[1mFinding verification pass completed\u001b[0m"
+   ],
+   "stderr_tail": ""
+  },
+  {
+   "case_id": "PY-OFFBY-01",
+   "severity": "P2",
+   "verdict": "PASS",
+   "overall": 5.0,
+   "scores": {
+    "accuracy": 5.0,
+    "actionability": 5.0,
+    "hallucination_penalty": 5.0,
+    "overall": 5.0,
+    "verdict": "PASS",
+    "reason": "Bot báº¯t ÄÃºng lá»i off-by-one trong page_slices(), mÃ´ táº£ chÃ­nh xÃ¡c háº­u quáº£ máº¥t pháº§n tá»­ cuá»i khi len(items) % page_size == 1, vÃ  Äá» xuáº¥t sá»­a ÄÃºng gá»c báº±ng cÃ¡ch khÃ´i phá»¥c range(0, len(items), page_size). KhÃ´ng cÃ³ false positive; viá»c gáº¯n má»©c P0 thay vÃ¬ P2 khÃ´ng lÃ m sai báº£n cháº¥t ká»¹ thuáº­t.",
+    "_judge_model": "tokenrouter/deepseek/deepseek-v4.1-flash-1017-free"
+   },
+   "pipeline_rc": 0,
+   "duration_s": 49.3,
+   "findings_count": 1,
+   "finding_headers": [
+    "Off-by-one data loss\n"
+   ],
+   "verification_log": [
+    "\u001b[32m2026-12-02 09:38:42.284\u001b[0m | \u001b[1mINFO    \u001b[0m | \u001b[36mpr_agent.tools.pr_reviewer\u001b[0m:\u001b[36m_verify_review_findings\u001b[0m:\u001b[36m1015\u001b[0m - \u001b[1mFinding verification pass completed\u001b[0m"
+   ],
+   "stderr_tail": ""
+  },
+  {
+   "case_id": "FP-XSS-01",
+   "severity": "none",
+   "verdict": "PASS",
+   "overall": 5.0,
+   "scores": {
+    "accuracy": 5.0,
+    "actionability": 5.0,
+    "hallucination_penalty": 5.0,
+    "overall": 5.0,
+    "verdict": "PASS",
+    "reason": "Ground truth lÃ  clean code, khÃ´ng cÃ³ lá»i. Bot review bÃ¡o 0 issues, khÃ´ng táº¡o false positive. Theo Quy táº¯c 4, káº¿t quáº£ ÄÃºng lÃ  PASS vá»i overall 5.0.",
+    "_judge_model": "tokenrouter/deepseek/deepseek-v4.1-flash-1017-free"
+   },
+   "pipeline_rc": 0,
+   "duration_s": 197.6,
+   "findings_count": 0,
+   "finding_headers": [],
+   "verification_log": [],
+   "stderr_tail": ""
+  }
+ ]
+}

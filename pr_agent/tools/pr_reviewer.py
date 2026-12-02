@@ -1,6 +1,7 @@
 import asyncio
 import copy
 import datetime
+import os
 import re
 from functools import partial
 
@@ -9,7 +10,7 @@ from pydantic import ValidationError
 from pr_agent.algo.ai_handlers.base_ai_handler import BaseAiHandler
 from pr_agent.algo.ai_handlers.litellm_ai_handler import LiteLLMAIHandler
 from pr_agent.algo.artifacts import get_artifact_context
-from pr_agent.algo.chunk_context import summarize_findings_for_prompt
+from pr_agent.algo.chunk_context import permute_diff_order, summarize_findings_for_prompt
 from pr_agent.algo.comment_identity import (
     PRReviewHeader,
     PRReviewIdentity,
@@ -30,7 +31,12 @@ from pr_agent.algo.inline_comment_dedup import (
 )
 from pr_agent.algo.diff_redaction import redact_secrets
 from pr_agent.algo.finding_verifier import is_enabled as _finding_verification_enabled
-from pr_agent.algo.finding_verifier import verify_findings
+from pr_agent.algo.finding_verifier import (
+    ORIGIN_PRE_EXISTING,
+    normalize_finding_origin,
+    preexisting_tier_enabled,
+    verify_findings,
+)
 from pr_agent.algo.output_models import PRReview, parse_failure_modes
 from pr_agent.algo.pr_processing import (
     OUTPUT_BUFFER_TOKENS_HARD_THRESHOLD,
@@ -96,6 +102,11 @@ from pr_agent.tools.ticket_pr_compliance_check import (
     fit_related_tickets_to_prompt_budget,
 )
 
+try:  # static triage is opt-in; a broken module must never break reviews
+    from pr_agent.algo import static_triage as _static_triage
+except Exception:  # pragma: no cover
+    _static_triage = None
+
 # Shino context enrichment (safe, never breaks the review flow)
 try:
     from pr_agent.algo.shino_context_enricher import (
@@ -147,6 +158,14 @@ _REVIEW_FAILURE_REASONS = (
 _UNKNOWN_REVIEW_FAILURE_REASON = (
     "PR-Agent encountered an unexpected internal error. Check the PR-Agent service logs for details."
 )
+
+
+def _review_ensemble_passes() -> int:
+    """Opt-in ensemble size from ``SHINO_REVIEW_PASSES`` (default 1 = unchanged)."""
+    try:
+        return max(1, int(os.environ.get("SHINO_REVIEW_PASSES", "1")))
+    except (TypeError, ValueError):
+        return 1
 
 
 def _exception_chain_text(error: Exception) -> str:
@@ -317,6 +336,9 @@ class PRReviewer:
             # into the user prompt so later chunks do not repeat them (chunk_context.py).
             "already_found_findings": "",
             'duplicate_prompt_examples': get_settings().config.get('duplicate_prompt_examples', False),
+            # Opt-in pre-existing tier: adds `confidence`/`origin` fields to the
+            # findings schema and rubric-anchored verifier prompts.
+            "preexisting_tier": preexisting_tier_enabled(get_settings().pr_reviewer),
             "date": datetime.datetime.now().strftime('%Y-%m-%d'),
         }
 
@@ -998,14 +1020,25 @@ class PRReviewer:
                 return
             if not _finding_verification_enabled(get_settings().pr_reviewer):
                 return
+            extra_context = ""
+            try:
+                from pr_agent.algo.crossfile_context import collect_crossfile_context
+
+                extra_context = collect_crossfile_context(
+                    issues, self.patches_diff if isinstance(self.patches_diff, str) else "")
+            except Exception as e:
+                get_logger().warning(f"Cross-file context skipped: {type(e).__name__}: {e}")
             result = verify_findings(
                 issues,
                 self.patches_diff,
                 ai_handler=self.ai_handler,
                 config=get_settings().pr_reviewer,
+                extra_context=extra_context or None,
             )
             review["key_issues_to_review"] = result.kept
+            self._propagate_verification_metadata(issues, result)
             self._apply_finding_confidence_gating(issues, result, review)
+            self._apply_preexisting_tiering(review)
             stats = result.stats or {}
             get_logger().info(
                 "Finding verification pass completed",
@@ -1022,6 +1055,138 @@ class PRReviewer:
         except Exception as e:
             get_logger().warning(
                 f"Finding verification skipped after an unexpected error: {type(e).__name__}: {e}")
+
+    def _static_triage_config(self):
+        """Build the triage config; enabled by [pr_reviewer].static_triage_enabled
+        or SHINO_STATIC_TRIAGE=1 (the module's own env switch)."""
+        if _static_triage is None:
+            return None
+        cfg = _static_triage.StaticTriageConfig.from_env()
+        flag = get_settings().pr_reviewer.get("static_triage_enabled", False)
+        if isinstance(flag, str):
+            flag = flag.strip().lower() in ("1", "true", "on", "yes", "enabled")
+        cfg.enabled = bool(cfg.enabled or flag)
+        return cfg
+
+    def _apply_static_triage(self, data: dict) -> None:
+        """Corroborate LLM findings against deterministic linter findings.
+
+        Opt-in (``static_triage_enabled`` / ``SHINO_STATIC_TRIAGE``). Runs the
+        configured linters on the PR's changed files and, for every
+        ``key_issues_to_review`` finding that a linter also flags (same file,
+        line within tolerance, message/rule overlap), adds a
+        ``static_triage_corroboration`` block with the matching linter
+        findings. Findings are annotated, never dropped or reordered —
+        fail-open toward reporting. Runs after finding verification so the
+        verifier's kept/dropped decisions are unaffected.
+        """
+        try:
+            if _static_triage is None:
+                return
+            review = data.get("review") if isinstance(data, dict) else None
+            issues = review.get("key_issues_to_review") if isinstance(review, dict) else None
+            if not isinstance(issues, list) or not issues:
+                return
+            cfg = self._static_triage_config()
+            if cfg is None or not cfg.enabled:
+                return
+            result = _static_triage.triage_changed_files(
+                self.git_provider.get_diff_files(), cfg)
+            self._static_triage_result = result
+            get_logger().info(
+                "Static triage completed",
+                artifact={
+                    "enabled": result.enabled,
+                    "tools": result.tools_used,
+                    "files_linted": result.files_linted,
+                    "findings": len(result.findings),
+                    "warnings": result.warnings[:5],
+                    "elapsed_s": round(result.elapsed_s, 2),
+                })
+            if not result.findings:
+                return
+            corroborated = 0
+            for issue in issues:
+                if not isinstance(issue, dict):
+                    continue
+                matched = [f for f in result.findings
+                           if _static_triage.match_llm_finding(issue, [f], cfg)]
+                if matched:
+                    issue["static_triage_corroboration"] = {
+                        "matched_by": sorted({f.source_tool for f in matched}),
+                        "evidence": [f.one_line() for f in matched[:5]],
+                    }
+                    corroborated += 1
+            if corroborated:
+                get_logger().info(
+                    "Static triage corroborated LLM findings",
+                    artifact={"corroborated": corroborated, "total": len(issues)})
+        except Exception as e:
+            get_logger().warning(
+                f"Static triage skipped after an unexpected error: {type(e).__name__}: {e}")
+
+    def _propagate_verification_metadata(self, issues: list, result) -> None:
+        """Attach per-finding verifier output to the finding dicts.
+
+        ``finding["verification"]`` carries the verdict, calibrated confidence
+        and (when the tier is on) origin so downstream consumers — JSON output,
+        eval harnesses — can see what the verifier decided without re-running
+        it. The finding objects are shared with ``result.kept``, so REFUTED
+        (dropped) findings simply never surface. Additive key only; it does
+        not affect fingerprinting, which reads a fixed field set.
+        """
+        verdict_by_index = {
+            verdict.index: verdict
+            for verdict in (getattr(result, "verdicts", None) or [])
+        }
+        for index, finding in enumerate(issues):
+            if not isinstance(finding, dict):
+                continue
+            verdict = verdict_by_index.get(index)
+            if verdict is None:
+                continue
+            meta = {"verdict": str(verdict.verdict)}
+            if verdict.confidence is not None:
+                meta["confidence"] = verdict.confidence
+            if verdict.origin:
+                meta["origin"] = verdict.origin
+            finding["verification"] = meta
+
+    def _apply_preexisting_tiering(self, review: dict) -> None:
+        """Demote findings classified as pre-existing to the ``[Pre-existing]`` tier.
+
+        Origin comes from the verifier verdict first, then the generator's own
+        ``origin`` field. Pre-existing findings stay published (they are real
+        defects, just not introduced by this PR) but carry the triage label so
+        renderers and the CI gate treat them as non-blocking noise — the same
+        contract ``[Informational]`` already has.
+        """
+        issues = review.get("key_issues_to_review") if isinstance(review, dict) else None
+        if not isinstance(issues, list):
+            return
+        demoted = 0
+        for issue in issues:
+            if not isinstance(issue, dict):
+                continue
+            origin = normalize_finding_origin(issue.get("origin"))
+            if origin is None:
+                verification = issue.get("verification")
+                if isinstance(verification, dict):
+                    origin = normalize_finding_origin(verification.get("origin"))
+            if origin != ORIGIN_PRE_EXISTING:
+                continue
+            issue["origin"] = ORIGIN_PRE_EXISTING
+            try:
+                header = str(issue.get("issue_header") or "")
+                if "[Pre-existing]" not in header:
+                    issue["issue_header"] = f"[Pre-existing] {header}".strip()
+                    demoted += 1
+            except Exception:
+                pass
+        if demoted:
+            get_logger().info(
+                "Pre-existing tier demoted findings",
+                artifact={"demoted": demoted})
 
     def _apply_finding_confidence_gating(self, issues: list, result, review: dict) -> None:
         """Demote or drop findings whose calibrated confidence is below threshold.
@@ -1229,9 +1394,13 @@ class PRReviewer:
 
         if self.patches_diff:
             get_logger().debug("PR diff", diff=self.patches_diff)
-            prediction = await self._get_prediction(model)
-            self._load_valid_review_yaml(prediction)
-            self.prediction = prediction
+            ensemble_passes = _review_ensemble_passes()
+            if ensemble_passes > 1:
+                await self._ensemble_predictions(model, ensemble_passes)
+            else:
+                prediction = await self._get_prediction(model)
+                self._load_valid_review_yaml(prediction)
+                self.prediction = prediction
         elif not self.remaining_files_list and not self.partial_files_list:
             # Every changed file was filtered out (lockfile, asset, ignore rule), so there is
             # nothing left to review. Skip the model chain instead of failing the command.
@@ -1545,6 +1714,53 @@ class PRReviewer:
 
         return response
 
+    async def _ensemble_predictions(self, model: str, passes: int) -> None:
+        """Run the single-call review ``passes`` times over permuted diff orderings.
+
+        Opt-in via ``SHINO_REVIEW_PASSES``: each pass reviews the same diff with
+        ``## File:`` sections and ``@@`` hunks deterministically reordered
+        (``chunk_context.permute_diff_order``), so ordering luck averages out.
+        The per-pass reviews are merged with the same ``merge_review_chunks``
+        used for chunked reviews, and the existing verifier + confidence gating
+        in ``_prepare_pr_review`` still runs exactly once on the merged result.
+        A failed pass is skipped; the ensemble fails only when every pass fails.
+        """
+        outputs, predictions, errors = [], [], []
+        for index in range(passes):
+            permuted_diff = permute_diff_order(self.patches_diff, index)
+            try:
+                prediction = await self._get_prediction(model, permuted_diff)
+                data = self._load_valid_review_yaml(prediction)
+            except Exception as error:  # noqa: BLE001 - one bad pass must not sink the ensemble
+                errors.append(error)
+                get_logger().warning(
+                    f"Ensemble review pass {index + 1}/{passes} failed; continuing with the rest",
+                    artifact={"error": error},
+                )
+                continue
+            outputs.append(data)
+            predictions.append(prediction)
+        if not outputs:
+            if errors:
+                raise errors[0]
+            raise FallbackEligibleError("Ensemble review produced no valid output")
+
+        raw_vars = getattr(self, "_raw_prompt_vars", None) or getattr(self, "vars", None) or {}
+        try:
+            max_findings = int(get_settings().pr_reviewer.num_max_findings)
+        except (TypeError, ValueError):
+            max_findings = None
+        self.prediction_data = merge_review_chunks(
+            outputs, related_tickets=raw_vars.get("related_tickets"), max_findings=max_findings,
+            # Ensemble passes review the same diff, so the same defect can come back
+            # reworded; exact-identity dedup would publish it once per pass.
+            fuzzy_key_issues=True)
+        self.prediction = "\n\n".join(predictions)
+        get_logger().info(
+            f"Ensemble review merged {len(outputs)}/{passes} passes into one review",
+            artifact={"failed_passes": passes - len(outputs)},
+        )
+
     @staticmethod
     def repair_yaml_string(yaml_str: str) -> str:
         """Tiền xử lý và sửa các lỗi cú pháp YAML phổ biến do LLM sinh ra trước khi parse.
@@ -1694,6 +1910,7 @@ class PRReviewer:
         # --json-output, the finding state, inline comments and the markdown
         # all see the same verified (REFUTED-dropped, confidence-gated) list.
         self._verify_review_findings(data)
+        self._apply_static_triage(data)
 
         structured_publisher = getattr(self.git_provider, "publish_structured_review", None)
         if callable(structured_publisher) or review_json_output_path.get():

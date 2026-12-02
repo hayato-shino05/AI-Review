@@ -79,6 +79,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from dataclasses import dataclass, field
@@ -216,6 +217,20 @@ _TOOL_EXTENSIONS: dict[str, set[str]] = {
 }
 
 
+def _resolve_tool_exe(exe: str) -> Optional[str]:
+    """Resolve a linter executable: PATH first, then the venv bin dir next to
+    ``sys.executable`` (systemd services often run without venv on PATH)."""
+    found = shutil.which(exe)
+    if found:
+        return found
+    # Do NOT .resolve() sys.executable: venv pythons are symlinks to the system
+    # interpreter, and resolving would point at /usr/bin instead of venv/bin.
+    sibling = Path(sys.executable).absolute().parent / exe
+    if sibling.exists():
+        return str(sibling)
+    return None
+
+
 def _detect_tools(requested: Optional[Iterable[str]] = None) -> list[str]:
     """Return names of linters available on PATH.  ``requested`` narrows the
     set; unknown names are kept (they may be user-provided scripts that
@@ -228,13 +243,22 @@ def _detect_tools(requested: Optional[Iterable[str]] = None) -> list[str]:
     for name in candidates:
         # Accept "python -m ruff" style entries too.
         exe = name.split()[0]
-        if shutil.which(exe):
+        if _resolve_tool_exe(exe):
             found.append(name)
     return found
 
 
 def _argv_for(tool: str, target: Path) -> list[str]:
-    """Build the command line for one tool on one file."""
+    """Build the command line for one tool on one file, with argv[0] resolved
+    to an absolute path so the subprocess works when venv/bin is not on PATH."""
+    argv = _argv_for_unresolved(tool, target)
+    resolved = _resolve_tool_exe(argv[0])
+    if resolved:
+        argv[0] = resolved
+    return argv
+
+
+def _argv_for_unresolved(tool: str, target: Path) -> list[str]:
     t = tool.strip()
     if t == "ruff":
         return ["ruff", "check", "--output-format=json", "--no-cache", str(target)]
@@ -514,7 +538,9 @@ def _first(d: Any, *names: str) -> Any:
 
 
 def _normalize_repo_path(raw: str, workdir: Optional[str]) -> str:
-    p = str(raw or "").replace("\\", "/").lstrip("/")
+    # strip(): provider/LLM fields are often YAML block scalars with a
+    # trailing newline (e.g. relevant_file: | -> "app/x.py\n")
+    p = str(raw or "").strip().replace("\\", "/").lstrip("/")
     if workdir:
         wd = str(workdir).replace("\\", "/").rstrip("/") + "/"
         if p.startswith(wd):
@@ -698,15 +724,22 @@ def triage_changed_files(files: Iterable[Any],
                     result.warnings.append(f"{path}: parse error for '{tool}': {e}")
                     parsed = []
 
-                # keep only findings belonging to this file (some tools report
-                # absolute tmp paths; remap them to repo-relative)
+                # Keep only findings belonging to this file (some tools report
+                # absolute tmp paths; remap them to repo-relative).  NOTE:
+                # _normalize_repo_path strips the leading "/", so tmp paths must
+                # be compared in normalized (relative) form — comparing against
+                # the absolute tmp_root never matches.
+                tmp_root_rel = _normalize_repo_path(str(tmp_root), None) + "/"
+                target_rel = _normalize_repo_path(str(target), None)
                 for f in parsed:
                     f.path = _normalize_repo_path(f.path, None)
-                    if f.path.startswith(str(tmp_root)) or f.path == str(target):
-                        f.path = path
-                    # remap any absolute tmp staging path back to repo path
-                    tp = str(target)
-                    if f.path.startswith(tp):
+                    if f.path.startswith(tmp_root_rel):
+                        # staged file under the tmp dir -> repo-relative path
+                        f.path = f.path[len(tmp_root_rel):]
+                    elif f.path == target_rel or (
+                            "/" not in f.path
+                            and f.path == PurePosixPath(path).name):
+                        # tool reported the staged file by absolute or bare name
                         f.path = path
                 findings.extend(parsed)
                 if tool.split()[0] not in result.tools_used:
@@ -751,7 +784,9 @@ def _norm_find_path(p: Any) -> str:
 
 
 def _find_path(f: Any) -> str:
-    return _norm_find_path(_first(f, "path", "filename", "file", "filePath") or "")
+    # "relevant_file" is the field name used by pr_reviewer key_issues_to_review.
+    return _norm_find_path(_first(f, "path", "filename", "file", "filePath",
+                                  "relevant_file") or "")
 
 
 def _find_line(f: Any) -> int:
@@ -762,8 +797,19 @@ def _find_line(f: Any) -> int:
         return 0
 
 
+def _find_line_end(f: Any) -> int:
+    """End line of a ranged finding (pr_reviewer uses ``end_line``); 0 if absent."""
+    v = _first(f, "end_line", "line_end", "end")
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return 0
+
+
 def _find_message(f: Any) -> str:
-    return str(_first(f, "message", "body", "description", "msg", "title") or "")
+    # "issue_content"/"issue_header" are the pr_reviewer finding fields.
+    return str(_first(f, "message", "body", "description", "msg", "title",
+                      "issue_content", "issue_header") or "")
 
 
 def _find_rule(f: Any) -> str:
@@ -786,11 +832,16 @@ def match_llm_finding(llm_finding: Any,
 
     Conservative by design — returns True (suppress) ONLY when ALL of:
       * same repo-relative file path, AND
-      * line numbers within ``config.line_tolerance`` (default ±3); if either
-        side lacks a line number we require stronger message overlap instead,
-        AND
+      * the LLM finding's line RANGE (``start_line``..``end_line``; a single
+        ``line`` counts as a point) comes within ``config.line_tolerance``
+        (default ±3) of the linter line; if either side lacks a line number we
+        require stronger message overlap instead, AND
       * token overlap between (message + rule id) >= ``config.token_overlap``
-        (default 0.5, containment metric).
+        (default 0.5, containment metric), OR rule-id agreement with overlap
+        >= 0.3, OR — when the lines match — overlap >= 0.3 with at least 3
+        shared tokens (catches linter boilerplate like bandit's
+        "subprocess call with shell=True identified, security issue" whose
+        verbose phrasing dilutes the containment score).
 
     Ambiguous cases return False → the finding is kept (fail-open toward
     reporting, never toward hiding).
@@ -800,7 +851,15 @@ def match_llm_finding(llm_finding: Any,
     if not llm_path:
         return False
     llm_line = _find_line(llm_finding)
+    llm_end = _find_line_end(llm_finding)
+    if llm_end and (not llm_line or llm_end < llm_line):
+        llm_end = llm_line
     llm_text = f"{_find_message(llm_finding)} {_find_rule(llm_finding)}"
+    # pr_reviewer findings keep the title in issue_header; fold it in so a
+    # terse issue_content still overlaps the linter message.
+    llm_header = _first(llm_finding, "issue_header")
+    if llm_header:
+        llm_text += f" {llm_header}"
     llm_tokens = _tokens(llm_text)
     llm_rule = _find_rule(llm_finding).strip().lower()
 
@@ -814,7 +873,9 @@ def match_llm_finding(llm_finding: Any,
         tf_line = tf.line if isinstance(tf, StaticFinding) else _find_line(tf)
         tf_text = f"{_find_message(tf) if not isinstance(tf, StaticFinding) else tf.message} " \
                   f"{_find_rule(tf) if not isinstance(tf, StaticFinding) else tf.rule_id}"
-        overlap = _token_overlap(llm_tokens, _tokens(tf_text))
+        tf_tokens = _tokens(tf_text)
+        shared = llm_tokens & tf_tokens
+        overlap = _token_overlap(llm_tokens, tf_tokens)
 
         # rule-id agreement is strong evidence even with weak phrasing overlap
         tf_rule = (tf.rule_id if isinstance(tf, StaticFinding) else _find_rule(tf)).strip().lower()
@@ -823,9 +884,21 @@ def match_llm_finding(llm_finding: Any,
                                                   or tf_rule in llm_rule))
 
         if llm_line and tf_line:
-            if abs(llm_line - tf_line) > cfg.line_tolerance:
+            # interval match: the linter line must fall within the LLM
+            # finding's [start_line, end_line] range ± tolerance (a point
+            # range reduces to the old ±tolerance check)
+            lo = llm_line - cfg.line_tolerance
+            hi = (llm_end or llm_line) + cfg.line_tolerance
+            if tf_line < lo or tf_line > hi:
                 continue
             if overlap >= cfg.token_overlap or (rule_hit and overlap >= 0.3):
+                return True
+            # Boilerplate-heavy linter messages (e.g. bandit) dilute the
+            # containment score; accept a weaker overlap only when the lines
+            # match AND at least 3 tokens are shared, one of them specific
+            # (>=5 chars) so generic words cannot carry the match alone.
+            if (overlap >= 0.3 and len(shared) >= 3
+                    and any(len(t) >= 5 for t in shared)):
                 return True
         else:
             # line unknown: demand high confidence

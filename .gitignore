@@ -30,3 +30,6 @@ test_*.py
 
 # CodeGraph local index (regenerable)
 .codegraph/
+
+# Eval runtime state mutated by circuit breaker runs
+repo_memory/.circuit_state.json

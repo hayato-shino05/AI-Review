@@ -27,6 +27,7 @@ from collections.abc import Callable, Hashable
 from typing import Any
 
 from pr_agent.algo.comment_identity import as_review_text
+from pr_agent.algo.fuzzy_dedup import findings_fuzzy_match
 from pr_agent.algo.output_models import parse_failure_modes
 from pr_agent.algo.utils import is_value_no
 from pr_agent.log import get_logger
@@ -44,7 +45,8 @@ _TRAILING_NUMBER_RE = re.compile(r"(?<!\d)(\d+)\D*$")
 
 def merge_review_chunks(chunk_outputs: list[dict],
                         related_tickets: list[Any] | None = None,
-                        max_findings: int | None = None) -> dict:
+                        max_findings: int | None = None,
+                        fuzzy_key_issues: bool = False) -> dict:
     """Reduce the parsed review of every chunk to a single `{'review': {...}}` dict.
 
     `related_tickets` is the ticket list the prompt was built from. It gives every ticket
@@ -56,6 +58,14 @@ def merge_review_chunks(chunk_outputs: list[dict],
     larger; passing the limit cuts the merged list back to what a single-call review would
     publish. `all_key_issues` returns the list before this cut, for callers that must tell a cut
     finding from an absent one.
+
+    `fuzzy_key_issues` additionally collapses key issues that `_key_issue_identity`
+    keeps apart only because the model reworded them: the union keys on exact
+    (file, header, content), so the same defect reported by different ensemble
+    passes survives as duplicates. With the flag set, the merged list is filtered
+    through `fuzzy_dedup.findings_fuzzy_match` (same file, bounded line distance,
+    token-set similarity), keeping the first occurrence. Chunked reviews leave it
+    off; only the opt-in ensemble merge enables it.
     """
     reviews = [chunk["review"] for chunk in chunk_outputs
                if isinstance(chunk, dict) and isinstance(chunk.get("review"), dict)]
@@ -70,6 +80,8 @@ def merge_review_chunks(chunk_outputs: list[dict],
                 review.get("ticket_compliance_check"), list):
             review["ticket_compliance_check"] = _merge_ticket_compliance(
                 [review["ticket_compliance_check"]], ticket_index)
+        if fuzzy_key_issues:
+            _dedup_key_issues_fuzzy(review)
         _cap_key_issues(review, max_findings)
         return {"review": review}
 
@@ -93,8 +105,52 @@ def merge_review_chunks(chunk_outputs: list[dict],
             get_logger().warning(f"Failed to merge review field '{key}' across chunks, "
                                  f"keeping the first chunk's value, error: {e}")
             merged[key] = _first_non_empty(values)
+    if fuzzy_key_issues:
+        _dedup_key_issues_fuzzy(merged)
     _cap_key_issues(merged, max_findings)
     return {"review": merged}
+
+
+def _key_issue_fuzzy_text(issue: Any) -> str | None:
+    """Render a key issue's header+content for similarity scoring, or None."""
+    if not isinstance(issue, dict):
+        return None
+    parts = [as_review_text(issue.get("issue_header")),
+             as_review_text(issue.get("issue_content"))]
+    return "\n".join(part for part in parts if part) or None
+
+
+def _dedup_key_issues_fuzzy(review: dict) -> None:
+    """Drop key issues that fuzzy-match an earlier kept issue, in place.
+
+    `findings_fuzzy_match` gates on same file and a bounded line distance, so
+    only reworded restatements of the same defect collapse; distinct findings on
+    other files or far-apart lines survive. Non-dict or location-less entries
+    are kept: fuzzy matching needs a file and lines to compare.
+    """
+    issues = review.get("key_issues_to_review")
+    if not isinstance(issues, list) or len(issues) < 2:
+        return
+    kept: list[tuple[Any, str | None]] = []
+    for issue in issues:
+        body = _key_issue_fuzzy_text(issue)
+        if isinstance(issue, dict) and body is not None:
+            duplicate = any(
+                isinstance(other, dict) and other_body is not None
+                and findings_fuzzy_match(
+                    issue.get("relevant_file"), issue.get("start_line"),
+                    issue.get("end_line"), body,
+                    other.get("relevant_file"), other.get("start_line"),
+                    other.get("end_line"), other_body)
+                for other, other_body in kept)
+            if duplicate:
+                get_logger().info(
+                    "Ensemble merge dropped a fuzzy-duplicate key issue",
+                    artifact={"file": issue.get("relevant_file"),
+                              "header": issue.get("issue_header")})
+                continue
+        kept.append((issue, body))
+    review["key_issues_to_review"] = [issue for issue, _ in kept]
 
 
 def _cap_key_issues(review: dict, max_findings: int | None) -> None:

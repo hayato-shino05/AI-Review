@@ -1,0 +1,49 @@
+{
+  "suite": "ai-review-structure-verifier",
+  "description": "pr_agent/algo/finding_verifier.py must keep the generate->verify contract at the type/settings level: StrEnum verdicts with UNPARSED fail-open, verdict alias normalization, [pr_reviewer] setting keys, wall-clock deadline across batches, and per-batch fail-open stats.",
+  "layer": "structural",
+  "owner": "ai-review-maintainer",
+  "lastReviewedAt": "2026-11-30",
+  "targets": {
+    "files": ["pr_agent/algo/finding_verifier.py"]
+  },
+  "invariants": [
+    {
+      "id": "verifier_finding_verdict_enum",
+      "type": "regex_match",
+      "pattern": "class FindingVerdict\\(StrEnum\\)",
+      "description": "FindingVerdict StrEnum exists (typed verdict contract)"
+    },
+    {
+      "id": "verifier_unparsed_fail_open",
+      "type": "regex_match",
+      "pattern": "UNPARSED",
+      "description": "UNPARSED verdict exists so unparseable model output keeps findings (fail-open)"
+    },
+    {
+      "id": "verifier_alias_normalization",
+      "type": "regex_match",
+      "pattern": "_VERDICT_ALIASES",
+      "description": "Verdict alias normalization table exists for tolerant model output"
+    },
+    {
+      "id": "verifier_settings_keys",
+      "type": "regex_match",
+      "pattern": "finding_verification_enabled|finding_verification_batch_size|finding_verification_timeout_seconds|finding_verification_total_timeout_seconds",
+      "description": "[pr_reviewer] settings keys for the verifier are declared"
+    },
+    {
+      "id": "verifier_total_timeout_deadline",
+      "type": "regex_match",
+      "pattern": "DEFAULT_TOTAL_TIMEOUT_SECONDS",
+      "description": "Wall-clock deadline across all verification batches exists"
+    },
+    {
+      "id": "verifier_batch_failures_stat",
+      "type": "regex_match",
+      "pattern": "batch_failures",
+      "description": "Per-batch failure accounting exists (partial batches stay fail-open)"
+    }
+  ],
+  "canary": "evals-canary-81a4ab9f06e727bd"
+}

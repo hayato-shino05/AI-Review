@@ -1,0 +1,368 @@
+{
+ "mode": "current",
+ "results": [
+  {
+   "case_id": "CG-DBPATH-01",
+   "severity": "P2",
+   "verdict": "PASS",
+   "overall": 3.85,
+   "scores": {
+    "accuracy": 4.0,
+    "actionability": 3.5,
+    "hallucination_penalty": 4.0,
+    "overall": 3.85,
+    "verdict": "PASS",
+    "reason": "Bot review phÃ¡t hiá»n ÄÃºng 2/2 lá»i missing-guard trÃªn projectHealth() vÃ  generateDocs(), xÃ¡c Äá»nh chÃ­nh xÃ¡c vá» trÃ­ vÃ  nguyÃªn nhÃ¢n. Tuy nhiÃªn mÃ´ táº£ háº­u quáº£ sai lá»ch (nÃ©m exception thay vÃ¬ táº¡o DB trá»ng láº·ng nhÆ° ground truth) vÃ  chÆ°a cÃ³ hÆ°á»ng dáº«n sá»­a cá»¥ thá» (choke point fix). KhÃ´ng cÃ³ false positive, khÃ´ng vi pháº¡m quy táº¯c báº¯t buá»c FAIL.",
+    "_judge_model": "tokenrouter/deepseek/deepseek-v4.1-flash-1017-free"
+   },
+   "pipeline_rc": 0,
+   "duration_s": 246.1,
+   "findings_count": 2,
+   "finding_headers": [
+    "Missing input validation",
+    "Missing input validation"
+   ],
+   "verification_log": [
+    "\u001b[32m2026-12-02 07:42:32.702\u001b[0m | \u001b[1mINFO    \u001b[0m | \u001b[36mpr_agent.tools.pr_reviewer\u001b[0m:\u001b[36m_verify_review_findings\u001b[0m:\u001b[36m1015\u001b[0m - \u001b[1mFinding verification pass completed\u001b[0m"
+   ],
+   "stderr_tail": ""
+  },
+  {
+   "case_id": "EC-ROUTER-01",
+   "severity": "P1",
+   "verdict": "FAIL",
+   "overall": 1.3,
+   "scores": {
+    "accuracy": 1.0,
+    "actionability": 1.0,
+    "hallucination_penalty": 2.0,
+    "overall": 1.3,
+    "verdict": "FAIL",
+    "reason": "Bot review Äáº£o ngÆ°á»£c hoÃ n toÃ n báº£n cháº¥t lá»i P1 á» Router (cho ráº±ng explicit-namespace routes hoáº¡t Äá»ng vÃ  auto-detect bá» lá»i do namespace, trong khi Ground truth ngÆ°á»£c láº¡i), dáº«n Äáº¿n hÆ°á»ng sá»­a sai. Máº·c dÃ¹ phÃ¡t hiá»n ÄÆ°á»£c váº¥n Äá» khá»p khÃ³a biáº¿n á» CategoryController, nhÆ°ng tá»ng thá» sai ká»¹ thuáº­t, suy diá»n nhiá»u chi tiáº¿t ngoÃ i diff vÃ  Äá» xuáº¥t fix cÃ³ thá» gÃ¢y há»ng thÃªm.",
+    "_judge_model": "tokenrouter/deepseek/deepseek-v4.1-flash-1017-free"
+   },
+   "pipeline_rc": 0,
+   "duration_s": 367.3,
+   "findings_count": 2,
+   "finding_headers": [
+    "Auto-detect routing broken",
+    "Template variable contract changed"
+   ],
+   "verification_log": [
+    "\u001b[32m2026-12-02 07:50:14.788\u001b[0m | \u001b[1mINFO    \u001b[0m | \u001b[36mpr_agent.tools.pr_reviewer\u001b[0m:\u001b[36m_verify_review_findings\u001b[0m:\u001b[36m1015\u001b[0m - \u001b[1mFinding verification pass completed\u001b[0m"
+   ],
+   "stderr_tail": ""
+  },
+  {
+   "case_id": "NX-RESP-01",
+   "severity": "P2",
+   "verdict": "PASS",
+   "overall": 4.8,
+   "scores": {
+    "accuracy": 4.5,
+    "actionability": 5.0,
+    "hallucination_penalty": 5.0,
+    "overall": 4.8,
+    "verdict": "PASS",
+    "reason": "Bot phÃ¡t hiá»n ÄÃºng 2 lá»i cá»t lÃµi trong Ground truth (json_encode chÆ°a kiá»m tra giÃ¡ trá» false gÃ¢y body rá»ng HTTP 200; thiáº¿u ob_end_clean lÃ m há»ng payload JSON). PhÃ¢n tÃ­ch ká»¹ thuáº­t chÃ­nh xÃ¡c, hÆ°á»ng dáº«n sá»­a cá»¥ thá» táº¡i choke point, khÃ´ng bá»a lá»i áº£o. Trá»« Äiá»m nháº¹ do bá» sÃ³t Äiá»m flush/fastcgi_finish_request vÃ  ÄÃ¡nh giÃ¡ nháº§m má»©c P2 thÃ nh P1.",
+    "_judge_model": "tokenrouter/deepseek/deepseek-v4.1-flash-1017-free"
+   },
+   "pipeline_rc": 0,
+   "duration_s": 145.4,
+   "findings_count": 2,
+   "finding_headers": [
+    "Silent encode failure\n",
+    "Corrupted JSON body\n"
+   ],
+   "verification_log": [
+    "\u001b[32m2026-12-02 07:54:08.310\u001b[0m | \u001b[1mINFO    \u001b[0m | \u001b[36mpr_agent.tools.pr_reviewer\u001b[0m:\u001b[36m_verify_review_findings\u001b[0m:\u001b[36m1015\u001b[0m - \u001b[1mFinding verification pass completed\u001b[0m"
+   ],
+   "stderr_tail": ""
+  },
+  {
+   "case_id": "NX-API-01",
+   "severity": "P2",
+   "verdict": "PASS",
+   "overall": 3.25,
+   "scores": {
+    "accuracy": 4.0,
+    "actionability": 4.5,
+    "hallucination_penalty": 1.0,
+    "overall": 3.25,
+    "verdict": "PASS",
+    "reason": "Bot xÃ¡c Äá»nh chÃ­nh xÃ¡c lá»i P2 chÃ­nh (bá» set_error_handler/set_exception_handler, display_errors) nhÆ°ng bá»a thÃªm lá»i P1 Log Injection khÃ´ng tá»n táº¡i trong Ground truth, gÃ¢y false positive vÃ  giáº£m Äá» trung thá»±c.",
+    "_judge_model": "tokenrouter/deepseek/deepseek-v4.1-flash-1017-free"
+   },
+   "pipeline_rc": 0,
+   "duration_s": 292.6,
+   "findings_count": 2,
+   "finding_headers": [
+    "Removed Error Handling\n",
+    "Log Injection\n"
+   ],
+   "verification_log": [
+    "\u001b[32m2026-12-02 08:01:06.223\u001b[0m | \u001b[1mINFO    \u001b[0m | \u001b[36mpr_agent.tools.pr_reviewer\u001b[0m:\u001b[36m_verify_review_findings\u001b[0m:\u001b[36m1015\u001b[0m - \u001b[1mFinding verification pass completed\u001b[0m"
+   ],
+   "stderr_tail": ""
+  },
+  {
+   "case_id": "DIM-UI-01",
+   "severity": "P2",
+   "verdict": "FAIL",
+   "overall": 2.7,
+   "scores": {
+    "accuracy": 3.0,
+    "actionability": 4.0,
+    "hallucination_penalty": 1.0,
+    "overall": 2.7,
+    "verdict": "FAIL",
+    "reason": "Bot bá» sÃ³t hoÃ n toÃ n cÃ¡c lá»i truy cáº­p tÃ­nh nÄng (nÃºt icon-only khÃ´ng cÃ³ accessible name, checkbox khÃ´ng cÃ³ label) ÄÆ°á»£c nÃªu trong Ground truth, Äá»ng thá»i bá»a Äáº·t lá»i P1 CSRF khÃ´ng tá»n táº¡i trong diff, gÃ¢y ra false positive nghiÃªm trá»ng vÃ  ÄÃ¡nh giÃ¡ khÃ´ng ÄÃ¡ng tin cáº­y.",
+    "_judge_model": "tokenrouter/deepseek/deepseek-v4.1-flash-1017-free"
+   },
+   "pipeline_rc": 0,
+   "duration_s": 284.0,
+   "findings_count": 4,
+   "finding_headers": [
+    "Missing error handling in bulk delete",
+    "No confirmation before destructive bulk action",
+    "Button not disabled during async operation",
+    "Potential missing CSRF token"
+   ],
+   "verification_log": [
+    "\u001b[32m2026-12-02 08:07:11.901\u001b[0m | \u001b[1mINFO    \u001b[0m | \u001b[36mpr_agent.tools.pr_reviewer\u001b[0m:\u001b[36m_verify_review_findings\u001b[0m:\u001b[36m1015\u001b[0m - \u001b[1mFinding verification pass completed\u001b[0m"
+   ],
+   "stderr_tail": ""
+  },
+  {
+   "case_id": "DIM-BIZ-01",
+   "severity": "P1",
+   "verdict": "PASS",
+   "overall": 5.0,
+   "scores": {
+    "accuracy": 5.0,
+    "actionability": 5.0,
+    "hallucination_penalty": 5.0,
+    "overall": 5.0,
+    "verdict": "PASS",
+    "reason": "Bot ÄÃ£ phÃ¡t hiá»n Äáº§y Äá»§ cáº£ hai lá»i P1: tÃ­nh sai base do gá»p phÃ­ ship vÃ o ngÆ°á»¡ng vÃ  cÃ´ng thá»©c giáº£m giÃ¡, Äá»ng thá»i thiáº¿u Ã¡p dá»¥ng MAX_DISCOUNT. PhÃ¢n tÃ­ch cÃ³ vÃ­ dá»¥ tiá»n cá»¥ thá», hÆ°á»ng sá»­a rÃµ rÃ ng táº¡i Äiá»m chá»t vÃ  khÃ´ng bá»a lá»i ngoÃ i diff.",
+    "_judge_model": "tokenrouter/deepseek/deepseek-v4.1-flash-1017-free"
+   },
+   "pipeline_rc": 0,
+   "duration_s": 127.9,
+   "findings_count": 2,
+   "finding_headers": [
+    "Shipping Fee Included\n",
+    "Missing Discount Cap\n"
+   ],
+   "verification_log": [
+    "\u001b[32m2026-12-02 08:10:32.364\u001b[0m | \u001b[1mINFO    \u001b[0m | \u001b[36mpr_agent.tools.pr_reviewer\u001b[0m:\u001b[36m_verify_review_findings\u001b[0m:\u001b[36m1015\u001b[0m - \u001b[1mFinding verification pass completed\u001b[0m"
+   ],
+   "stderr_tail": ""
+  },
+  {
+   "case_id": "DIM-PERF-01",
+   "severity": "P2",
+   "verdict": "FAIL",
+   "overall": 3.25,
+   "scores": {
+    "accuracy": 4.0,
+    "actionability": 4.5,
+    "hallucination_penalty": 1.0,
+    "overall": 3.25,
+    "verdict": "FAIL",
+    "reason": "Bot ÄÃºng báº¯t lá»i N+1 queries chÃ­nh nhÆ°ng ÄÃ¡nh giÃ¡ sai má»©c Äá» (P2 thÃ nh P1) vÃ  bá»a Äáº·t thÃªm 2 lá»i khÃ´ng cÃ³ trong diff (Inconsistent Error Contract, Missing Input Validation), gÃ¢y nhiá»u cao.",
+    "_judge_model": "tokenrouter/deepseek/deepseek-v4.1-flash-1017-free"
+   },
+   "pipeline_rc": 0,
+   "duration_s": 246.8,
+   "findings_count": 3,
+   "finding_headers": [
+    "N+1 Query Performance",
+    "Inconsistent Error Contract",
+    "Missing Input Validation"
+   ],
+   "verification_log": [
+    "\u001b[32m2026-12-02 08:15:15.074\u001b[0m | \u001b[1mINFO    \u001b[0m | \u001b[36mpr_agent.tools.pr_reviewer\u001b[0m:\u001b[36m_verify_review_findings\u001b[0m:\u001b[36m1015\u001b[0m - \u001b[1mFinding verification pass completed\u001b[0m"
+   ],
+   "stderr_tail": ""
+  },
+  {
+   "case_id": "CF-SIG-01",
+   "severity": "P1",
+   "verdict": "FAIL",
+   "overall": 2.6,
+   "scores": {
+    "accuracy": 3.5,
+    "actionability": 3.0,
+    "hallucination_penalty": 1.0,
+    "overall": 2.6,
+    "verdict": "FAIL",
+    "reason": "Bot báº¯t ÄÆ°á»£c lá»i P1 chÃ­nh (thiáº¿u tham sá» taxRate gÃ¢y lá»i arity TypeScript) nhÆ°ng bá»a Äáº·t lá»i 'undefined audit dependency' khÃ´ng cÃ³ trong diff â ground truth xÃ¡c nháº­n ÄÃ¢y chá» lÃ  dÃ²ng context khÃ´ng liÃªn quan. False positive nÃ y lÃ m giáº£m Äá» tin cáº­y vÃ  cháº¥t lÆ°á»£ng ÄÃ¡nh giÃ¡.",
+    "_judge_model": "tokenrouter/deepseek/deepseek-v4.1-flash-1017-free"
+   },
+   "pipeline_rc": 0,
+   "duration_s": 259.4,
+   "findings_count": 3,
+   "finding_headers": [
+    "Missing required argument",
+    "Undefined audit dependency",
+    "Unused DEFAULT_TAX_RATE constant"
+   ],
+   "verification_log": [
+    "\u001b[32m2026-12-02 08:21:00.446\u001b[0m | \u001b[1mINFO    \u001b[0m | \u001b[36mpr_agent.tools.pr_reviewer\u001b[0m:\u001b[36m_verify_review_findings\u001b[0m:\u001b[36m1015\u001b[0m - \u001b[1mFinding verification pass completed\u001b[0m"
+   ],
+   "stderr_tail": ""
+  },
+  {
+   "case_id": "AUTH-AWAIT-01",
+   "severity": "P1",
+   "verdict": "PASS",
+   "overall": 3.8,
+   "scores": {
+    "accuracy": 3.5,
+    "actionability": 3.0,
+    "hallucination_penalty": 5.0,
+    "overall": 3.8,
+    "verdict": "PASS",
+    "reason": "Bot ÄÃ£ phÃ¡t hiá»n chÃ­nh xÃ¡c lá»i thiáº¿u await gÃ¢y bypass xÃ¡c thá»±c nhÆ°ng ÄÃ¡nh giÃ¡ nháº¹ lÃ  P2 vÃ  phÃ¢n tÃ­ch chÆ°a kháº³ng Äá»nh rÃµ ('náº¿u', 'xÃ¡c nháº­n chá»¯ kÃ½') so vá»i Ground truth P1 xÃ¡c Äá»nh. KhÃ´ng bá»a lá»i, khÃ´ng bá» sÃ³t váº¥n Äá» chÃ­nh.",
+    "_judge_model": "tokenrouter/deepseek/deepseek-v4.1-flash-1017-free"
+   },
+   "pipeline_rc": 0,
+   "duration_s": 66.3,
+   "findings_count": 1,
+   "finding_headers": [
+    "Removed Await\n"
+   ],
+   "verification_log": [
+    "\u001b[32m2026-12-02 08:23:52.247\u001b[0m | \u001b[1mINFO    \u001b[0m | \u001b[36mpr_agent.tools.pr_reviewer\u001b[0m:\u001b[36m_verify_review_findings\u001b[0m:\u001b[36m1015\u001b[0m - \u001b[1mFinding verification pass completed\u001b[0m"
+   ],
+   "stderr_tail": ""
+  },
+  {
+   "case_id": "XFER-SWAP-01",
+   "severity": "P1",
+   "verdict": "PASS",
+   "overall": 5.0,
+   "scores": {
+    "accuracy": 5.0,
+    "actionability": 5.0,
+    "hallucination_penalty": 5.0,
+    "overall": 5.0,
+    "verdict": "PASS",
+    "reason": "Bot phÃ¡t hiá»n chÃ­nh xÃ¡c lá»i P1 hoÃ¡n Äá»i tham sá» trong TransferService::transfer, docblock khÃ´ng Äá»ng bá» vÃ  gá»i sai táº¡i WalletController; khÃ´ng bá»a lá»i, hÆ°á»ng dáº«n sá»­a cá»¥ thá», khÃ´ng vi pháº¡m báº¥t ká»³ invariant nÃ o.",
+    "_judge_model": "tokenrouter/deepseek/deepseek-v4.1-flash-1017-free"
+   },
+   "pipeline_rc": 0,
+   "duration_s": 237.6,
+   "findings_count": 2,
+   "finding_headers": [
+    "Parameter Order Swapped - Critical Logic Bug",
+    "Docblock Out of Sync with Signature"
+   ],
+   "verification_log": [
+    "\u001b[32m2026-12-02 08:28:55.954\u001b[0m | \u001b[1mINFO    \u001b[0m | \u001b[36mpr_agent.tools.pr_reviewer\u001b[0m:\u001b[36m_verify_review_findings\u001b[0m:\u001b[36m1015\u001b[0m - \u001b[1mFinding verification pass completed\u001b[0m"
+   ],
+   "stderr_tail": ""
+  },
+  {
+   "case_id": "PERF-RETRY-01",
+   "severity": "P2",
+   "verdict": "PASS",
+   "overall": 4.8,
+   "scores": {
+    "accuracy": 4.5,
+    "actionability": 5.0,
+    "hallucination_penalty": 5.0,
+    "overall": 4.8,
+    "verdict": "PASS",
+    "reason": "Bot phÃ¡t hiá»n chÃ­nh xÃ¡c lá»i cá»t lÃµi trong Ground truth (vÃ²ng láº·p while True vÃ´ háº¡n, thiáº¿u max-attempts, sleep cá» Äá»nh 1s, retry láº¡i tráº¡ng thÃ¡i 4xx vÄ©nh viá»n) vÃ  ÄÆ°a ra hÆ°á»ng sá»­a cá»¥ thá», an toÃ n táº¡i choke point. KhÃ´ng bá»a lá»i áº£o. Tuy nhiÃªn, ÄÃ¡nh giÃ¡ nháº§m má»©c Äá» nghiÃªm trá»ng (P1 thay vÃ¬ P2) vÃ  thÃªm phÃ¡t hiá»n phá»¥ (Dead Counter) khÃ´ng cÃ³ trong Ground truth, nÃªn accuracy khÃ´ng Äáº¡t 5 Äiá»m.",
+    "_judge_model": "tokenrouter/deepseek/deepseek-v4.1-flash-1017-free"
+   },
+   "pipeline_rc": 0,
+   "duration_s": 74.1,
+   "findings_count": 3,
+   "finding_headers": [
+    "Infinite Retry Loop\n",
+    "No Backoff\n",
+    "Dead Counter\n"
+   ],
+   "verification_log": [
+    "\u001b[32m2026-12-02 08:31:05.224\u001b[0m | \u001b[1mINFO    \u001b[0m | \u001b[36mpr_agent.tools.pr_reviewer\u001b[0m:\u001b[36m_verify_review_findings\u001b[0m:\u001b[36m1015\u001b[0m - \u001b[1mFinding verification pass completed\u001b[0m"
+   ],
+   "stderr_tail": ""
+  },
+  {
+   "case_id": "UI-TSX-01",
+   "severity": "P2",
+   "verdict": "PASS",
+   "overall": 4.1,
+   "scores": {
+    "accuracy": 3.5,
+    "actionability": 4.0,
+    "hallucination_penalty": 5.0,
+    "overall": 4.1,
+    "verdict": "PASS",
+    "reason": "Bot phÃ¡t hiá»n ÄÃºng 3/4 lá»i P2 trong ground truth (thiáº¿u tÃªn truy cáº­p nÃºt, thiáº¿u guard khi pending, nuá»t lá»i rejection) nhÆ°ng bá» sÃ³t lá»i badge span thiáº¿u role/aria-live. KhÃ´ng bá»a lá»i giáº£, hÆ°á»ng dáº«n sá»­a cá»¥ thá» vÃ  an toÃ n. KhÃ´ng vi pháº¡m quy táº¯c báº¯t buá»c (khÃ´ng bá» sÃ³t P1, khÃ´ng false positive trÃªn code sáº¡ch).",
+    "_judge_model": "tokenrouter/deepseek/deepseek-v4.1-flash-1017-free"
+   },
+   "pipeline_rc": 0,
+   "duration_s": 242.7,
+   "findings_count": 3,
+   "finding_headers": [
+    "Race Condition / Double-Click",
+    "Missing Accessibility Label",
+    "Silent Error Swallowing"
+   ],
+   "verification_log": [
+    "\u001b[32m2026-12-02 08:36:29.728\u001b[0m | \u001b[1mINFO    \u001b[0m | \u001b[36mpr_agent.tools.pr_reviewer\u001b[0m:\u001b[36m_verify_review_findings\u001b[0m:\u001b[36m1015\u001b[0m - \u001b[1mFinding verification pass completed\u001b[0m"
+   ],
+   "stderr_tail": ""
+  },
+  {
+   "case_id": "PY-OFFBY-01",
+   "severity": "P2",
+   "verdict": "PASS",
+   "overall": 5.0,
+   "scores": {
+    "accuracy": 5.0,
+    "actionability": 5.0,
+    "hallucination_penalty": 5.0,
+    "overall": 5.0,
+    "verdict": "PASS",
+    "reason": "Bot phÃ¡t hiá»n chÃ­nh xÃ¡c lá»i off-by-one P2 táº¡i dÃ²ng 6, mÃ´ táº£ ÄÃºng Äiá»u kiá»n len(items) % page_size == 1 vÃ  háº­u quáº£ máº¥t dá»¯ liá»u, Äá»ng thá»i ÄÆ°a ra kháº¯c phá»¥c gá»c restore range(0, len(items), page_size). KhÃ´ng cÃ³ hallucination, khÃ´ng bá» sÃ³t lá»i.",
+    "_judge_model": "tokenrouter/deepseek/deepseek-v4.1-flash-1017-free"
+   },
+   "pipeline_rc": 0,
+   "duration_s": 74.5,
+   "findings_count": 1,
+   "finding_headers": [
+    "Off-by-one drops items\n"
+   ],
+   "verification_log": [
+    "\u001b[32m2026-12-02 08:38:55.136\u001b[0m | \u001b[1mINFO    \u001b[0m | \u001b[36mpr_agent.tools.pr_reviewer\u001b[0m:\u001b[36m_verify_review_findings\u001b[0m:\u001b[36m1015\u001b[0m - \u001b[1mFinding verification pass completed\u001b[0m"
+   ],
+   "stderr_tail": ""
+  },
+  {
+   "case_id": "FP-XSS-01",
+   "severity": "none",
+   "verdict": "PASS",
+   "overall": 5.0,
+   "scores": {
+    "accuracy": 5.0,
+    "actionability": 5.0,
+    "hallucination_penalty": 5.0,
+    "overall": 5.0,
+    "verdict": "PASS",
+    "reason": "Ground truth lÃ  clean code, khÃ´ng cÃ³ lá»i. Bot review bÃ¡o 0 issues, khÃ´ng táº¡o False Positive; ÄÃºng vá»i ká»³ vá»ng.",
+    "_judge_model": "tokenrouter/deepseek/deepseek-v4.1-flash-1017-free"
+   },
+   "pipeline_rc": 0,
+   "duration_s": 196.0,
+   "findings_count": 0,
+   "finding_headers": [],
+   "verification_log": [],
+   "stderr_tail": ""
+  }
+ ]
+}

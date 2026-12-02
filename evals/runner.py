@@ -44,13 +44,15 @@ except ImportError:  # cho phép chạy trực tiếp: python3 evals/runner.py
 
 BASE_DIR = Path(__file__).resolve().parent
 REPO_ROOT = BASE_DIR.parent
-CORPUS_PATH = BASE_DIR / "corpus" / "review_cases.json"
+DEFAULT_CORPUS_PATH = BASE_DIR / "corpus" / "review_cases.json"
 HISTORY_DIR = BASE_DIR / "history"
 PR_AGENT_CLI = REPO_ROOT / "pr_agent" / "cli.py"
 
 # Một case = 1 lần review thật (1+ LLM call). Timeout đủ rộng cho fallback chain
 # trong .secrets.toml [config].fallback_models khi gateway rate-limit.
-CASE_TIMEOUT_SECONDS = 480
+# Ensemble runs (SHINO_REVIEW_PASSES>1) make N sequential LLM calls inside one
+# case, so the per-case timeout must scale; override via env when retesting.
+CASE_TIMEOUT_SECONDS = int(os.environ.get("EVAL_CASE_TIMEOUT_SECONDS", "480"))
 
 RECALL_THRESHOLD = 0.90
 FP_THRESHOLD = 0
@@ -62,8 +64,8 @@ _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 _LOG_LINE_RE = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d+ \|")
 
 
-def _load_cases() -> list[dict]:
-    with open(CORPUS_PATH, "r", encoding="utf-8") as fh:
+def _load_cases(corpus_path: Path = DEFAULT_CORPUS_PATH) -> list[dict]:
+    with open(corpus_path, "r", encoding="utf-8") as fh:
         return json.load(fh)["cases"]
 
 
@@ -270,8 +272,9 @@ def run_all(
     dry_run: bool = False,
     no_llm: bool = False,
     only_cases: list[str] | None = None,
+    corpus_path: Path = DEFAULT_CORPUS_PATH,
 ) -> dict:
-    cases = _load_cases()
+    cases = _load_cases(corpus_path)
     if only_cases:
         wanted = set(only_cases)
         cases = [c for c in cases if c["id"] in wanted]
@@ -422,8 +425,14 @@ def main() -> None:
         dest="cases",
         help="Chỉ chạy case theo id (có thể lặp lại), ví dụ: --case PY-TIMEOUT-01",
     )
+    parser.add_argument(
+        "--corpus",
+        type=Path,
+        default=DEFAULT_CORPUS_PATH,
+        help="Đường dẫn file corpus JSON (mặc định evals/corpus/review_cases.json)",
+    )
     args = parser.parse_args()
-    run_all(dry_run=args.dry_run, no_llm=args.no_llm, only_cases=args.cases)
+    run_all(dry_run=args.dry_run, no_llm=args.no_llm, only_cases=args.cases, corpus_path=args.corpus)
 
 
 if __name__ == "__main__":

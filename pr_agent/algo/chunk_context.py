@@ -14,7 +14,9 @@ Both are pure stdlib and side-effect free.
 
 from __future__ import annotations
 
+import hashlib
 import posixpath
+import random
 import re
 from typing import Any, Iterable, Mapping
 
@@ -454,3 +456,52 @@ def semantic_file_order(files: Iterable[Any]) -> list[Any]:
     for component in components:
         ordered.extend(items[i] for i in sorted(component))
     return ordered
+
+
+# ---------------------------------------------------------------------------
+# Deterministic diff-order permutation (SHINO_REVIEW_PASSES ensemble)
+# ---------------------------------------------------------------------------
+
+_FILE_SECTION_RE = re.compile(r"(?=^## File: ')", re.MULTILINE)
+_HUNK_HEADER_RE = re.compile(r"(?m)^@@ ")
+
+
+def permute_diff_order(diff: str, pass_index: int = 0) -> str:
+    """Return ``diff`` with ``## File:`` sections and ``@@`` hunks reordered.
+
+    Opt-in ensemble support: presenting the same change in a different order
+    gives the model a different attention context, so N seeded passes can be
+    merged for recall. The permutation is a pure function of the diff text and
+    ``pass_index``, so a given pass always produces the same ordering. Only the
+    presentation order changes - every section and hunk keeps its content and
+    absolute line numbers, so the result stays a valid review prompt.
+    """
+    if not diff:
+        return diff
+    seed = int.from_bytes(
+        hashlib.sha256(f"{pass_index}:{diff}".encode("utf-8")).digest()[:8], "big"
+    )
+    rng = random.Random(seed)
+
+    sections = _FILE_SECTION_RE.split(diff)
+    preamble = [s for s in sections if not s.startswith("## File: '")]
+    file_sections = [s for s in sections if s.startswith("## File: '")]
+
+    permuted_sections = []
+    for section in file_sections:
+        hunk_starts = [m.start() for m in _HUNK_HEADER_RE.finditer(section)]
+        if len(hunk_starts) < 2:
+            permuted_sections.append(section)
+            continue
+        head = section[: hunk_starts[0]]
+        hunks = [
+            section[start : hunk_starts[i + 1] if i + 1 < len(hunk_starts) else len(section)]
+            for i, start in enumerate(hunk_starts)
+        ]
+        order = list(range(len(hunks)))
+        rng.shuffle(order)
+        permuted_sections.append(head + "".join(hunks[i] for i in order))
+
+    file_order = list(range(len(permuted_sections)))
+    rng.shuffle(file_order)
+    return "".join(preamble) + "".join(permuted_sections[i] for i in file_order)
