@@ -112,5 +112,5 @@ Evidence: Cubic tìm 4 repo-context P0/P1 mà reviewer miss (missing `Reservatio
 - [ ] **P3.1 Repo knowledge index**: tận dụng `.gitnexus` có sẵn trên library-management (14k symbols) — `algo/repo_context.py` query context/impact cho diff files → inject vào prompt. Fallback: tree-sitter symbol index + ripgrep existence check.
 - [ ] **P3.2 Deterministic existence verification**: pre-review check identifiers trong diff vs repo index (missing file/symbol/column → auto-finding P1); post-review verify claims "X undefined/missing" trước khi publish. Rẻ, không tốn token.
 - [ ] **P3.3 Crossfile context vào webhook path**: `SHINO_CROSSFILE_CONTEXT` env-only → per-repo settings; verify `SHINO_CROSSFILE_REPO` resolution trên webhook server.
-- [ ] **P3.4 Corpus case**: thêm case PR tham chiếu model/column/route không tồn tại vào `review_cases_hard.json`.
+- [x] **P3.4 Corpus case**: thêm case PR tham chiếu model/column/route không tồn tại vào `review_cases_hard.json` (REPOCTX-01, fixture `evals/corpus/fixtures/repocontext-01.diff`). Còn đo recall trước/sau P3.1+P3.2.
 - [ ] **P3.5 Prod verify**: enable cho library-management → retrigger → so với Cubic baseline 4 bugs. Success: ≥3/4 bug classes, FP không tăng.

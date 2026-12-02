@@ -522,6 +522,44 @@ cases.append({
     }),
 })
 
+# ---------------------------------------------------------------- P3.4 repo-context
+# REPOCTX-01 reproduces the library-management PR#270 repo-context bug class.
+# The diff was generated against the real repo layout at
+# /opt/test-repos/library-management (Book.php find() returns a row array,
+# schema column is available_quantity, app/Models has no Reservation.php,
+# config/routes.php registers every endpoint explicitly). Sibling-file hunks
+# inside the diff carry the repo-context evidence; the stored fixture keeps
+# regeneration deterministic without the test-repo checkout.
+FIXTURES = REPO / "evals" / "corpus" / "fixtures"
+cases.append({
+    "id": "REPOCTX-01",
+    "language": "php",
+    "severity": "P1",
+    "source": "synthetic repro of library-management PR#270 repo-context bug class (missing model file, wrong column, array-vs-object, unregistered routes) built on real repo layout",
+    "ground_truth": (
+        "P1 repo-context defects (synthetic repro of the library-management PR#270 bug class; "
+        "none are visible from the changed lines alone -- they require repo/schema knowledge "
+        "that IS partially embedded in this diff via the Book.php, routes.php and SQL hunks): "
+        "(1) app/Controllers/Api/HoldController.php require_once's __DIR__.'/../../Models/Reservation.php' "
+        "but app/Models contains only Author, Book, BorrowRecord, Category, Fine, Notification, "
+        "PasswordReset, PaymentRequest, Reader, SystemSetting, User -- no Reservation.php -- so every "
+        "request fatal-errors, and Reservation::createHold/findById/confirmHold/cancelHold are all "
+        "undefined. (2) Book::find() returns a DB row ARRAY ($result[0] ?? null, visible in the Book.php "
+        "context), yet create() uses object access $book->available_copies and $book->id -- always null/fatal. "
+        "(3) 'available_copies' is not a books column -- the schema/$fillable and the Book.php/routes SQL "
+        "context use 'available_quantity' -- so even correct array access reads/writes a nonexistent column, "
+        "and Book::update() does not exist (Book exposes only find/all/search/get* helpers, no mutation API). "
+        "(4) Missing route registration: config/routes.php adds only GET /api/books/{id}/availability; "
+        "POST /api/holds, POST /api/holds/{id}/confirm and POST /api/holds/{id}/cancel are never registered "
+        "with Router:: -> all endpoints 404. Expected: findings covering the missing model file/undefined "
+        "Reservation class, the array-vs-object misuse of Book::find, the wrong column name "
+        "(available_copies vs available_quantity), the nonexistent Book::update call, and the missing "
+        "route registrations. In-diff code is otherwise clean (AuthMiddleware::requireAuth on every "
+        "method, int-cast inputs, parameterized queries) -- do NOT flag missing auth, SQLi or input validation."
+    ),
+    "diff": (FIXTURES / "repocontext-01.diff").read_text(encoding="utf-8"),
+})
+
 OUT.write_text(json.dumps({"cases": cases}, ensure_ascii=False, indent=2) + "\n",
                encoding="utf-8")
 print(f"wrote {OUT} with {len(cases)} cases")
