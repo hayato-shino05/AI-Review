@@ -53,12 +53,12 @@ Baseline (evalfix, commit `12f43fa`): structural 9/9 suites PASS (50/50 checks),
 Từ research (Greptile/Cubic/Qodo/Anthropic/Meta/Google/Baz/Chinese ecosystem...), các hướng có evidence bên ngoài nhưng chưa test trên hệ thống mình. Chi tiết đầy đủ + evidence links: xem `Todo.md` T1-T9 và `research/`.
 
 ### Đã thử — INCONCLUSIVE/REFUTED (branches trong bảng dưới)
-- Multi-pass ensemble + permuted ordering (SWR-Bench +43% F1 claim) — INCONCLUSIVE, fuzzy dedup fixed, chờ hard-corpus retest.
-- Dimension-specialized review (business-logic/UI-UX/perf) — INCONCLUSIVE, retest pending.
-- Cross-file caller context cho verifier — proof-case PROVEN với verifier mạnh, corpus ON pending.
-- Diff-only reflector verifier (AACR-Bench style) — parity với verifier mạnh, chờ hard-corpus A/B.
+- Multi-pass ensemble + permuted ordering — **REFUTED** (2026-12-02): passes=3 recall 4/5→4/5, wall ×2.3. Fuzzy dedup fix merged, giữ opt-in.
+- Dimension-specialized review — **REFUTED default-on**: EC-ROUTER-01 regression 4.05→1.9, a11y vẫn miss. Giữ `review_dimensions_enabled=false` opt-in.
+- Cross-file caller context cho verifier — **INCONCLUSIVE + confound**: CF-SIG-01 flip PASS nhưng FP-XSS-01 regression do same-model verifier; rerun ultra-verifier đang chạy.
+- Diff-only reflector verifier — **không tốt hơn current**: corpus A/B recall ngang nhau, isolated FP-drop current 4/10 > reflector 3/10. Giữ `SHINO_VERIFIER_MODE=current`; verifier enable by default.
 - Confidence threshold sweep — INCONCLUSIVE; rubric anchors REFUTED.
-- Model sensitivity/inversion — INCONCLUSIVE.
+- Model sensitivity/inversion — INCONCLUSIVE; H1/H2 pending.
 - Structured reasoning JSON (Cubic) — **REFUTED** trên stack này.
 - Trivial triage (CodeRabbit) — opt-in, net-negative trên diff nhỏ.
 - Output discipline (Coval) — INCONCLUSIVE directional positive.
@@ -72,10 +72,8 @@ Từ research (Greptile/Cubic/Qodo/Anthropic/Meta/Google/Baz/Chinese ecosystem..
 
 ### Chưa thử — verification/precision
 - TREX-style runtime validation (Baz/Greptile); symbolic fix verification (Snyk).
-- Structured reasoning JSON per finding {reasoning,finding,confidence} (Cubic — FP -51%).
 - Semi-formal reasoning prompting (arXiv 2603.01896 — patch-equivalence 78→88%).
-- Per-finding confidence + "pre-existing issue" severity tier (Anthropic/Cubic/Baz).
-- Output discipline: max findings, changed-lines only, silence bias (Coval).
+- ~~Structured reasoning JSON~~ REFUTED; ~~per-finding confidence rubric~~ REFUTED (anchors collapse); ~~pre-existing tier~~ merged opt-in; ~~output discipline~~ INCONCLUSIVE.
 - Checklist-based auditable coverage (review-code.dev).
 
 ### Chưa thử — architecture/orchestration
@@ -90,9 +88,9 @@ Từ research (Greptile/Cubic/Qodo/Anthropic/Meta/Google/Baz/Chinese ecosystem..
 ### Chưa thử — product/UX
 - Logic-gap detection: PR promises vs code (Codacy); missing-test-for-critical-function.
 - Steps-of-reproduction + exportable agent prompt per finding (CodeAnt).
-- Learnings/memories loop (Semgrep/CodeRabbit/Augment/Kodus/Greptile).
+- ~~Learnings/memories loop~~ PROVEN+merged; cần eval acceptance-rate trên prod.
 - Ticket-aware validation: issue/PR acceptance criteria traceability (Qodo).
-- Diff restructuring: regroup edits by logic, dedup moves (Devin Review).
+- ~~Diff restructuring~~ INCONCLUSIVE; prompt-side "no pre-existing in MOVE-ONLY" là lever tiếp theo.
 - Review trong proprietary Git hosts (Tencent 工蜂 pattern — webhook→agent).
 
 ### Chưa thử — eval/flywheel
@@ -100,20 +98,27 @@ Từ research (Greptile/Cubic/Qodo/Anthropic/Meta/Google/Baz/Chinese ecosystem..
 - Benchmark-as-reward-signal closed loop (ContextCRBench +61.98%).
 - AACR-Bench annotation recipe cho corpus T1 (+285% latent-defect coverage).
 - Eval honesty: ReviewBench grounded-F1, label own PRs, dogfooding accept/reject flywheel.
-- Dual-model trivial-vs-complex triage (CodeRabbit — ~50% cost cut).
+- ~~Dual-model trivial triage~~ opt-in INCONCLUSIVE (net-negative trên diff nhỏ).
 
 ### Infra/ops cần trước (từ Todo T8)
-- Corpus mở rộng T1 — BLOCKER cho mọi recall claim.
-- Quyết định `.secrets.toml` CI-gate flags; upgrade `model_weak`; dọn worktrees; fix `PullRequestMimic.body` bug; verifier nondeterminism; PATH check cho static tools trong systemd.
+- ~~Corpus mở rộng T1~~ DONE (hard corpus 14 cases, P1 recall baseline 3/5).
+- ~~Quyết định `.secrets.toml` CI-gate flags~~ DONE (`require_merge_recommendation=false`); ~~`model_weak`~~ DONE (unset); ~~`PullRequestMimic.body`~~ DONE.
+- Còn: verify bandit/ruff trong systemd context; dọn worktrees; verifier nondeterminism (verify-2-lần cho findings quan trọng); H1/H2 model sensitivity retest.
+
+**Evidence mới từ wave-2**: same-model verifier blind spot là THẬT — FP-XSS-01 clean case lọt 2 hallucinated findings khi verifier=deepseek (cùng generator), trong khi ultra-verifier refute được. Nếu FP rate tăng trên prod → cân nhắc set `model_weak` về model khác family (opt-in).
 
 ---
 
-## Proof branches chưa merge (tham khảo, không vào plan tới khi retest)
+## Proof branches — trạng thái merge
 
 | Branch | Commit | Trạng thái |
 |---|---|---|
-| `proof/ensemble` | 9e874f7 | INCONCLUSIVE — chờ corpus T1 + fuzzy dedup fix |
-| `proof/dimensions` | bac9e6c | INCONCLUSIVE — chờ corpus T1 |
-| `proof/verifier` | 13db7c4 | REFUTED trên weak model — opt-in off |
-| `proof/crossfile` | 974cb6b | INCONCLUSIVE — cần verifier-model gate |
-| `proof/models` | fc662b4 | Chỉ artifacts eval — recommendation đã vào P0.4 |
+| `feat/re-ensemble` | e7d5a03 | **MERGED** — REFUTED recall gain, fuzzy dedup fix giữ lại |
+| `feat/re-dims` | 87cd5bd | **MERGED** — REFUTED default-on, flag opt-in off |
+| `feat/re-verifier` | d29de38 | **MERGED** — current mode default; reflector opt-in |
+| `feat/re-crossfile` | d81b13a | **MERGED** — INCONCLUSIVE, chờ ultra-verifier rerun |
+| `feat/discipline` | eec37b3 | Chưa merge — INCONCLUSIVE directional+ |
+| `feat/triage` | 2a96aab | Chưa merge — opt-in net-negative nhỏ |
+| `feat/diffstruct` | 8f7f262 | Chưa merge — INCONCLUSIVE leaning negative |
+| `feat/reasoning` | 2a4d438 | Chưa merge — REFUTED, opt-in off |
+| `feat/models` | fc662b4 | Chỉ artifacts eval — recommendation đã vào P0.4 |

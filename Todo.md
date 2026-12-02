@@ -7,28 +7,29 @@ Nguyên tắc: không promote lên PLAN.md cho tới khi có A/B proof trên cor
 - [x] Baseline đo được: **P1 recall 3/5** — misses thật: CF-SIG-01 (cross-file signature break), EC-ROUTER-01 (class_exists + view-contract), DIM-UI-01 (PHP a11y). `evals/runner.py --corpus` flag wired.
 - [ ] Outdated Rate metric (ByteDance) — chưa implement.
 
-## T2 — Ensemble multi-pass (feat/re-ensemble @ 076071a)
+## T2 — Ensemble multi-pass (feat/re-ensemble merged @ e7d5a03)
 - [x] Fuzzy dedup fix DONE: `merge_review_chunks` opt-in `fuzzy_key_issues` collapses reworded duplicates (unit-verified); chỉ ảnh hưởng ensemble path.
 - [x] `EVAL_CASE_TIMEOUT_SECONDS` env override added (ensemble N calls > 480s default).
-- [ ] Retest passes=3 trên hard corpus — BLOCKED bởi OpenRouter quota (reset 00:00 UTC 2026-12-02). Lệnh sẵn: `SHINO_REVIEW_PASSES=3 EVAL_CASE_TIMEOUT_SECONDS=1500 python evals/runner.py --dry-run --corpus evals/corpus/review_cases_hard.json --case <7 cases>`.
+- [x] **Retest DONE → REFUTED** (2026-12-02, hard corpus 7-case subset, verifier=deepseek): passes=3 recall 4/5→4/5 (0 gain), wall ×2.3 (27→63min), judge 4.14→4.38. Cùng misses EC-ROUTER-01 + DIM-UI-01. Không có lý do bật `SHINO_REVIEW_PASSES>1`.
 - [ ] Cost đã đo: ~2.5-3x LLM calls/review.
 
 ## T3 — Dimension review (feat/re-dims @ a362af6)
 - [x] Coverage gap ROOT CAUSE found: KHÔNG phải pipeline bug — `get_pr_diff` surface đầy đủ `wishlist.php`; model-level gap vì base instructions thiếu UI/UX/a11y taxonomy → dimensions flag đúng là fix.
 - [x] OFF-arm hard corpus: DIM-UI-01 FAIL 2.0 (a11y missed), DIM-BIZ-01 PASS 4.1, DIM-PERF-01 PASS 4.4, CF-SIG-01 PASS 5.0, EC-ROUTER-01 PASS 4.05, FP-XSS-01 PASS 5.0.
 - [x] ON-arm partial: DIM-BIZ-01 PASS 4.7 với dimension findings (`[BLOCKING] Spec Violation`/`Missing Cap`); CF-SIG-01 review bắt đúng seeded bug (judge unobtained); còn lại infra-blocked.
-- [ ] ON-arm hoàn chỉnh sau quota reset — lệnh: `PR_REVIEWER__REVIEW_DIMENSIONS_ENABLED=true python evals/runner.py --dry-run --corpus evals/corpus/review_cases_hard.json --case DIM-UI-01 --case DIM-PERF-01 --case EC-ROUTER-01 --case FP-XSS-01`.
+- [x] **ON-arm DONE → REFUTED default-on** (2026-12-02, feat/re-dims @ 87cd5bd): EC-ROUTER-01 regression PASS 4.05→FAIL 1.9 (missed P1 #2), DIM-UI-01 vẫn FAIL 2.3 (a11y seeds vẫn miss — dimensions không surface được), DIM-PERF-01 +0.3 noise, FP-XSS-01 clean. Không evidence giúp, có regression signal → giữ `review_dimensions_enabled=false` (opt-in).
 - [ ] ⚠️ Discovery: `settings_prod/.secrets.toml` load SAU root → override `ai_timeout`/`fallback_models` — edits vào root bị ignore cho các keys đó.
 
-## T4 — Cross-file context (feat/re-crossfile @ c00a24b)
+## T4 — Cross-file context (feat/re-crossfile merged @ c1c54dc)
 - [x] Proof case PROVEN với verifier mạnh: fuzzyMatch signature break → diff-only INSUFFICIENT_EVIDENCE vs crossfile CONFIRMED 0.95 cite đúng `query-slice.ts:124`.
-- [ ] Corpus ON run pending — `/tmp/crossfile-proof/on_rerun.py` sẵn sàng (per-case SHINO_CROSSFILE_REPO map), chạy sau quota reset. Chú ý: chỉ CG/EC/NX/DIM/CF-SIG cases exercise feature (hand-crafted cases → empty-repo fail-open).
+- [x] **Corpus ON run DONE → INCONCLUSIVE + confound** (2026-12-02, @ d81b13a): CF-SIG-01 flip FAIL 2.4→PASS 4.3 (nhưng symbols không có trong mapped repo → evidence có thể empty, flip có thể noise); DIM-UI-01 vẫn FAIL; EC-ROUTER-01 vẫn FAIL; **FP-XSS-01 regression PASS→FAIL 0.0** — 2 hallucinated findings lọt verifier deepseek. Confound: OFF-arm verifier=ultra, ON-arm verifier=deepseek (model_weak unset) → delta lẫn feature effect + verifier strength.
+- [ ] **Rerun ON-arm với model_weak=ultra trong worktree** để isolate — đang chạy (agent 6ee500ba). Key check: FP-XSS-01 phải về PASS, CF-SIG-01 giữ PASS không.
 - [ ] gpt-4o-mini test: crossfile KHÔNG fix được false-REFUTED khi verifier yếu → model strength là binding constraint (ủng hộ model_weak upgrade/unset).
 
-## T5 — Reflector verifier (feat/re-verifier @ 884d4d0)
+## T5 — Reflector verifier (feat/re-verifier merged @ d29de38)
 - [x] Với verifier MẠNH (nemotron-3-ultra): outcome parity chính xác — 15 findings (5 TP + 10 FP) keep/drop giống hệt current mode; TOCTOU P1 KHÔNG bị false-REFUTED → feared regression bị bác bỏ.
-- [ ] Hard-corpus A/B pending (quota) — rerun `tmp/ab_corpus.py current|reflector` sau reset trước khi quyết định default. Hiện opt-in `SHINO_VERIFIER_MODE=reflector`, default off.
-- [ ] Lưu ý: model_weak giờ unset → verifier dùng primary deepseek (khác ultra đã test) — retest nên dùng cùng config production.
+- [x] **Hard-corpus A/B DONE** (2026-12-02, verifier=deepseek = prod config, @ d29de38): P1 recall current 3/5 vs reflector 3/5 — deltas per-case là pipeline noise (generator regenerate mỗi run), isolated verifier test: TP 5/5 cả 2 mode, FP drop current 4/10 > reflector 3/10 → **reflector không tốt hơn, giữ `SHINO_VERIFIER_MODE=current` default**. Verifier itself: enable by default, fail-open confirmed (chỉ 1 batch failure cả run).
+- [x] Merge conflict resolved: tier/origin features + verifier mode giờ coexist (reflector mode bỏ qua tier prompt — fixed prompt).
 
 ## T6 — Confidence threshold + tiers (feat/confidence merged @ 47d0b42)
 - [x] **Pre-existing tier PROVEN (directional)**: origin classification introduced/pre_existing/uncertain → `[Pre-existing]` header + P3 cap + loại khỏi blocking; opt-in `SHINO_PREEXISTING_TIER`/`preexisting_tier_enabled`, default off. 2 case mới PY-PREEXISTING-01/02.
