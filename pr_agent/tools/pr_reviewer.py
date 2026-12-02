@@ -107,6 +107,11 @@ try:  # static triage is opt-in; a broken module must never break reviews
 except Exception:  # pragma: no cover
     _static_triage = None
 
+try:  # deterministic existence check; a broken module must never break reviews
+    from pr_agent.algo import existence_check as _existence_check
+except Exception:  # pragma: no cover
+    _existence_check = None
+
 # Shino context enrichment (safe, never breaks the review flow)
 try:
     from pr_agent.algo.shino_context_enricher import (
@@ -1125,6 +1130,37 @@ class PRReviewer:
             get_logger().warning(
                 f"Static triage skipped after an unexpected error: {type(e).__name__}: {e}")
 
+    def _apply_existence_check(self, data: dict) -> None:
+        """Deterministic existence verification (P3.2), opt-out.
+
+        Runs after LLM finding verification/triage and before the structured
+        snapshot, so every downstream consumer (JSON output, finding state,
+        inline comments, benchmark markdown) sees the same final list. Two
+        deterministic passes against a local repo view (local checkout or a
+        shallow clone):
+
+        * pre-review: references in ADDED diff lines (require/include paths,
+          relative imports, class/route-handler refs, SQL tables) that do not
+          exist are appended as ``[P1] Missing file/symbol reference``
+          findings;
+        * post-review: findings claiming something is "undefined"/"missing"/
+          "not registered" are re-checked; claims the repo contradicts are
+          dropped, unverifiable ones kept (optionally annotated).
+
+        Gated by ``[pr_reviewer].existence_check_enabled`` (default true) and
+        fails open on any error.
+        """
+        try:
+            if _existence_check is None:
+                return
+            stats = _existence_check.apply_existence_check(data, self.git_provider)
+            if stats and not stats.get("skipped") and any(
+                    stats.get(k) for k in ("pre_findings", "post_verified", "post_dropped", "post_uncertain")):
+                get_logger().info("Existence check completed", artifact=stats)
+        except Exception as e:
+            get_logger().warning(
+                f"Existence check skipped after an unexpected error: {type(e).__name__}: {e}")
+
     def _propagate_verification_metadata(self, issues: list, result) -> None:
         """Attach per-finding verifier output to the finding dicts.
 
@@ -1911,6 +1947,7 @@ class PRReviewer:
         # all see the same verified (REFUTED-dropped, confidence-gated) list.
         self._verify_review_findings(data)
         self._apply_static_triage(data)
+        self._apply_existence_check(data)
 
         structured_publisher = getattr(self.git_provider, "publish_structured_review", None)
         if callable(structured_publisher) or review_json_output_path.get():
