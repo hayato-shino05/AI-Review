@@ -58,8 +58,56 @@ _SOURCE_EXTS = {
 }
 
 
-def is_enabled() -> bool:
-    return os.environ.get(ENV_FLAG, "").strip().lower() in ("1", "true", "on", "yes")
+def _truthy(value: str) -> bool:
+    return value.strip().lower() in ("1", "true", "on", "yes")
+
+
+def _repo_allowlisted(repo_slug: str) -> bool:
+    """Per-repo gate from ``pr_reviewer.crossfile_context_repos``.
+
+    Empty/unset means every repo is eligible; a non-empty list restricts
+    cross-file context to the listed owner/repo slugs. Repo slugs that cannot
+    be resolved are treated as not allowlisted when the list is non-empty.
+    """
+    try:
+        from pr_agent.config_loader import get_settings
+
+        section = get_settings().pr_reviewer
+    except Exception:
+        return True
+    raw = section.get("crossfile_context_repos")
+    if raw is None:
+        return True
+    if isinstance(raw, str):
+        entries = [e.strip().lower() for e in raw.split(",") if e.strip()]
+    elif isinstance(raw, (list, tuple, set)):
+        entries = [str(e).strip().lower() for e in raw if str(e).strip()]
+    else:
+        return True
+    if not entries:
+        return True
+    return bool(repo_slug) and repo_slug.strip().lower() in entries
+
+
+def is_enabled(repo_slug: str = "") -> bool:
+    """Enabled by ``SHINO_CROSSFILE_CONTEXT`` env (unchanged) OR by the
+    ``pr_reviewer.crossfile_context_enabled`` setting, subject to the
+    ``crossfile_context_repos`` allowlist. Env stays the fastest opt-in for
+    local runs; settings make it resolvable per-repo on the webhook path."""
+    if _truthy(os.environ.get(ENV_FLAG, "")):
+        return _repo_allowlisted(repo_slug)
+    try:
+        from pr_agent.config_loader import get_settings
+
+        section = get_settings().pr_reviewer
+        flag = section.get("crossfile_context_enabled", False)
+        if isinstance(flag, str):
+            enabled = _truthy(flag)
+        else:
+            enabled = bool(flag)
+    except Exception:
+        enabled = False
+    return enabled and _repo_allowlisted(repo_slug)
 
 
 def _repo_root() -> Path | None:
@@ -224,13 +272,15 @@ def collect_crossfile_context(
     findings: Sequence[Any],
     diff_text: str = "",
     repo_root: Path | str | None = None,
+    repo_slug: str = "",
 ) -> str:
     """Build the bounded cross-file evidence block; ``""`` when disabled/empty.
 
     Never raises: every failure path returns ``""`` so the verifier falls back
-    to diff-only behavior.
+    to diff-only behavior. ``repo_slug`` (owner/repo) feeds the per-repo
+    settings gate; ``repo_root`` overrides root detection (local checkout).
     """
-    if not is_enabled():
+    if not is_enabled(repo_slug):
         return ""
     try:
         root = Path(repo_root) if repo_root else _repo_root()

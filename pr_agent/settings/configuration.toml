@@ -246,6 +246,21 @@ preexisting_tier_enabled=false
 # on the changed files and annotate LLM findings a linter also flags. Also enabled by
 # SHINO_STATIC_TRIAGE=1. Fails open — linter problems never block a review.
 static_triage_enabled=false
+# Repo knowledge (P3.1, default on): deterministic existence checks of the files,
+# imports, classes, and route registrations referenced by the changed files,
+# appended to the review prompt as a fenced REPO KNOWLEDGE block. Uses the local
+# checkout when available (LocalGitProvider or SHINO_REPO_KNOWLEDGE_ROOT), else
+# the provider file APIs. Fails open — any error skips the block.
+repo_context_enabled=true
+# Per-repo scoping for repo_context_enabled: repo_context_repos is an allowlist of
+# owner/repo slugs (empty = all repos); repo_context_exclude_repos is a denylist.
+repo_context_repos=[]
+repo_context_exclude_repos=[]
+# Cross-file verifier context (P3.3): also enabled by SHINO_CROSSFILE_CONTEXT=1.
+# Requires a local checkout (SHINO_CROSSFILE_REPO or the provider's repo_path);
+# crossfile_context_repos restricts it to listed owner/repo slugs (empty = all).
+crossfile_context_enabled=false
+crossfile_context_repos=[]
 
 [pr_description] # /describe #
 publish_labels=false
