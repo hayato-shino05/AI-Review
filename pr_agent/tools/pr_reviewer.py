@@ -51,6 +51,7 @@ from pr_agent.algo.pr_processing import (
 )
 from pr_agent.algo.prompt_fragments import render_diff_hunk_format
 from pr_agent.algo.repo_context import build_repo_context
+from pr_agent.algo.repo_knowledge import collect_repo_knowledge
 from pr_agent.algo.review_fingerprint import (
     compute_review_fingerprint,
     default_config_fields,
@@ -1025,7 +1026,11 @@ class PRReviewer:
                 from pr_agent.algo.crossfile_context import collect_crossfile_context
 
                 extra_context = collect_crossfile_context(
-                    issues, self.patches_diff if isinstance(self.patches_diff, str) else "")
+                    issues,
+                    self.patches_diff if isinstance(self.patches_diff, str) else "",
+                    repo_root=getattr(self.git_provider, "repo_path", None),
+                    repo_slug=self._repo_slug_for_settings(),
+                )
             except Exception as e:
                 get_logger().warning(f"Cross-file context skipped: {type(e).__name__}: {e}")
             result = verify_findings(
@@ -1318,6 +1323,62 @@ class PRReviewer:
         except Exception:
             pass
 
+    def _attach_repo_knowledge(self) -> None:
+        """Append deterministic repo-knowledge checks to the ``repo_context`` var.
+
+        P3.1: verifies files/imports/classes referenced by the changed files
+        actually exist in the repository (local checkout or provider API) and
+        surfaces route-registration hints. Gated by
+        ``pr_reviewer.repo_context_enabled`` (default true) with per-repo
+        allow/deny lists. Idempotent across model fallbacks because vars is
+        rebuilt from ``_raw_prompt_vars`` on each attempt — but guard anyway by
+        stripping a previously appended block.
+        """
+        try:
+            block = collect_repo_knowledge(
+                self.git_provider,
+                changed_paths=self._repo_knowledge_paths(),
+                diff_text=self.patches_diff if isinstance(self.patches_diff, str) else "",
+            )
+        except Exception as e:
+            get_logger().warning(f"Repo knowledge skipped: {type(e).__name__}: {e}")
+            return
+        if not block:
+            return
+        existing = self.vars.get("repo_context", "") or ""
+        # vars may already carry a block from an earlier attempt; replace it.
+        existing = re.sub(
+            r"=== REPO KNOWLEDGE .*?=== END REPO KNOWLEDGE ===",
+            "", existing, flags=re.DOTALL,
+        ).rstrip()
+        self.vars["repo_context"] = f"{existing}\n\n{block}" if existing else block
+
+    def _repo_knowledge_paths(self) -> list[str]:
+        try:
+            paths = self.git_provider.get_pr_file_paths()
+        except Exception:
+            paths = None
+        if not paths:
+            try:
+                paths = [f.filename for f in (self.git_provider.get_diff_files() or [])]
+            except Exception:
+                paths = []
+        return [p for p in (paths or []) if isinstance(p, str)]
+
+    def _repo_slug_for_settings(self) -> str:
+        try:
+            pr_url = self.git_provider.get_pr_url() or ""
+        except Exception:
+            pr_url = ""
+        if not pr_url:
+            pr_url = getattr(getattr(self.git_provider, "pr", None), "url", "") or ""
+        try:
+            from pr_agent.servers.review_upgrade import repo_slug_from_url
+
+            return repo_slug_from_url(pr_url)
+        except Exception:
+            return ""
+
     async def _prepare_prediction(self, model: str) -> None:
         # Each model attempt owns a fresh result. A malformed primary must not
         # leave state that can be mistaken for a successful fallback response.
@@ -1387,6 +1448,7 @@ class PRReviewer:
         # attempt, so this stays idempotent across fallbacks.
         if self.patches_diff or self.remaining_files_list or has_incomplete_chunk_plan:
             self._attach_shino_context()
+            self._attach_repo_knowledge()
         if chunking_enabled and (self.remaining_files_list or has_incomplete_chunk_plan):
             prepared_diff = output if isinstance(output, PreparedPRDiff) else None
             if await self._prepare_chunked_prediction(model, prepared_diff):
