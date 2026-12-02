@@ -1699,12 +1699,14 @@ def apply_existence_check(data: dict, git_provider: Any) -> dict:
             if new_findings:
                 issues = issues if isinstance(issues, list) else []
                 existing = {
-                    (str(i.get("relevant_file") or ""), str(i.get("start_line") or ""))
+                    (str(i.get("relevant_file") or ""), str(i.get("start_line") or ""),
+                     str(i.get("issue_header") or i.get("issue_content") or "")[:40])
                     for i in issues if isinstance(i, dict)
                 }
                 added = 0
                 for f in new_findings:
-                    key = (f["relevant_file"], str(f["start_line"]))
+                    key = (f["relevant_file"], str(f["start_line"]),
+                           str(f.get("issue_header") or f.get("issue_content") or "")[:40])
                     if key in existing:
                         continue
                     existing.add(key)
