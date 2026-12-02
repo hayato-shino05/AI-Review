@@ -672,16 +672,38 @@ _BOT_BODY_MARKERS = (
 )
 
 
-def _strip_bot_body_sections(text: str) -> str:
-    """Return PR body text before the first bot-appended section."""
-    if not text:
+def _user_authored_text(body: str) -> str:
+    """Return only the author-written portion of a PR body.
+
+    Two bot formats pollute the body:
+    - ``<!-- pr-agent-generated -->`` blocks rewrite the whole body and embed
+      the original text under a ``### **User description**`` header — recover
+      just that section.
+    - Trailing bot sections (greptile review block, auto-generated description)
+      are appended after the user text — truncate at the first marker.
+    """
+    if not body:
         return ""
-    cut = len(text)
+    lower = body.lower()
+    if "<!-- pr-agent-generated -->" in lower:
+        header = "### **user description**"
+        start = lower.find(header)
+        if start == -1:
+            return ""
+        start += len(header)
+        nxt = body.find("### **", start)
+        seg = body[start:nxt if nxt != -1 else len(body)]
+        for sep in ("___", "<!-- greptile_comment -->"):
+            i = seg.find(sep)
+            if i != -1:
+                seg = seg[:i]
+        return seg.strip()
+    cut = len(body)
     for marker in _BOT_BODY_MARKERS:
-        idx = text.find(marker)
+        idx = body.find(marker)
         if idx != -1:
             cut = min(cut, idx)
-    return text[:cut]
+    return body[:cut]
 
 
 def detect_language(comment_text: str = "", pr_title: str = "", pr_body: str = "") -> str:
@@ -706,7 +728,7 @@ def detect_language(comment_text: str = "", pr_title: str = "", pr_body: str = "
             return "vi"
 
     # 2. Check PR Title and Body (excluding bot-appended sections)
-    pr_meta = f"{pr_title or ''} {_strip_bot_body_sections(pr_body or '')}"
+    pr_meta = f"{pr_title or ''} {_user_authored_text(pr_body or '')}"
     if re.search(r'[぀-ゟ゠-ヿ㐀-䶿一-鿿]', pr_meta):
         return "ja"
     if re.search(r'[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđÀÁẠẢÃÂẦẤẬẨẪĂẰẮẶẲẴÈÉẸẺẼÊỀẾỆỂỄÌÍỊỈĨÒÓỌỎÕÔỒỐỘỔỖƠỜỚỢỞỠÙÚỤỦŨƯỪỨỰỬỮỲÝỴỶỸĐ]', pr_meta):
