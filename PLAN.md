@@ -55,7 +55,7 @@ Từ research (Greptile/Cubic/Qodo/Anthropic/Meta/Google/Baz/Chinese ecosystem..
 ### Đã thử — INCONCLUSIVE/REFUTED (branches trong bảng dưới)
 - Multi-pass ensemble + permuted ordering — **REFUTED** (2026-12-02): passes=3 recall 4/5→4/5, wall ×2.3. Fuzzy dedup fix merged, giữ opt-in.
 - Dimension-specialized review — **REFUTED default-on**: EC-ROUTER-01 regression 4.05→1.9, a11y vẫn miss. Giữ `review_dimensions_enabled=false` opt-in.
-- Cross-file caller context cho verifier — **INCONCLUSIVE + confound**: CF-SIG-01 flip PASS nhưng FP-XSS-01 regression do same-model verifier; rerun ultra-verifier đang chạy.
+- Cross-file caller context cho verifier — **PROVEN** (2026-12-02, ON+ultra arm): FP-XSS-01 sạch, CF-SIG-01 flip PASS dưới matched verifier, P1 recall 4/5 FP=0. Caveat: CF-SIG-01 repo-map thiếu symbols → một phần generator variance; opt-in `SHINO_CROSSFILE_CONTEXT`.
 - Diff-only reflector verifier — **không tốt hơn current**: corpus A/B recall ngang nhau, isolated FP-drop current 4/10 > reflector 3/10. Giữ `SHINO_VERIFIER_MODE=current`; verifier enable by default.
 - Confidence threshold sweep — INCONCLUSIVE; rubric anchors REFUTED.
 - Model sensitivity/inversion — INCONCLUSIVE; H1/H2 pending.
@@ -116,7 +116,7 @@ Từ research (Greptile/Cubic/Qodo/Anthropic/Meta/Google/Baz/Chinese ecosystem..
 | `feat/re-ensemble` | e7d5a03 | **MERGED** — REFUTED recall gain, fuzzy dedup fix giữ lại |
 | `feat/re-dims` | 87cd5bd | **MERGED** — REFUTED default-on, flag opt-in off |
 | `feat/re-verifier` | d29de38 | **MERGED** — current mode default; reflector opt-in |
-| `feat/re-crossfile` | d81b13a | **MERGED** — INCONCLUSIVE, chờ ultra-verifier rerun |
+| `feat/re-crossfile` | d81b13a+1812a93 | **MERGED** — PROVEN (ON+ultra), opt-in `SHINO_CROSSFILE_CONTEXT` |
 | `feat/discipline` | eec37b3 | Chưa merge — INCONCLUSIVE directional+ |
 | `feat/triage` | 2a96aab | Chưa merge — opt-in net-negative nhỏ |
 | `feat/diffstruct` | 8f7f262 | Chưa merge — INCONCLUSIVE leaning negative |

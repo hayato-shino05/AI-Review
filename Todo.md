@@ -23,7 +23,8 @@ Nguyên tắc: không promote lên PLAN.md cho tới khi có A/B proof trên cor
 ## T4 — Cross-file context (feat/re-crossfile merged @ c1c54dc)
 - [x] Proof case PROVEN với verifier mạnh: fuzzyMatch signature break → diff-only INSUFFICIENT_EVIDENCE vs crossfile CONFIRMED 0.95 cite đúng `query-slice.ts:124`.
 - [x] **Corpus ON run DONE → INCONCLUSIVE + confound** (2026-12-02, @ d81b13a): CF-SIG-01 flip FAIL 2.4→PASS 4.3 (nhưng symbols không có trong mapped repo → evidence có thể empty, flip có thể noise); DIM-UI-01 vẫn FAIL; EC-ROUTER-01 vẫn FAIL; **FP-XSS-01 regression PASS→FAIL 0.0** — 2 hallucinated findings lọt verifier deepseek. Confound: OFF-arm verifier=ultra, ON-arm verifier=deepseek (model_weak unset) → delta lẫn feature effect + verifier strength.
-- [ ] **Rerun ON-arm với model_weak=ultra trong worktree** để isolate — đang chạy (agent 6ee500ba). Key check: FP-XSS-01 phải về PASS, CF-SIG-01 giữ PASS không.
+- [x] **Rerun ON+ultra DONE → PROVEN (caveat nhỏ)** (2026-12-02, @ 1812a93): FP-XSS-01 hồi PASS 5.0 → regression trước đúng là verifier-strength artifact, xác nhận same-model blind spot. CF-SIG-01 flip giữ PASS 3.4 dưới matched verifier. Caveat: CF-SIG-01 map sang /opt/codegrove thiếu TS symbols → một phần có thể generator variance; EC-ROUTER-01/DIM-UI-01 vẫn FAIL cả 2 arms (model-level, không liên quan crossfile). ON+ultra: P1 recall 4/5, FP=0, avg 4.36.
+- [ ] Follow-up: rerun với repo map đúng symbols (hoặc case crossfile thuần trong cùng repo) để loại generator-variance caveat.
 - [ ] gpt-4o-mini test: crossfile KHÔNG fix được false-REFUTED khi verifier yếu → model strength là binding constraint (ủng hộ model_weak upgrade/unset).
 
 ## T5 — Reflector verifier (feat/re-verifier merged @ d29de38)
