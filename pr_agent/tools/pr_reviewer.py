@@ -1,6 +1,7 @@
 import asyncio
 import copy
 import datetime
+import os
 import re
 from functools import partial
 
@@ -9,7 +10,7 @@ from pydantic import ValidationError
 from pr_agent.algo.ai_handlers.base_ai_handler import BaseAiHandler
 from pr_agent.algo.ai_handlers.litellm_ai_handler import LiteLLMAIHandler
 from pr_agent.algo.artifacts import get_artifact_context
-from pr_agent.algo.chunk_context import summarize_findings_for_prompt
+from pr_agent.algo.chunk_context import permute_diff_order, summarize_findings_for_prompt
 from pr_agent.algo.comment_identity import (
     PRReviewHeader,
     PRReviewIdentity,
@@ -157,6 +158,14 @@ _REVIEW_FAILURE_REASONS = (
 _UNKNOWN_REVIEW_FAILURE_REASON = (
     "PR-Agent encountered an unexpected internal error. Check the PR-Agent service logs for details."
 )
+
+
+def _review_ensemble_passes() -> int:
+    """Opt-in ensemble size from ``SHINO_REVIEW_PASSES`` (default 1 = unchanged)."""
+    try:
+        return max(1, int(os.environ.get("SHINO_REVIEW_PASSES", "1")))
+    except (TypeError, ValueError):
+        return 1
 
 
 def _exception_chain_text(error: Exception) -> str:
@@ -1376,9 +1385,13 @@ class PRReviewer:
 
         if self.patches_diff:
             get_logger().debug("PR diff", diff=self.patches_diff)
-            prediction = await self._get_prediction(model)
-            self._load_valid_review_yaml(prediction)
-            self.prediction = prediction
+            ensemble_passes = _review_ensemble_passes()
+            if ensemble_passes > 1:
+                await self._ensemble_predictions(model, ensemble_passes)
+            else:
+                prediction = await self._get_prediction(model)
+                self._load_valid_review_yaml(prediction)
+                self.prediction = prediction
         elif not self.remaining_files_list and not self.partial_files_list:
             # Every changed file was filtered out (lockfile, asset, ignore rule), so there is
             # nothing left to review. Skip the model chain instead of failing the command.
@@ -1691,6 +1704,53 @@ class PRReviewer:
         )
 
         return response
+
+    async def _ensemble_predictions(self, model: str, passes: int) -> None:
+        """Run the single-call review ``passes`` times over permuted diff orderings.
+
+        Opt-in via ``SHINO_REVIEW_PASSES``: each pass reviews the same diff with
+        ``## File:`` sections and ``@@`` hunks deterministically reordered
+        (``chunk_context.permute_diff_order``), so ordering luck averages out.
+        The per-pass reviews are merged with the same ``merge_review_chunks``
+        used for chunked reviews, and the existing verifier + confidence gating
+        in ``_prepare_pr_review`` still runs exactly once on the merged result.
+        A failed pass is skipped; the ensemble fails only when every pass fails.
+        """
+        outputs, predictions, errors = [], [], []
+        for index in range(passes):
+            permuted_diff = permute_diff_order(self.patches_diff, index)
+            try:
+                prediction = await self._get_prediction(model, permuted_diff)
+                data = self._load_valid_review_yaml(prediction)
+            except Exception as error:  # noqa: BLE001 - one bad pass must not sink the ensemble
+                errors.append(error)
+                get_logger().warning(
+                    f"Ensemble review pass {index + 1}/{passes} failed; continuing with the rest",
+                    artifact={"error": error},
+                )
+                continue
+            outputs.append(data)
+            predictions.append(prediction)
+        if not outputs:
+            if errors:
+                raise errors[0]
+            raise FallbackEligibleError("Ensemble review produced no valid output")
+
+        raw_vars = getattr(self, "_raw_prompt_vars", None) or getattr(self, "vars", None) or {}
+        try:
+            max_findings = int(get_settings().pr_reviewer.num_max_findings)
+        except (TypeError, ValueError):
+            max_findings = None
+        self.prediction_data = merge_review_chunks(
+            outputs, related_tickets=raw_vars.get("related_tickets"), max_findings=max_findings,
+            # Ensemble passes review the same diff, so the same defect can come back
+            # reworded; exact-identity dedup would publish it once per pass.
+            fuzzy_key_issues=True)
+        self.prediction = "\n\n".join(predictions)
+        get_logger().info(
+            f"Ensemble review merged {len(outputs)}/{passes} passes into one review",
+            artifact={"failed_passes": passes - len(outputs)},
+        )
 
     @staticmethod
     def repair_yaml_string(yaml_str: str) -> str:

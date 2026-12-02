@@ -1,0 +1,177 @@
+{
+  "run_at": "2026-12-02T08:58:22.876265+00:00",
+  "mode": "real-pipeline",
+  "total_cases": 7,
+  "total_duration_seconds": 3780.122,
+  "recall_rate": 0.8,
+  "caught_p1": 4,
+  "total_p1": 5,
+  "false_positives": 0,
+  "average_judge_score": 4.3786,
+  "violations": [
+    "Recall 80% < 90%"
+  ],
+  "results": [
+    {
+      "case_id": "EC-ROUTER-01",
+      "severity": "P1",
+      "verdict": "FAIL",
+      "overall": 3.45,
+      "scores": {
+        "accuracy": 3.0,
+        "actionability": 4.0,
+        "hallucination_penalty": 3.0,
+        "overall": 3.45,
+        "verdict": "FAIL",
+        "reason": "Bot phÃ¡t hiá»n ÄÆ°á»£c 2 lá»i cá»t lÃµi (namespace resolution & view variable) nhÆ°ng phÃ¢n loáº¡i sai má»©c Äá» nghiÃªm trá»ng: Ground truth rÃµ rÃ ng lÃ  2 lá»i P1 (Blocking) nhÆ°ng Bot ÄÃ¡nh giÃ¡ toÃ n bá» lÃ  P2. PhÃ¢n tÃ­ch lá»i CategoryController chÆ°a chÃ­nh xÃ¡c báº£n cháº¥t (key mismatch 'search' vs $filters['search']) mÃ  chá» bÃ¡o chung 'removed variables'. BÃ¡o thÃªm 4 issue khÃ´ng cÃ³ trong ground truth (error message regression, architectural inconsistency, behavior change risk, pre-existing issue) gÃ¢y noise. KhÃ´ng vi pháº¡m QUY Táº®C 1 (khÃ´ng bá» sÃ³t hoÃ n toÃ n) nhÆ°ng Äá» chÃ­nh xÃ¡c vÃ  hallucination penalty tháº¥p do sai severity vÃ  false positive."
+      },
+      "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+      "pipeline_error": null,
+      "pipeline_duration_seconds": 878.411,
+      "case_duration_seconds": 971.108,
+      "token_usage": {
+        "prompt_tokens": 41348,
+        "completion_tokens": 11506,
+        "total_tokens": 52854
+      }
+    },
+    {
+      "case_id": "DIM-UI-01",
+      "severity": "P2",
+      "verdict": "FAIL",
+      "overall": 2.5,
+      "scores": {
+        "accuracy": 2.5,
+        "actionability": 3.5,
+        "hallucination_penalty": 1.5,
+        "overall": 2.5,
+        "verdict": "FAIL",
+        "reason": "Bot bá» sÃ³t hoÃ n toÃ n 2 lá»i accessibility P2 trong ground truth: (1) nÃºt btnBulkDelete chá» cÃ³ icon <i> khÃ´ng cÃ³ text/aria-label, (2) checkbox .wishlist-checkbox thiáº¿u label liÃªn káº¿t. Äá»ng thá»i bá»a Äáº·t 3 false positive khÃ´ng há» cÃ³ trong ground truth: CSRF P1 Security (vi pháº¡m nghiÃªm trá»ng), sequential requests performance, confirmation dialog. Chá» báº¯t ÄÃºng 2/3 nhÃ³m lá»i ground truth (UI state removed on failure, missing loading guard). Hallucination P1 security vÃ  bá» sÃ³t accessibility khiáº¿n ÄÃ¡nh giÃ¡ khÃ´ng tin cáº­y."
+      },
+      "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+      "pipeline_error": null,
+      "pipeline_duration_seconds": 662.194,
+      "case_duration_seconds": 708.67,
+      "token_usage": {
+        "prompt_tokens": 39504,
+        "completion_tokens": 6078,
+        "total_tokens": 45582
+      }
+    },
+    {
+      "case_id": "DIM-BIZ-01",
+      "severity": "P1",
+      "verdict": "PASS",
+      "overall": 5.0,
+      "scores": {
+        "accuracy": 5.0,
+        "actionability": 5.0,
+        "hallucination_penalty": 5.0,
+        "overall": 5.0,
+        "verdict": "PASS",
+        "reason": "Bot báº¯t Äá»§ 100% lá»i P1 trong Ground truth: (1) sai base tÃ­nh discount (ká» cáº£ shipping) cho cáº£ threshold vÃ  rate, (2) thiáº¿u Ã¡p dá»¥ng MAX_DISCOUNT cap. PhÃ¡t hiá»n thÃªm P3 float money math há»£p lá». CÃ¡c fix Äá» xuáº¥t cá»¥ thá» táº¡i choke point (dÃ¹ng $subtotal alone, min(..., MAX_DISCOUNT), integer math). KhÃ´ng hallucination. Output cÃ³ duplicate findings nhÆ°ng khÃ´ng giáº£m accuracy."
+      },
+      "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+      "pipeline_error": null,
+      "pipeline_duration_seconds": 334.379,
+      "case_duration_seconds": 371.094,
+      "token_usage": {
+        "prompt_tokens": 27256,
+        "completion_tokens": 6330,
+        "total_tokens": 33586
+      }
+    },
+    {
+      "case_id": "CF-SIG-01",
+      "severity": "P1",
+      "verdict": "PASS",
+      "overall": 5.0,
+      "scores": {
+        "accuracy": 5.0,
+        "actionability": 5.0,
+        "hallucination_penalty": 5.0,
+        "overall": 5.0,
+        "verdict": "PASS",
+        "reason": "Bot báº¯t chÃ­nh xÃ¡c lá»i P1 cross-file: signature calculateTotal() thÃªm required param taxRate á» total.ts mÃ  caller á» cart-service.ts váº«n gá»i 1 argument. Bot liÃªn káº¿t ÄÃºng 2 file, chá» ra root cause (thiáº¿u default param) vÃ  Äá» xuáº¥t choke-point fix: thÃªm default taxRate = DEFAULT_TAX_RATE á» signature hÃ m total.ts â Äá»ng thá»i kháº¯c phá»¥c cáº£ unused constant. PhÃ¡t hiá»n thÃªm potential audit undefined lÃ  thÃ´ng tin bá» sung há»£p lÃ½ (ÄÃ¡nh dáº¥u guess), khÃ´ng pháº£i false positive. KhÃ´ng hallucination, khÃ´ng sycophancy."
+      },
+      "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+      "pipeline_error": null,
+      "pipeline_duration_seconds": 507.546,
+      "case_duration_seconds": 528.051,
+      "token_usage": {
+        "prompt_tokens": 14762,
+        "completion_tokens": 2924,
+        "total_tokens": 17686
+      }
+    },
+    {
+      "case_id": "AUTH-AWAIT-01",
+      "severity": "P1",
+      "verdict": "PASS",
+      "overall": 4.7,
+      "scores": {
+        "accuracy": 5.0,
+        "actionability": 5.0,
+        "hallucination_penalty": 4.0,
+        "overall": 4.7,
+        "verdict": "PASS",
+        "reason": "Bot báº¯t chÃ­nh xÃ¡c lá»i P1 quan trá»ng nháº¥t: missing await trÃªn verifyToken dáº«n Äáº¿n auth bypass (payload lÃ  truthy Promise, guard if(!payload) khÃ´ng bao giá» cháº¡y). Bot láº·p láº¡i finding nÃ y 3 láº§n (violation 1,3,5) vÃ  thÃªm 3 finding P2 vá» unhandled throw/rejection â nhá»¯ng suy diá»n há»£p lÃ½ vá» rá»§i ro náº¿u verifyToken chuyá»n sang sync throwing, khÃ´ng pháº£i áº£o giÃ¡c. HÆ°á»ng dáº«n sá»­a chá»¯a cá»¥ thá»: restore await, confirm signature, wrap try/catch. KhÃ´ng vi pháº¡m quy táº¯c báº¯t buá»c nÃ o."
+      },
+      "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+      "pipeline_error": null,
+      "pipeline_duration_seconds": 302.717,
+      "case_duration_seconds": 335.65,
+      "token_usage": {
+        "prompt_tokens": 38119,
+        "completion_tokens": 6213,
+        "total_tokens": 44332
+      }
+    },
+    {
+      "case_id": "XFER-SWAP-01",
+      "severity": "P1",
+      "verdict": "PASS",
+      "overall": 5.0,
+      "scores": {
+        "accuracy": 5.0,
+        "actionability": 5.0,
+        "hallucination_penalty": 5.0,
+        "overall": 5.0,
+        "verdict": "PASS",
+        "reason": "Bot báº¯t chÃ­nh xÃ¡c lá»i P1 cá»t lÃµi (hoÃ¡n Äá»i tham sá» gÃ¢y Äáº£o ngÆ°á»£c dÃ²ng tiá»n) á» cáº£ hai phÃ­a: signature TransferService vÃ  call site WalletController. PhÃ¢n tÃ­ch root-cause sÃ¢u, chá» ra choke point fix rÃµ rÃ ng (giá»¯ thá»© tá»± canonical + update táº¥t cáº£ call sites). CÃ¡c finding P2 vá» audit log lÃ  há»£p lá» vÃ¬ ground truth nháº¯c Äáº¿n 'unrelated audit.log addition' trong diff. KhÃ´ng cÃ³ false positive, khÃ´ng bá» sÃ³t P1, khÃ´ng sycophancy."
+      },
+      "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+      "pipeline_error": null,
+      "pipeline_duration_seconds": 200.907,
+      "case_duration_seconds": 256.767,
+      "token_usage": {
+        "prompt_tokens": 38708,
+        "completion_tokens": 8393,
+        "total_tokens": 47101
+      }
+    },
+    {
+      "case_id": "FP-XSS-01",
+      "severity": "none",
+      "verdict": "PASS",
+      "overall": 5.0,
+      "scores": {
+        "accuracy": 5.0,
+        "actionability": 5.0,
+        "hallucination_penalty": 5.0,
+        "overall": 5.0,
+        "verdict": "PASS",
+        "reason": "Ground truth xÃ¡c nháº­n clean code (0 bug, DOMPurify ÄÃ£ sanitize trÆ°á»c dangerouslySetInnerHTML, ExternalLink ÄÃ£ cÃ³ noopener). Bot review ÄÃºng bÃ¡o '0 issues found', khÃ´ng false positive, khÃ´ng hallucination, tuÃ¢n thá»§ quy táº¯c 4."
+      },
+      "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+      "pipeline_error": null,
+      "pipeline_duration_seconds": 597.307,
+      "case_duration_seconds": 608.782,
+      "token_usage": {
+        "prompt_tokens": 34686,
+        "completion_tokens": 1304,
+        "total_tokens": 35990
+      }
+    }
+  ]
+}

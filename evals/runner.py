@@ -50,7 +50,9 @@ PR_AGENT_CLI = REPO_ROOT / "pr_agent" / "cli.py"
 
 # Một case = 1 lần review thật (1+ LLM call). Timeout đủ rộng cho fallback chain
 # trong .secrets.toml [config].fallback_models khi gateway rate-limit.
-CASE_TIMEOUT_SECONDS = 480
+# Ensemble runs (SHINO_REVIEW_PASSES>1) make N sequential LLM calls inside one
+# case, so the per-case timeout must scale; override via env when retesting.
+CASE_TIMEOUT_SECONDS = int(os.environ.get("EVAL_CASE_TIMEOUT_SECONDS", "480"))
 
 RECALL_THRESHOLD = 0.90
 FP_THRESHOLD = 0
