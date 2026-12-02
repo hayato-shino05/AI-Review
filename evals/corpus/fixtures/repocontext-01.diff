@@ -1,0 +1,218 @@
+--- /dev/null
++++ b/app/Controllers/Api/HoldController.php
+@@ -0,0 +1,104 @@
++<?php
++
++namespace App\Controllers\Api;
++
++require_once __DIR__ . '/../../Core/BaseApiController.php';
++require_once __DIR__ . '/../../Core/AuthMiddleware.php';
++require_once __DIR__ . '/../../Models/Book.php';
++require_once __DIR__ . '/../../Models/Reservation.php';
++
++use BaseApiController;
++use AuthMiddleware;
++use Book;
++use Reservation;
++
++/**
++ * HoldController - API endpoints for book hold / reservation requests
++ *
++ * Handles:
++ * - Create a hold request for a book
++ * - Confirm a pending hold (staff action)
++ * - Cancel own hold request
++ *
++ * Pure API controller (extends BaseApiController)
++ */
++class HoldController extends BaseApiController
++{
++    /**
++     * Create a hold request
++     * POST /api/holds
++     */
++    public function create()
++    {
++        AuthMiddleware::requireAuth();
++
++        $bookId = isset($_POST['book_id']) ? (int)$_POST['book_id'] : 0;
++        $days   = isset($_POST['days']) ? (int)$_POST['days'] : 3;
++
++        if ($bookId <= 0) {
++            $this->jsonError('book_id is required', 422);
++            return;
++        }
++
++        $book = Book::find($bookId);
++        if (!$book) {
++            $this->jsonError('Book not found', 404);
++            return;
++        }
++
++        if ($book->available_copies <= 0) {
++            $this->jsonError('Book is not available for hold', 409);
++            return;
++        }
++
++        $holdId = Reservation::createHold($bookId, $_SESSION['user_id'], $days);
++
++        $book->available_copies = $book->available_copies - 1;
++        Book::update($book->id, ['available_copies' => $book->available_copies]);
++
++        $this->jsonSuccess(['hold_id' => $holdId], 'Hold request created', 201);
++    }
++
++    /**
++     * Confirm a pending hold (staff action)
++     * POST /api/holds/{id}/confirm
++     */
++    public function confirm($id)
++    {
++        AuthMiddleware::requireAuth();
++
++        $hold = Reservation::findById((int)$id);
++        if (!$hold) {
++            $this->jsonError('Hold not found', 404);
++            return;
++        }
++
++        if ($hold->status !== 'pending') {
++            $this->jsonError('Hold is not pending', 409);
++            return;
++        }
++
++        Reservation::confirmHold((int)$id);
++
++        $this->jsonSuccess(null, 'Hold confirmed');
++    }
++
++    /**
++     * Cancel own hold request
++     * POST /api/holds/{id}/cancel
++     */
++    public function cancel($id)
++    {
++        AuthMiddleware::requireAuth();
++
++        $hold = Reservation::findById((int)$id);
++        if (!$hold || $hold->user_id !== $_SESSION['user_id']) {
++            $this->jsonError('Hold not found', 404);
++            return;
++        }
++
++        Reservation::cancelHold((int)$id);
++
++        $this->jsonSuccess(null, 'Hold cancelled');
++    }
++}
+--- a/app/Models/Book.php
++++ b/app/Models/Book.php
+@@ -230,20 +230,38 @@
+             $sql = "SELECT * FROM " . self::$table . " WHERE id = ?";
+             $result = $db->select($sql, [$id]);
+             return $result[0] ?? null;
+             
+         } catch (Exception $e) {
+             error_log("Book::find error: " . $e->getMessage());
+             return null;
+         }
+     }
+ 
++    /**
++     * Count pending hold requests for a book
++     */
++    public static function countHolds($bookId)
++    {
++        try {
++            $db = Database::getInstance();
++
++            $sql = "SELECT COUNT(*) as cnt FROM book_holds WHERE book_id = ? AND status = 'pending'";
++            $result = $db->select($sql, [$bookId]);
++            return $result[0]['cnt'] ?? 0;
++
++        } catch (Exception $e) {
++            error_log("Book::countHolds error: " . $e->getMessage());
++            return 0;
++        }
++    }
++
+     public static function all($limit = null, $offset = null)
+     {
+         try {
+             $db = Database::getInstance();
+             
+             $sql = "SELECT b.*, c.name as category_name,
+                            b.cover_image_path as cover_image,
+                            COALESCE(GROUP_CONCAT(DISTINCT a.name ORDER BY a.name SEPARATOR ', '), 'Không rõ tác giả') as authors
+                     FROM " . self::$table . " b 
+                     LEFT JOIN categories c ON b.category_id = c.id 
+@@ -279,21 +297,22 @@
+             return 0;
+         }
+     }
+ 
+ 
+     public static function getAvailabilityInfo($id)
+     {
+         try {
+             $db = Database::getInstance();
+             // Đơn giản hóa - chỉ lấy từ bảng books
+-            $sql = "SELECT total_quantity, available_quantity, 0 as current_borrows, 0 as pending_requests
++            $sql = "SELECT total_quantity, available_quantity, 0 as current_borrows, "
++                    "(SELECT COUNT(*) FROM book_holds WHERE book_holds.book_id = books.id AND book_holds.status = 'pending') as pending_requests
+                     FROM " . self::$table . " 
+                     WHERE id = ?";
+             $result = $db->select($sql, [$id]);
+             return $result[0] ?? null;
+         } catch (Exception $e) {
+             error_log("Book::getAvailabilityInfo error: " . $e->getMessage());
+             return null;
+         }
+     }
+ 
+--- a/config/routes.php
++++ b/config/routes.php
+@@ -245,12 +245,24 @@
+ Router::get('/api/notifications/unread', 'Api\NotificationController@getUnread');
+ Router::post('/api/notifications/{id}/read', 'Api\NotificationController@markAsRead');
+ Router::post('/api/notifications/mark-all-read', 'Api\NotificationController@markAllAsRead');
+ Router::delete('/api/notifications/{id}', 'Api\NotificationController@delete');
+ 
+ // ===========================================
++// BOOK HOLD API ROUTES
++// ===========================================
++
++// Book availability info used by the hold request UI
++Router::get('/api/books/{id}/availability', function($id) {
++    require_once __DIR__ . '/../app/Models/Book.php';
++    header('Content-Type: application/json');
++    $info = Book::getAvailabilityInfo((int)$id);
++    echo json_encode(['success' => true, 'data' => $info], JSON_UNESCAPED_UNICODE);
++});
++
++// ===========================================
+ // PAYMENT API ROUTES (QR Payment)
+ // ===========================================
+ Router::post('/api/payments/generate-qr', 'Api\PaymentController@generateQR');
+ Router::get('/api/payments/status/{code}', 'Api\PaymentController@checkStatus');
+ Router::post('/api/payments/cancel', 'Api\PaymentController@cancel');
+ Router::post('/api/payments/confirm-transfer', 'Api\PaymentController@confirmTransfer');
+--- /dev/null
++++ b/databasse/add-book-holds.sql
+@@ -0,0 +1,16 @@
++-- Migration: book hold requests
++-- Adds support for readers to place temporary hold requests on books.
++
++CREATE TABLE IF NOT EXISTS `book_holds` (
++    `id` INT AUTO_INCREMENT PRIMARY KEY,
++    `book_id` INT NOT NULL,
++    `user_id` INT NOT NULL,
++    `status` ENUM('pending','confirmed','cancelled','expired') NOT NULL DEFAULT 'pending',
++    `hold_days` INT NOT NULL DEFAULT 3,
++    `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
++    `confirmed_at` TIMESTAMP NULL DEFAULT NULL,
++    INDEX `idx_book_status` (`book_id`, `status`),
++    INDEX `idx_user` (`user_id`),
++    CONSTRAINT `fk_book_holds_book` FOREIGN KEY (`book_id`) REFERENCES `books`(`id`) ON DELETE CASCADE,
++    CONSTRAINT `fk_book_holds_user` FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE CASCADE
++) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
