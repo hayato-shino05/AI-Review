@@ -357,10 +357,44 @@ def _file_stats(diff_file: Any) -> dict[str, Any]:
     }
 
 
+_SUMMARY_STRINGS = {
+    "en": {
+        "files_changed": "{n} file(s) changed ({add} additions / {delete} deletions), file types: {exts}.",
+        "top_files": "Most changed files: {named}.",
+        "no_files": "No files found in diff.",
+        "issues_linked": "{n} issue(s) linked and need cross-checking.",
+        "no_issues": "No issues linked.",
+        "inline_published": "{n} finding(s) published as inline comments.",
+    },
+    "vi": {
+        "files_changed": "Tổng {n} file được đổi ({add} thêm / {delete} xóa), loại file: {exts}.",
+        "top_files": "File thay đổi nhiều nhất: {named}.",
+        "no_files": "Không có file nào được thông qua diff.",
+        "issues_linked": "Có {n} issue liên kết cần kiểm tra tương pháp.",
+        "no_issues": "Không có issue nào được liên kết.",
+        "inline_published": "Đã đăng {n} findings dưới dạng inline comments.",
+    },
+    "ja": {
+        "files_changed": "合計 {n} ファイルが変更されました（+{add} / -{delete}）、ファイル種別: {exts}。",
+        "top_files": "最も変更の多いファイル: {named}。",
+        "no_files": "diff にファイルが見つかりません。",
+        "issues_linked": "関連付けられた {n} 件の issue のクロスチェックが必要です。",
+        "no_issues": "関連付けられた issue はありません。",
+        "inline_published": "{n} 件の指摘をインラインコメントとして投稿しました。",
+    },
+}
+
+
 def build_real_diff_summary(
-    diff_files: list[Any], issues: list[Any], max_bullets: int = 4
+    diff_files: list[Any],
+    issues: list[Any],
+    max_bullets: int = 4,
+    lang: str = "en",
+    inline_published: int = 0,
 ) -> str:
     """Sinh phan tich diff thuc te (khong chua text mau co san)."""
+    lang = lang if lang in _SUMMARY_STRINGS else "en"
+    s = _SUMMARY_STRINGS[lang]
     files = [_file_stats(f) for f in (diff_files or [])]
     total_add = sum(f["additions"] for f in files)
     total_del = sum(f["deletions"] for f in files)
@@ -377,16 +411,18 @@ def build_real_diff_summary(
     bullets: list[str] = []
     if files:
         ext_summary = ", ".join(f"{k}:{v}" for k, v in sorted(ext_counts.items()))
-        bullets.append(f"Tong {len(files)} file duoc doi ({total_add} them / {total_del} xoa), loai file: {ext_summary}.")
+        bullets.append(s["files_changed"].format(n=len(files), add=total_add, delete=total_del, exts=ext_summary))
         if top_files:
             named = "; ".join(f"{f['filename']}(+{f['additions']}/-{f['deletions']})" for f in top_files)
-            bullets.append(f"File co thay doi nhieu nhat: {named}.")
+            bullets.append(s["top_files"].format(named=named))
     else:
-        bullets.append("Khong co file nao duoc thong qua diff.")
+        bullets.append(s["no_files"])
 
     if issue_count:
-        bullets.append(f"Co {issue_count} issue lien ket can kiem tra tuong phap.");
+        bullets.append(s["issues_linked"].format(n=issue_count))
+    elif inline_published:
+        bullets.append(s["inline_published"].format(n=inline_published))
     else:
-        bullets.append("Khong co issue nao duoc lien ket.")
+        bullets.append(s["no_issues"])
 
     return "\n".join(f"- {b}" for b in bullets[:max_bullets])

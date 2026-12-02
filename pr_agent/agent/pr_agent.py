@@ -84,6 +84,22 @@ _REVIEW_UPGRADE_ACTIONS = frozenset({
     "ask", "ask_question", "ask_line",
 })
 
+# The response-language directive is appended per command; without markers a
+# Vietnamese PR followed by a Japanese PR would leave BOTH locale instructions
+# in the shared global settings and produce mixed-language output.
+_LANG_INSTR_BEGIN = "<!-- pr-agent-response-language:begin -->"
+_LANG_INSTR_END = "<!-- pr-agent-response-language:end -->"
+
+
+def _strip_lang_instruction_block(text: str) -> str:
+    begin = text.find(_LANG_INSTR_BEGIN)
+    if begin == -1:
+        return text
+    end = text.find(_LANG_INSTR_END, begin)
+    if end == -1:
+        return text[:begin]
+    return (text[:begin] + text[end + len(_LANG_INSTR_END):]).strip()
+
 
 def _apply_review_upgrade_for_command(pr_url: str) -> None:
     """Apply elite review instructions + learned invariants on non-webhook paths.
@@ -466,31 +482,37 @@ class PRAgent:
                     "Failed to apply review upgrade; continuing with base instructions"
                 )
 
-        # Append the response language in the extra instructions
+        # Append the response language in the extra instructions. The marked
+        # block is stripped unconditionally first: an English PR following a
+        # Vietnamese/Japanese one must not inherit the stale locale directive.
         response_language = get_settings().config.get('response_language', 'en-us')
-        if response_language.lower() != 'en-us':
-            get_logger().info(f'User has set the response language to: {response_language}')
-            for key in get_settings():
-                setting = get_settings().get(key)
-                if isinstance(setting, dynaconf.DataDict):
-                    if hasattr(setting, 'extra_instructions'):
-                        current_extra_instructions = setting.extra_instructions
+        for key in get_settings():
+            setting = get_settings().get(key)
+            if isinstance(setting, dynaconf.DataDict):
+                if hasattr(setting, 'extra_instructions'):
+                    current_extra_instructions = _strip_lang_instruction_block(
+                        str(setting.extra_instructions or "")
+                    )
 
-                        # Define the language-specific instruction and the separator
-                        lang_instruction_text = (f"Your response MUST be written in the language corresponding "
-                                                 f"to locale code: '{response_language}'. This is crucial. "
-                                                 f"Keep schema control values (such as 'No', 'Yes', 'None', "
-                                                 f"'false') in their original English form and do not translate them.")
-                        separator_text = "\n======\n\nIn addition, "
+                    if response_language.lower() == 'en-us':
+                        setting.extra_instructions = current_extra_instructions
+                        continue
 
-                        # Check if the specific language instruction is already present to avoid duplication
-                        if lang_instruction_text not in str(current_extra_instructions):
-                            if current_extra_instructions: # If there's existing text
-                                setting.extra_instructions = (str(current_extra_instructions)
-                                                              + separator_text + lang_instruction_text)
-                            else: # If extra_instructions was None or empty
-                                setting.extra_instructions = lang_instruction_text
-                        # If lang_instruction_text is already present, do nothing.
+                    get_logger().info(f'User has set the response language to: {response_language}')
+
+                    # Define the language-specific instruction and the separator
+                    lang_instruction_text = (f"Your response MUST be written in the language corresponding "
+                                             f"to locale code: '{response_language}'. This is crucial. "
+                                             f"Keep schema control values (such as 'No', 'Yes', 'None', "
+                                             f"'false') in their original English form and do not translate them.")
+                    lang_block = (f"{_LANG_INSTR_BEGIN}\n{lang_instruction_text}\n{_LANG_INSTR_END}")
+                    separator_text = "\n======\n\nIn addition, "
+
+                    if current_extra_instructions:
+                        setting.extra_instructions = (current_extra_instructions
+                                                      + separator_text + lang_block)
+                    else:
+                        setting.extra_instructions = lang_block
 
         action = action.lstrip("/").lower()
 
