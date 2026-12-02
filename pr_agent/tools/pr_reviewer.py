@@ -1020,11 +1020,20 @@ class PRReviewer:
                 return
             if not _finding_verification_enabled(get_settings().pr_reviewer):
                 return
+            extra_context = ""
+            try:
+                from pr_agent.algo.crossfile_context import collect_crossfile_context
+
+                extra_context = collect_crossfile_context(
+                    issues, self.patches_diff if isinstance(self.patches_diff, str) else "")
+            except Exception as e:
+                get_logger().warning(f"Cross-file context skipped: {type(e).__name__}: {e}")
             result = verify_findings(
                 issues,
                 self.patches_diff,
                 ai_handler=self.ai_handler,
                 config=get_settings().pr_reviewer,
+                extra_context=extra_context or None,
             )
             review["key_issues_to_review"] = result.kept
             self._propagate_verification_metadata(issues, result)
