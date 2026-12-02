@@ -109,6 +109,43 @@ Từ research (Greptile/Cubic/Qodo/Anthropic/Meta/Google/Baz/Chinese ecosystem..
 
 ---
 
+## P3 — Close the Cubic gap (repo-context verification)
+
+Head-to-head evidence (library-management PR#270, 2026-12-02): trên cùng 1 diff, Cubic tìm được 4 lỗi repo-context severity P0/P1 mà reviewer miss hoàn toàn — tất cả đều là lớp bug **không thể thấy từ diff alone**:
+
+| Cubic finding | Loại | Tại sao miss |
+|---|---|---|
+| `app/Models/Reservation.php` không tồn tại → `require_once` fatal | missing file | diff-only không biết repo tree |
+| `books.available_copies` sai tên cột (schema dùng `available_quantity`) | wrong identifier | cần schema/model context |
+| `Book::find()` trả array, không phải object → `$book->available_copies` luôn null | wrong assumption về API | cần signature của `Book::find` |
+| Không có route registration → endpoints 404 | missing wiring | cần routes config |
+
+Trong khi đó reviewer bắt tốt bug trong-diff (SQLi, race condition, IDOR, missing import). **Gap = repo context, không phải reasoning.**
+
+### P3.1 — Repo knowledge index (moat, ưu tiên cao nhất)
+- `.gitnexus` index đã tồn tại trên library-management (14,224 symbols, 34,600 relationships, 619 flows) — **tận dụng ngay**, không cần xây mới. `shino_context_enricher` query GitNexus `context`/`query`/`impact` cho các file trong diff → inject symbols/routes/schema liên quan vào prompt trước review.
+- Fallback cho repo không có index: tree-sitter symbol index đơn giản (files/classes/functions) + ripgrep-based identifier existence check.
+- Deliverable: `algo/repo_context.py` — input diff filenames → output context block (definitions, call sites, schema/routes hints) append vào `extra_instructions` hoặc patch context.
+
+### P3.2 — Deterministic existence verification (precision, không cần LLM)
+- Pre-review check (engine-side, trước khi gọi LLM): với mỗi identifier mới xuất hiện trong diff (class names, `Model::`, column names, route paths), verify tồn tại trong repo index → inject cảnh báo "identifier X không tìm thấy trong repo" vào prompt hoặc tự tạo finding P1.
+- Post-review check: mỗi finding claim "X is undefined/missing/not registered" → verify ngược lại repo index trước khi publish (chặn cả hallucination lẫn miss).
+- Đây là lớp Cubic thắng nhờ repo scan — implement được deterministic, rẻ, không tốn token.
+
+### P3.3 — Wire crossfile context vào webhook path
+- `SHINO_CROSSFILE_CONTEXT` hiện opt-in qua env — chuyển sang per-repo settings (`.pr_agent.toml` hoặc repo_memory config) để bật riêng repo có index tốt.
+- Verify `SHINO_CROSSFILE_REPO` resolution hoạt động trên webhook server (env vars có được set không — learnings agent từng phát hiện env unset → glob-all fallback; cần repo-slug wiring tương tự).
+
+### P3.4 — Corpus case mới
+- Thêm case vào `evals/corpus/review_cases_hard.json`: PR tham chiếu model/file/column không tồn tại + thiếu route (mô phỏng PR#270) → đo recall trước/sau P3.1+P3.2.
+
+### P3.5 — Verify trên prod
+- Enable P3.1+P3.2 cho `hayato-shino05/library-management` (có sẵn .gitnexus) → retrigger PR#270-style diff → so findings với Cubic baseline (4 repo-context bugs).
+
+**Success criteria**: bắt được ≥3/4 repo-context bug classes của Cubic trên test PR, FP không tăng trên FP-XSS-01 adversarial case.
+
+---
+
 ## Proof branches — trạng thái merge
 
 | Branch | Commit | Trạng thái |

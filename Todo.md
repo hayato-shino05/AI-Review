@@ -104,3 +104,13 @@ Nguyên tắc: không promote lên PLAN.md cho tới khi có A/B proof trên cor
 - [ ] **Review depth tiers per repo** (Anthropic Quick/Standard/Deep; Greptile 1/3/10 credits): config per-repo độ sâu review — gắn với risk-tier routing.
 - [ ] **Checklist-based auditable coverage** (review-code.dev): fixed rule-category checklist, report categories đã check — auditability thay vì freeform.
 - [ ] **Textual context > code context** (ContextCRBench finding): prioritize issue/PR description vào prompt — củng cố ticket-aware validation, rẻ.
+
+### P3 — Close the Cubic gap (repo-context verification, từ head-to-head PR#270)
+
+Evidence: Cubic tìm 4 repo-context P0/P1 mà reviewer miss (missing `Reservation.php`, sai tên cột `available_copies`, `Book::find` trả array, thiếu route) — gap là repo context, không phải reasoning. Xem PLAN.md P3.
+
+- [ ] **P3.1 Repo knowledge index**: tận dụng `.gitnexus` có sẵn trên library-management (14k symbols) — `algo/repo_context.py` query context/impact cho diff files → inject vào prompt. Fallback: tree-sitter symbol index + ripgrep existence check.
+- [ ] **P3.2 Deterministic existence verification**: pre-review check identifiers trong diff vs repo index (missing file/symbol/column → auto-finding P1); post-review verify claims "X undefined/missing" trước khi publish. Rẻ, không tốn token.
+- [ ] **P3.3 Crossfile context vào webhook path**: `SHINO_CROSSFILE_CONTEXT` env-only → per-repo settings; verify `SHINO_CROSSFILE_REPO` resolution trên webhook server.
+- [ ] **P3.4 Corpus case**: thêm case PR tham chiếu model/column/route không tồn tại vào `review_cases_hard.json`.
+- [ ] **P3.5 Prod verify**: enable cho library-management → retrigger → so với Cubic baseline 4 bugs. Success: ≥3/4 bug classes, FP không tăng.
