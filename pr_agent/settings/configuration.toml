@@ -261,6 +261,19 @@ repo_context_exclude_repos=[]
 # crossfile_context_repos restricts it to listed owner/repo slugs (empty = all).
 crossfile_context_enabled=false
 crossfile_context_repos=[]
+# Deterministic existence verification (default on): verify references in added diff
+# lines (require/include paths, relative imports, class/route-handler refs, SQL tables)
+# against a local repo view — the provider's repo_path, an existing checkout, or a
+# shallow clone — and inject [P1] findings for high-confidence misses. Also re-checks
+# published findings that claim something is "undefined"/"missing"/"not registered".
+# existence_check_repo_path pins the checkout; existence_check_max_findings caps injected
+# findings; existence_check_uncertain_note appends a note to unverifiable claims.
+existence_check_enabled=true
+existence_check_repo_path=""
+existence_check_clone_timeout_seconds=60
+existence_check_max_references=60
+existence_check_max_findings=10
+existence_check_uncertain_note=false
 
 [pr_description] # /describe #
 publish_labels=false
