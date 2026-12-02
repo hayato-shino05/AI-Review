@@ -1704,11 +1704,19 @@ def apply_existence_check(data: dict, git_provider: Any) -> dict:
                     for i in issues if isinstance(i, dict)
                 }
                 added = 0
+                injected_sigs: set[tuple[str, str]] = set()
                 for f in new_findings:
                     key = (f["relevant_file"], str(f["start_line"]),
                            str(f.get("issue_header") or f.get("issue_content") or "")[:40])
                     if key in existing:
                         continue
+                    # Collapse per-line repeats of the same deterministic check
+                    # on the same file into a single finding.
+                    sig = (str(f.get("issue_header") or ""), f["relevant_file"],
+                           str(f.get("issue_content") or "")[:60])
+                    if sig in injected_sigs:
+                        continue
+                    injected_sigs.add(sig)
                     existing.add(key)
                     issues.append(f)
                     added += 1
