@@ -506,8 +506,16 @@ def generate_dynamic_file_overview(filename: str, patch: str) -> str:
     return overview
 
 
-def _mermaid_id(name: str) -> str:
-    return re.sub(r"[^A-Za-z0-9]", "", name) or "node"
+def _mermaid_id(name: str, used: dict[str, str]) -> str:
+    base = re.sub(r"[^A-Za-z0-9]", "", name) or "node"
+    if base[0].isdigit():
+        base = "n" + base
+    node_id, i = base, 2
+    while node_id in used:
+        node_id = f"{base}_{i}"
+        i += 1
+    used[node_id] = name
+    return node_id
 
 
 def generate_dynamic_mermaid(files_list: list[str], patch: str) -> str:
@@ -521,6 +529,7 @@ def generate_dynamic_mermaid(files_list: list[str], patch: str) -> str:
     code_exts = {
         ".rs", ".py", ".js", ".ts", ".tsx", ".jsx", ".go", ".java", ".cs",
         ".kt", ".swift", ".rb", ".php", ".cpp", ".cc", ".cxx", ".h", ".hpp",
+        ".vue", ".svelte",
     }
     for f in files_list:
         base = os.path.basename(f)
@@ -532,26 +541,37 @@ def generate_dynamic_mermaid(files_list: list[str], patch: str) -> str:
         if low in config_names or ext.lower() in config_exts:
             config_modules.append(base)
         elif ext.lower() in code_exts:
-            # Giữ nguyên tên file kèm extension cho Rust để nhận biệt node riêng (vd: lib.rs)
-            code_modules.append(base if ext.lower() == ".rs" else os.path.splitext(base)[0])
+            # Nhãn module: đường dẫn tương đối bỏ extension (rust giữ ext để phân biệt lib.rs);
+            # dedupe theo label để tránh 2 file cùng basename đụng node id.
+            stem = f if ext.lower() == ".rs" else os.path.splitext(f)[0]
+            label = stem.replace("\\", "/")
+            if label not in code_modules:
+                code_modules.append(label)
         if len(code_modules) + len(config_modules) >= 6:
             break
     lines = [header]
     if _extract_defs(patch):
         lines.append(f"  %% Định nghĩa phát hiện: {', '.join(_extract_defs(patch))}")
+    used_ids: dict[str, str] = {}
+    module_ids: dict[str, str] = {}
     if config_modules:
         lines.append("  subgraph BuildConfig")
         for m in config_modules:
-            mid = _mermaid_id(m)
+            mid = _mermaid_id(m, used_ids)
+            module_ids[m] = mid
             label = m.replace('"', "'")
             lines.append(f'    {mid}["{label}"]')
         lines.append("  end")
+    for m in code_modules:
+        module_ids[m] = _mermaid_id(m, used_ids)
+        label = m.replace('"', "'")
+        lines.append(f'  {module_ids[m]}["{label}"]')
     for i in range(len(code_modules) - 1):
-        a = _mermaid_id(code_modules[i])
-        b = _mermaid_id(code_modules[i + 1])
-        la = code_modules[i].replace('"', "'")
-        lb = code_modules[i + 1].replace('"', "'")
-        lines.append(f'  {a}["{la}"] --> {b}["{lb}"]')
+        a = module_ids[code_modules[i]]
+        b = module_ids[code_modules[i + 1]]
+        if a == b:
+            continue
+        lines.append(f"  {a} --> {b}")
     if not code_modules and not config_modules:
         lines.append('  unknown["unknown"]')
     return "\n".join(lines)
