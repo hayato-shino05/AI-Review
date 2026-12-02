@@ -219,3 +219,211 @@ def test_disabled_setting_skips(fixture_repo, monkeypatch):
     assert stats["skipped"] is True
     assert data["review"]["key_issues_to_review"] == []
     monkeypatch.setattr(ec, "get_settings", real_get_settings)
+
+
+# ---------------------------------------------------------------------------
+# P3.6 repo-context checks (model columns, return shape, route registration)
+# ---------------------------------------------------------------------------
+
+def _make_repo(tmp_path: Path, files: dict) -> Path:
+    root = tmp_path / "repo"
+    for rel, content in files.items():
+        p = root / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(content, encoding="utf-8")
+    _git(root, "init", "-q")
+    _git(root, "config", "user.email", "t@t")
+    _git(root, "config", "user.name", "t")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "init")
+    return root
+
+
+_COMPOSER = '{"autoload":{"psr-4":{"App\\\\":"app/"}}}'
+
+_BOOK_MODEL = """<?php
+namespace App\\Models;
+class Book {
+    protected static $table = 'books';
+    protected static $fillable = ['id', 'title', 'available_quantity'];
+    public static function find($id) {
+        $db = Database::getInstance();
+        $result = $db->select("SELECT * FROM books WHERE id = ?", [$id]);
+        return $result[0] ?? null;
+    }
+    public static function create($data) {
+        $db = Database::getInstance();
+        $db->insert("INSERT INTO books (title, available_quantity) VALUES (?, ?)",
+                    [$data['title'], $data['available_quantity']]);
+    }
+}
+"""
+
+_BASE_CONTROLLER = "<?php\nnamespace App\\Http\\Controllers;\nclass BaseController {}\n"
+
+
+def _ctx_repo(tmp_path: Path, extra_files: dict | None = None,
+              route_files: dict | None = None) -> Path:
+    files = {
+        "composer.json": _COMPOSER,
+        "app/Models/Book.php": _BOOK_MODEL,
+        "app/Http/Controllers/BaseController.php": _BASE_CONTROLLER,
+    }
+    files.update(extra_files or {})
+    files.update(route_files or {})
+    return _make_repo(tmp_path, files)
+
+
+def _hold_controller(prop_lines: list[str]) -> list[str]:
+    return [
+        "<?php",
+        "namespace App\\Http\\Controllers;",
+        "use App\\Models\\Book;",
+        "class HoldController extends BaseController {",
+        "    /** POST /api/holds/create */",
+        "    public function create() {",
+        "        $book = Book::find($id);",
+        *prop_lines,
+        "    }",
+        "}",
+    ]
+
+
+def test_wrong_model_column_flagged(tmp_path):
+    repo = _ctx_repo(tmp_path)
+    lines = _hold_controller([
+        "        if ($book->available_copies < 1) { return; }",
+        "        $book->available_copies = 0;",
+    ])
+    findings = ec.check_diff_references(
+        [_fp("app/Http/Controllers/HoldController.php", lines)], repo)
+    text = _contents(findings)
+    assert "not defined on that model" in text
+    assert "available_copies" in text
+    assert "available_quantity" in text  # 'found:' sample lists real columns
+
+
+def test_correct_model_column_not_flagged(tmp_path):
+    repo = _ctx_repo(tmp_path)
+    lines = _hold_controller([
+        "        $t = $book->title;",
+        "        $q = $book['available_quantity'];",
+    ])
+    findings = ec.check_diff_references(
+        [_fp("app/Http/Controllers/HoldController.php", lines)], repo)
+    text = _contents(findings)
+    assert "not defined on that model" not in text
+
+
+def test_array_return_object_access_flagged(tmp_path):
+    repo = _ctx_repo(tmp_path)
+    # `title` IS a real column — only the array/object mismatch should fire.
+    lines = _hold_controller(["        echo $book->title;"])
+    findings = ec.check_diff_references(
+        [_fp("app/Http/Controllers/HoldController.php", lines)], repo)
+    text = _contents(findings)
+    assert "returns array-shaped data" in text or "array-shaped data" in text
+    assert "not defined on that model" not in text
+
+
+def test_array_key_access_not_flagged_for_shape(tmp_path):
+    repo = _ctx_repo(tmp_path)
+    lines = _hold_controller(["        echo $book['title'];"])
+    findings = ec.check_diff_references(
+        [_fp("app/Http/Controllers/HoldController.php", lines)], repo)
+    text = _contents(findings)
+    assert "array-shaped data" not in text
+    assert "not defined on that model" not in text
+
+
+def test_magic_get_model_skipped(tmp_path):
+    magic = _BOOK_MODEL.replace(
+        "public static function find", "public function __get($k) { return null; }\n"
+        "    public static function find")
+    repo = _ctx_repo(tmp_path, {"app/Models/Book.php": magic})
+    lines = _hold_controller(["        echo $book->totally_made_up;"])
+    findings = ec.check_diff_references(
+        [_fp("app/Http/Controllers/HoldController.php", lines)], repo)
+    text = _contents(findings)
+    assert "not defined on that model" not in text
+
+
+def test_missing_route_registration_flagged(tmp_path):
+    repo = _ctx_repo(tmp_path, route_files={
+        "routes/api.php": "<?php\nRoute::get('/health', 'HealthController@ping');\n",
+    })
+    lines = [
+        "<?php",
+        "namespace App\\Http\\Controllers;",
+        "use App\\Models\\Book;",
+        "class HoldController extends BaseController {",
+        "    /** POST /api/holds/create */",
+        "    public function create() {",
+        "        $book = Book::find($id);",
+        "        echo $book->title;",
+        "    }",
+        "}",
+    ]
+    findings = ec.check_diff_references(
+        [_fp("app/Http/Controllers/HoldController.php", lines)], repo)
+    text = _contents(findings)
+    assert "route registration" in text
+    assert "HoldController" in text
+
+
+def test_route_present_not_flagged(tmp_path):
+    repo = _ctx_repo(tmp_path, route_files={
+        "routes/api.php": "<?php\nRoute::post('/api/holds', 'HoldController@create');\n",
+    })
+    lines = [
+        "<?php",
+        "namespace App\\Http\\Controllers;",
+        "class HoldController extends BaseController {",
+        "    public function create() { }",
+        "}",
+    ]
+    findings = ec.check_diff_references(
+        [_fp("app/Http/Controllers/HoldController.php", lines)], repo)
+    text = _contents(findings)
+    assert "route registration" not in text
+
+
+def test_route_check_skipped_without_route_files(tmp_path):
+    repo = _ctx_repo(tmp_path)  # no routes/* files at all
+    lines = [
+        "<?php",
+        "namespace App\\Http\\Controllers;",
+        "class LonelyController extends BaseController {",
+        "    public function create() { }",
+        "}",
+    ]
+    findings = ec.check_diff_references(
+        [_fp("app/Http/Controllers/LonelyController.php", lines)], repo)
+    text = _contents(findings)
+    assert "route registration" not in text
+
+
+def test_context_checks_disabled_by_settings(tmp_path, monkeypatch):
+    repo = _ctx_repo(tmp_path)
+    lines = _hold_controller(["        echo $book->available_copies;"])
+
+    real_get_settings = ec.get_settings
+
+    class _S:
+        pr_reviewer = {
+            "existence_check_column_check": False,
+            "existence_check_return_shape_check": False,
+            "existence_check_route_check": False,
+        }
+
+        def get(self, k, d=None):
+            return d
+
+    monkeypatch.setattr(ec, "get_settings", lambda: _S())
+    findings = ec.check_diff_references(
+        [_fp("app/Http/Controllers/HoldController.php", lines)], repo)
+    monkeypatch.setattr(ec, "get_settings", real_get_settings)
+    text = _contents(findings)
+    assert "not defined on that model" not in text
+    assert "array-shaped data" not in text
+    assert "route registration" not in text

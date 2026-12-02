@@ -274,6 +274,13 @@ existence_check_clone_timeout_seconds=60
 existence_check_max_references=60
 existence_check_max_findings=10
 existence_check_uncertain_note=false
+# P3.6 repo-context checks (PHP): wrong model column/property names, array-vs-object
+# finder returns, and controller files with no route registration. Each is
+# independently gated; existence_check_context_max_refs caps tracked variables.
+existence_check_column_check=true
+existence_check_return_shape_check=true
+existence_check_route_check=true
+existence_check_context_max_refs=40
 
 [pr_description] # /describe #
 publish_labels=false
