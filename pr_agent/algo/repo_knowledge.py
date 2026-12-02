@@ -283,6 +283,32 @@ def _is_source_path(path: str) -> bool:
     return PurePosixPath(path).suffix.lower() in _SOURCE_EXTS
 
 
+_FILE_HEADER_RE = re.compile(r"^## File: '([^']+)'")
+_ADDED_LINE_RE = re.compile(r"^\d+ \+(.*)$")
+
+
+def _added_contents_by_path(diff_text: str) -> dict[str, str]:
+    """Map ``## File: 'path'`` sections to their added (``+``) lines.
+
+    Used as fallback content for files absent on the base ref (PR-added files),
+    whose references still need checking against the repository.
+    """
+    out: dict[str, list[str]] = {}
+    current: str | None = None
+    for line in (diff_text or "").splitlines():
+        header = _FILE_HEADER_RE.match(line)
+        if header:
+            current = header.group(1).strip()
+            out.setdefault(current, [])
+            continue
+        if current is None:
+            continue
+        added = _ADDED_LINE_RE.match(line)
+        if added:
+            out[current].append(added.group(1))
+    return {p: "\n".join(lines) for p, lines in out.items() if lines}
+
+
 def _lang_for(path: str) -> str:
     suffix = PurePosixPath(path).suffix.lower()
     if suffix == _PHP_EXT:
@@ -510,12 +536,21 @@ def collect_repo_knowledge(
 
         route_candidate_files: list[str] = []
         gitnexus_names: list[str] = []
+        added_contents = _added_contents_by_path(diff_text)
 
         for path in paths:
             content = read(path)
+            added = added_contents.get(path)
             if content is None:
-                # File added by the PR is absent on the base ref — expected.
-                continue
+                # File added by the PR is absent on the base ref — fall back to
+                # the added lines from the diff so new files' references are
+                # still checked against the repo.
+                content = added
+                if content is None:
+                    continue
+            elif added:
+                # Modified file: also scan the PR's added lines for new refs.
+                content = content + "\n" + added
             targets, classes, route_decorated = _extract_references(content, path)
             if route_decorated:
                 route_candidate_files.extend(route_decorated)
