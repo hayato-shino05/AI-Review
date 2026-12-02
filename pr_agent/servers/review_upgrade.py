@@ -106,6 +106,12 @@ INSTRUCTIONS_VI = """
 - **Scheduler & Loop Timers**: Các hàm tick/update định kỳ (như `zone.update()`, vòng lặp 5s) chạy vô điều kiện theo chu kỳ máy chủ, KHÔNG PHỤ THUỘC vào số lượng người chơi kết nối. Không được phán đoán là logic chết.
 - **Mob & Entity State**: Nhánh kiểm tra `isDie()` hoặc `hp <= 0` chỉ kích hoạt sau khi quái đã bị tiêu diệt, không được nhầm lẫn với trạng thái quái còn sống.
 - **User-Directed Scope**: Những thay đổi ngoài phạm vi issue ban đầu nhưng có căn cứ chỉ đạo từ PR author là Scope Extension hợp lệ, xử lý bằng ghi chú chứ KHÔNG báo lỗi defect.
+
+### 10. Văn phong tiếng Việt tự nhiên (theo skill `human`):
+- Viết như người Việt thật: câu ngắn tự nhiên, động từ quen thuộc, đọc nhẩm phải giống người nói — cấm giọng dịch máy, văn AI, hay từ đệm rỗng.
+- Đưa kết luận/vấn đề kỹ thuật lên đầu; không mở đầu xã giao, không câu chốt lặp lại ý đã nói.
+- Giữ nguyên identifier: tên biến, đường dẫn file, API, command, package, tên riêng — tuyệt đối không dịch hay phiên âm.
+- Không khẳng định điều chưa kiểm chứng: phân biệt rõ fact đã đo được trong diff với giả định, và nêu rõ phần chưa xác minh.
 """
 
 INSTRUCTIONS_JA = """
@@ -176,6 +182,12 @@ INSTRUCTIONS_JA = """
 - **スケジューラとループタイマー**: `zone.update()` や 5 秒ループのような定期 tick/update 関数はサーバーの周期で無条件に実行され、接続プレイヤー数に依存しません。デッドロジックと判定してはいけません。
 - **Mob・エンティティ状態**: `isDie()` や `hp <= 0` の分岐はモブが破壊された後にのみ発火します。生存状態の処理と混同しないでください。
 - **ユーザー指示によるスコープ**: 元の issue 範囲外でも PR 作者の明示的な指示に基づく変更は正当な Scope Extension です。欠陥として報告せず、注記に留めてください。
+
+### 10. 自然な日本語の文体規範 (docs-ja skill):
+- 技術内容から即座に書き始める。言語のメタ宣言（「このドキュメントは日本語で」等）は禁止。
+- em-dash（—, ──）の使用禁止。読点・句点・短文への分割で記述する。
+- 技術識別子・パス・コマンド・API名・変数名は原文のまま保持する。カタカナ化・意訳は禁止。
+- 挨拶・お世辞・空虚な前置きは禁止。検証済みの事実と仮説を分離し、未検証の断定をしない。
 """
 
 INSTRUCTIONS_EN = """
@@ -341,6 +353,7 @@ def _review_dimensions_enabled() -> bool:
 
 DESCRIPTION_INSTRUCTIONS_VI = """
 [CRITICAL INSTRUCTION FOR PR BODY / DESCRIPTION GENERATION]:
+Văn phong tiếng Việt tự nhiên (skill `human`): câu ngắn tự nhiên như người viết, không giọng dịch máy/văn AI, đưa nội dung kỹ thuật lên đầu, giữ nguyên identifier (tên file, API, command — không dịch), không khẳng định điều chưa kiểm chứng.
 Khi tạo hoặc chỉnh sửa nội dung PR Description / Body, BẮT BUỘC phải tuân thủ chuẩn cấu trúc 2 tầng (20 PRs Benchmark):
 
 ## 概要 (Overview)
@@ -372,6 +385,7 @@ Khi tạo hoặc chỉnh sửa nội dung PR Description / Body, BẮT BUỘC ph
 
 DESCRIPTION_INSTRUCTIONS_JA = """
 [CRITICAL INSTRUCTION FOR PR BODY / DESCRIPTION GENERATION]:
+日本語の自然な文体規範（docs-ja skill）: 技術内容から即座に書き始め、言語のメタ宣言・em-dash・挨拶/お世辞を禁止。技術識別子・パス・コマンド・API名は原文のまま保持し、カタカナ化・意訳しない。検証済みの事実と仮説を分離する。
 PR Description / Body を生成または更新する際は、必ず以下の2層構造（20 PRs Benchmark）に従ってください：
 
 ## 概要 (Overview)
