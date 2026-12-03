@@ -52,6 +52,12 @@ CALLEE_MAX_CALLEES = 6
 CALLEE_MAX_READS = 10             # separate small budget, on top of MAX_FILE_READS
 CALLEE_MAX_LINES = 30             # excerpt length per callee
 CALLEE_MAX_CHARS = 4_000          # total CALLEE CONTEXT section budget
+# P3.13 depth-2: resolve repo-local calls found inside an injected callee
+# excerpt. Bounded harder than depth-1 — few extra callees, own read budget,
+# still inside the same CALLEE_MAX_CHARS section budget.
+CALLEE_DEPTH2_MAX = 4
+CALLEE_DEPTH2_READS = 6
+CALLEE_DEPTH2_PER_PARENT = 2
 
 # P3.9 API route context: resolve frontend HTTP call literals in added lines
 # to backend route registrations, then inject the handler + service chain.
@@ -75,9 +81,12 @@ _ROUTE_CANDIDATES = (
     "config/routes.rb", "app/Http/routes.php",
     "app/urls.py", "urls.py", "app/routes.py", "routes.py",
     "src/routes", "routes/index.js", "routes/index.ts",
+    "backend/routes/api.php", "backend/routes/web.php",
+    "api/routes.php", "server/routes/index.js",
 )
 # Directory names whose files commonly hold route registrations.
-_ROUTE_DIR_CANDIDATES = ("routes", "app/routes", "src/routes", "backend/routes")
+_ROUTE_DIR_CANDIDATES = ("routes", "app/routes", "src/routes", "backend/routes",
+                         "api/routes", "server/routes")
 
 _CLASS_REF_RE = re.compile(r"\b(?:new|extends|implements)\s+([A-Z][A-Za-z0-9_]*)")
 _STATIC_REF_RE = re.compile(r"\b([A-Z][A-Za-z0-9_]*)::")
@@ -134,14 +143,19 @@ _API_DOCBLOCK_RE = re.compile(
     r"(?:@(?:route|method|api|endpoint)\b|#)\s*:?\s*"
     r"(GET|POST|PUT|PATCH|DELETE|HEAD)\s+((?:/|api/|https?://)[^\s'\"`,;)}\]]+)",
     re.IGNORECASE)
+# TS/axios call sites may carry generic type args (`http.get<T>(...)`,
+# `axios.request<T>({...})`) — the optional `<...>` group keeps those visible.
 _JS_HTTP_METHOD_RE = re.compile(
     r"\b(?:axios|http|https|api|client|request|service|ajax)\s*\.\s*"
-    r"(get|post|put|patch|delete|del|head|options|request)\s*\(\s*['\"`]([^'\"`]+)['\"`]",
+    r"(get|post|put|patch|delete|del|head|options|request)"
+    r"(?:\s*<[^()]*>)?\s*\(\s*['\"`]([^'\"`]+)['\"`]",
     re.IGNORECASE)
 _JS_FETCH_RE = re.compile(
     r"\bfetch\s*\(\s*['\"`]([^'\"`]+)['\"`]\s*(?:,\s*\{([^)]{0,300}))?\)")
 _JS_API_OBJECT_RE = re.compile(
-    r"\b(?:axios|api|client|request)\s*(?:\.\s*(?:request|fetch|post|get))?\s*\(\s*\{([^{}]{0,500})\}")
+    r"\b(?:axios|api|client|request)\s*"
+    r"(?:\.\s*(?:request|fetch|post|get|put|patch|delete|del|head|options))?"
+    r"(?:\s*<[^()]*>)?\s*\(\s*\{((?:[^{}]|\{[^{}]*\}){0,500})\}")
 _JS_API_NAMED_RE = re.compile(
     r"\bapi\s*\.\s*(?!(?:get|post|put|patch|delete|del|head|options|request)\b)"
     r"[A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*\s*\(\s*['\"`](/[^'\"`]+)['\"`]",
@@ -166,6 +180,7 @@ _ANY_ROUTE_METHODS = {"*", "ANY", "ALL"}
 _ROUTE_SKIP_METHODS = {
     "save", "update", "create", "delete", "validate", "response", "json",
     "redirect", "view", "route", "url", "asset", "old", "session", "auth",
+    "authorize",
     "cache", "config", "env", "request", "now", "today", "collect", "str",
     "arr", "dump", "dd", "abort", "throw", "fresh", "load", "push",
 }
@@ -173,6 +188,11 @@ _ROUTE_SKIP_METHODS = {
 _LARAVEL_ROUTE_RE = re.compile(
     r"\b(?:Route|Router)::\s*(get|post|put|patch|delete|any|resource|match|options)\s*"
     r"\(\s*['\"]([^'\"]+)['\"]", re.IGNORECASE)
+# Fluent route registrations chained off a group/middleware call, e.g.
+# ``Route::middleware('auth')->get('/x', [Ctrl::class, 'm'])``.
+_PHP_FLUENT_ROUTE_RE = re.compile(
+    r"->\s*(get|post|put|patch|delete|any)\s*\(\s*['\"]([^'\"]+)['\"]",
+    re.IGNORECASE)
 _EXPRESS_ROUTE_RE = re.compile(
     r"\b(?:router|app|server|api|bp)\s*\.\s*(get|post|put|patch|delete|all|use)\s*"
     r"\(\s*['\"]([^'\"]+)['\"]", re.IGNORECASE)
@@ -567,6 +587,14 @@ def _class_candidates(class_name: str, source_path: str) -> list[str]:
     return candidates
 
 
+def _rk_bool(name: str, default: bool) -> bool:
+    """Boolean ``pr_reviewer`` setting; default on any lookup failure."""
+    try:
+        return _as_bool_setting(get_settings().pr_reviewer.get(name, default), default)
+    except Exception:
+        return default
+
+
 def _route_files(backend) -> list[str]:
     found: list[str] = []
     for candidate in _ROUTE_CANDIDATES:
@@ -678,6 +706,15 @@ def _resolve_callee_path(backend, source_path: str, kind: str, ref: str,
                          aliases: dict[str, str],
                          imports: dict[str, str]) -> str | None:
     """Map a callee reference to a repo file, or None when unresolvable."""
+    # Monorepo layouts keep the app under backend/ — when the importer lives
+    # there, PSR-4-style candidates are backend/-relative too.
+    prefix = "backend/" if source_path.startswith("backend/") else ""
+
+    def _cands(base: list[str]) -> list[str]:
+        if prefix:
+            return base + [prefix + c for c in base]
+        return base
+
     try:
         if kind == "php_class":
             v = ref.strip().lstrip("\\")
@@ -687,8 +724,8 @@ def _resolve_callee_path(backend, source_path: str, kind: str, ref: str,
             fqcn = v if "\\" in v else aliases.get(short)
             candidates: list[str] = []
             if fqcn:
-                candidates += _candidate_paths("phpns:" + fqcn.lstrip("\\"), source_path)
-            candidates += _class_candidates(short, source_path)
+                candidates += _cands(_candidate_paths("phpns:" + fqcn.lstrip("\\"), source_path))
+            candidates += _cands(_class_candidates(short, source_path))
             for cand in candidates:
                 if cand and backend.exists(cand):
                     return cand
@@ -697,7 +734,7 @@ def _resolve_callee_path(backend, source_path: str, kind: str, ref: str,
             fqcn = ref.strip().lstrip("\\")
             if not fqcn or fqcn.rsplit("\\", 1)[-1].lower() in _CALLEE_SKIP_NAMES:
                 return None
-            for cand in _candidate_paths("phpns:" + fqcn, source_path):
+            for cand in _cands(_candidate_paths("phpns:" + fqcn, source_path)):
                 if backend.exists(cand):
                     return cand
             return None
@@ -705,7 +742,7 @@ def _resolve_callee_path(backend, source_path: str, kind: str, ref: str,
             module = ref.strip().strip(".")
             if not module or module.split(".")[0].lower() in _CALLEE_SKIP_NAMES:
                 return None
-            for cand in _candidate_paths("pymod:" + module, source_path):
+            for cand in _cands(_candidate_paths("pymod:" + module, source_path)):
                 if backend.exists(cand):
                     return cand
             return None
@@ -717,7 +754,7 @@ def _resolve_callee_path(backend, source_path: str, kind: str, ref: str,
         if kind == "py_class":
             module = imports.get(name)
             if module:
-                for cand in _candidate_paths("pymod:" + module, source_path):
+                for cand in _cands(_candidate_paths("pymod:" + module, source_path)):
                     if backend.exists(cand):
                         return cand
             return backend.find_file(name + ".py")
@@ -834,6 +871,9 @@ def _collect_callee_context(backend, paths: Sequence[str],
     seen: set[tuple[str, str]] = set()
     reads = 0
     emitted = 0
+    # (kind, ref, method, resolved path, file src, excerpt, label) per emitted
+    # depth-1 callee — the depth-2 pass expands calls inside these excerpts.
+    emitted_entries: list[tuple[str, str, str, str, str, str, str]] = []
 
     def read_callee(path: str) -> str | None:
         nonlocal reads
@@ -870,12 +910,60 @@ def _collect_callee_context(backend, paths: Sequence[str],
             if not excerpt:
                 continue
             emitted += 1
-            block = (f"### `{_callee_label(kind, ref, method)}` — `{resolved}`\n"
-                     + excerpt)
+            label = _callee_label(kind, ref, method)
+            block = f"### `{label}` — `{resolved}`\n" + excerpt
             if total + len(block) > CALLEE_MAX_CHARS:
                 break
             blocks.append(block)
             total += len(block)
+            emitted_entries.append((kind, ref, method, resolved, src, excerpt, label))
+
+    # Depth-2 (P3.13): calls inside an injected callee excerpt resolve to a
+    # second hop — same static-call extraction, tighter caps, shared budgets.
+    if blocks and _rk_bool("repo_context_callee_depth_2", True):
+        depth2_reads = 0
+        depth2_emitted = 0
+        for kind, ref, method, cpath, csrc, cexc, clabel in emitted_entries:
+            if depth2_emitted >= CALLEE_DEPTH2_MAX or total >= CALLEE_MAX_CHARS:
+                break
+            clang = _lang_for(cpath)
+            caliases = _php_use_alias_map(csrc) if clang == "php" else {}
+            cimports = _py_from_imports(csrc) if clang == "python" else {}
+            per_parent = 0
+            for k2, r2, m2 in _extract_callees(cexc, cpath):
+                if (depth2_emitted >= CALLEE_DEPTH2_MAX
+                        or per_parent >= CALLEE_DEPTH2_PER_PARENT
+                        or total >= CALLEE_MAX_CHARS):
+                    break
+                try:
+                    p2 = _resolve_callee_path(
+                        backend, cpath, k2, r2, caliases, cimports)
+                except Exception:
+                    p2 = None
+                if not p2 or p2 == cpath:
+                    continue
+                key2 = (p2, m2 or k2)
+                if key2 in seen:
+                    continue
+                seen.add(key2)
+                if depth2_reads >= CALLEE_DEPTH2_READS:
+                    break
+                depth2_reads += 1
+                src2 = backend.read(p2)
+                if not src2:
+                    continue
+                exc2 = _callee_excerpt(src2, k2, r2, m2)
+                if not exc2:
+                    continue
+                depth2_emitted += 1
+                per_parent += 1
+                label2 = _callee_label(k2, r2, m2)
+                block = (f"### `{label2}` — `{p2}` (depth-2 via `{clabel}`)\n"
+                         + exc2)
+                if total + len(block) > CALLEE_MAX_CHARS:
+                    break
+                blocks.append(block)
+                total += len(block)
 
     if not blocks:
         return ""
@@ -1052,6 +1140,12 @@ def _parse_route_registrations(content: str, path: str) -> list[dict]:
             verb = m.group(1).lower()
             method = ("*" if verb in ("any", "resource", "match")
                       else _HTTP_METHOD_MAP.get(verb, "*"))
+            target = _laravel_target(content[m.end():m.end() + 400])
+            if target:
+                add(method, m.group(2), m.start(), target)
+        for m in _PHP_FLUENT_ROUTE_RE.finditer(content):
+            verb = m.group(1).lower()
+            method = "*" if verb == "any" else _HTTP_METHOD_MAP.get(verb, "*")
             target = _laravel_target(content[m.end():m.end() + 400])
             if target:
                 add(method, m.group(2), m.start(), target)
@@ -1268,6 +1362,8 @@ def _route_callees(backend, read_fn, excerpt: str, file_path: str,
                 if len(out) >= API_ROUTE_MAX_EXCERPTS:
                     break
                 cands = _candidate_paths("phpns:" + fqcn, file_path)
+                if file_path.startswith("backend/"):
+                    cands += ["backend/" + c for c in cands]
                 cpath = next((c for c in cands if backend.exists(c)), None)
                 if not cpath or cpath == file_path or cpath in emitted:
                     continue
@@ -1552,11 +1648,12 @@ def collect_repo_knowledge(
             get_logger().debug(f"repo_knowledge: callee context failed: {e}")
 
         api_route_ctx = ""
-        try:
-            api_route_ctx = _collect_api_route_context(
-                backend, paths, added_contents)
-        except Exception as e:
-            get_logger().debug(f"repo_knowledge: api route context failed: {e}")
+        if _rk_bool("repo_context_api_route_enabled", True):
+            try:
+                api_route_ctx = _collect_api_route_context(
+                    backend, paths, added_contents)
+            except Exception as e:
+                get_logger().debug(f"repo_knowledge: api route context failed: {e}")
 
         sections: list[str] = []
         if missing_files:

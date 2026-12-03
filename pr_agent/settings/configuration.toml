@@ -256,6 +256,14 @@ repo_context_enabled=true
 # owner/repo slugs (empty = all repos); repo_context_exclude_repos is a denylist.
 repo_context_repos=[]
 repo_context_exclude_repos=[]
+# Depth-2 callee expansion (P3.13): also resolve repo-local calls found inside
+# an injected CALLEE CONTEXT excerpt — one extra hop, tightly bounded (max 4
+# extra callees, 6 extra file reads, still inside the 4k-char section budget).
+repo_context_callee_depth_2=true
+# API ROUTE CONTEXT (P3.9/P3.14): resolve frontend HTTP call literals in added
+# lines (axios/fetch/http.* incl. TS generic call sites) to backend route
+# registrations and inject the handler/service chain. Set false to skip.
+repo_context_api_route_enabled=true
 # Cross-file verifier context (P3.3): also enabled by SHINO_CROSSFILE_CONTEXT=1.
 # Requires a local checkout (SHINO_CROSSFILE_REPO or the provider's repo_path);
 # crossfile_context_repos restricts it to listed owner/repo slugs (empty = all).
