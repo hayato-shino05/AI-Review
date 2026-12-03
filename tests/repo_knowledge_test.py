@@ -166,3 +166,111 @@ def test_callee_context_python(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         diff_text=_diff_text("api/holds.py", diff),
     )
     assert "CALLEE CONTEXT" not in block1
+
+
+# ---------------------------------------------------------------------------
+# P3.9 API ROUTE CONTEXT
+# ---------------------------------------------------------------------------
+
+@pytest.fixture()
+def api_route_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    root = tmp_path / "repo"
+    (root / "routes").mkdir(parents=True)
+    (root / "app/Http/Controllers/Api").mkdir(parents=True)
+    (root / "app/Services").mkdir(parents=True)
+    (root / "composer.json").write_text(
+        '{"autoload":{"psr-4":{"App\\\\":"app/"}}}', encoding="utf-8")
+    (root / "routes/api.php").write_text(
+        "<?php\n"
+        "use App\\Http\\Controllers\\Api\\HoldController;\n"
+        "\n"
+        "Route::post('/holds/{id}/fulfill', [HoldController::class, 'fulfill']);\n"
+        "Route::get('/holds', [HoldController::class, 'index']);\n", encoding="utf-8")
+    (root / "app/Http/Controllers/Api/HoldController.php").write_text(
+        "<?php\nnamespace App\\Http\\Controllers\\Api;\n"
+        "use App\\Services\\HoldService;\n"
+        "class HoldController {\n"
+        "    public function fulfill($id) {\n"
+        "        $user = auth()->user();\n"
+        "        $result = HoldService::fulfillHold($user->id, $id);\n"
+        "        return response()->json($result);\n"
+        "    }\n"
+        "    public function index() {\n"
+        "        return response()->json([]);\n"
+        "    }\n"
+        "}\n", encoding="utf-8")
+    (root / "app/Services/HoldService.php").write_text(
+        "<?php\nnamespace App\\Services;\n"
+        "class HoldService {\n"
+        "    public static function fulfillHold($userId, $bookId) {\n"
+        "        $loan = new \\App\\Models\\Loan();\n"
+        "        $loan->user_id = $userId;\n"
+        "        return $loan->save();\n"
+        "    }\n"
+        "}\n", encoding="utf-8")
+    monkeypatch.setenv(rk.ENV_ROOT, str(root))
+    return root
+
+
+TS_DIFF = [
+    "import http from '@/api/http'",
+    "",
+    "export async function fulfillHold(id: string) {",
+    "  return http.post(`/api/holds/${id}/fulfill`)",
+    "}",
+]
+
+
+def _api_section(block: str) -> str:
+    marker = "API ROUTE CONTEXT"
+    if marker not in block:
+        return ""
+    return block.split(marker, 1)[1]
+
+
+def test_api_route_context_resolves_frontend_to_service(api_route_repo):
+    block = rk.collect_repo_knowledge(
+        _provider(),
+        changed_paths=["frontend/src/api/holds.ts"],
+        diff_text=_diff_text("frontend/src/api/holds.ts", TS_DIFF),
+    )
+    assert block, "expected a REPO KNOWLEDGE block"
+    section = _api_section(block)
+    assert section, "expected an API ROUTE CONTEXT section"
+    # Full chain: frontend call -> route file -> controller -> service.
+    assert "FRONTEND CALL `/api/holds/${id}/fulfill`" in section
+    assert "METHOD POST" in section
+    assert "routes/api.php" in section
+    assert "HoldController::fulfill" in section
+    assert "app/Http/Controllers/Api/HoldController.php" in section
+    assert "HoldService::fulfillHold" in section
+    assert "app/Services/HoldService.php" in section
+    assert "fulfillHold($userId, $bookId)" in section
+
+
+def test_api_route_context_absent_without_route_files(api_route_repo):
+    # Remove route registrations: no backend match -> no section.
+    (api_route_repo / "routes/api.php").unlink()
+    block = rk.collect_repo_knowledge(
+        _provider(),
+        changed_paths=["frontend/src/api/holds.ts"],
+        diff_text=_diff_text("frontend/src/api/holds.ts", TS_DIFF),
+    )
+    assert "API ROUTE CONTEXT" not in block
+
+
+def test_api_route_context_skips_unmatched_path(api_route_repo):
+    diff = [
+        "import http from '@/api/http'",
+        "",
+        "export function ping() {",
+        "  return http.get('/api/no-such-endpoint')",
+        "}",
+    ]
+    block = rk.collect_repo_knowledge(
+        _provider(),
+        changed_paths=["frontend/src/api/ping.ts"],
+        diff_text=_diff_text("frontend/src/api/ping.ts", diff),
+    )
+    # Route file exists but nothing matches -> section omitted silently.
+    assert "API ROUTE CONTEXT" not in block
