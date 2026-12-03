@@ -74,6 +74,16 @@ ENV_PREEXISTING_TIER = "SHINO_PREEXISTING_TIER"
 VERIFIER_MODE_ENV = "SHINO_VERIFIER_MODE"
 VERIFIER_MODE_CURRENT = "current"
 VERIFIER_MODE_REFLECTOR = "reflector"
+# Opt-in framing for verifications that carry a REPO EVIDENCE block: the
+# verifier may CONFIRM/REFUTE findings settled by real repository content,
+# not just the diff. Also activated automatically whenever the collected
+# extra_context actually contains repo evidence.
+VERIFIER_MODE_REPO = "repo"
+
+# Marker prefix of the REPO EVIDENCE block emitted by
+# algo.verifier_repo_context.collect_verifier_repo_context; kept as a literal
+# so this module stays import-light.
+_REPO_EVIDENCE_MARKER = "=== REPO EVIDENCE"
 
 _VERDICT_CONFIRMED = "CONFIRMED"
 _VERDICT_REFUTED = "REFUTED"
@@ -335,8 +345,25 @@ Respond with ONLY a JSON array, no prose, no markdown fences:
 )
 
 
-def _system_prompt(tier_enabled: bool) -> str:
-    return _SYSTEM_PROMPT_TIER if tier_enabled else _SYSTEM_PROMPT
+_REPO_EVIDENCE_RULE = (
+    "- A REPO EVIDENCE section may be present: it contains real repository file "
+    "contents fetched for this review — authoritative repo data that may differ "
+    "from diff assumptions. A finding whose claim is settled by REPO EVIDENCE "
+    "may be CONFIRMED or REFUTED with a file:line citation from it; use "
+    "INSUFFICIENT_EVIDENCE only when the evidence does not settle the claim.\n"
+)
+
+
+def _system_prompt(tier_enabled: bool, repo_aware: bool = False) -> str:
+    prompt = _SYSTEM_PROMPT_TIER if tier_enabled else _SYSTEM_PROMPT
+    if not repo_aware:
+        return prompt
+    prompt = prompt.replace(
+        "(and the CROSS-FILE EVIDENCE section when present)",
+        "(the CROSS-FILE EVIDENCE and REPO EVIDENCE sections when present)")
+    return prompt.replace(
+        "- Every verdict requires an evidence citation",
+        _REPO_EVIDENCE_RULE + "- Every verdict requires an evidence citation", 1)
 
 
 def _build_user_prompt(batch: Sequence[Any], offset: int, diff_context: str,
@@ -379,22 +406,75 @@ Respond with ONLY a JSON array, no prose, no markdown fences:
 [{"index": <finding number>, "verdict": "CONFIRMED"|"REFUTED"|"INSUFFICIENT_EVIDENCE", "evidence": "<verbatim quote from the diff>", "reason": "...", "confidence": <0.0-1.0>}]"""
 
 
+# Repo-aware reflector variant: identical falsification framing, but a REPO
+# EVIDENCE section (real repository content fetched for this review) counts as
+# citable evidence, so findings it settles may be CONFIRMED or REFUTED.
+_REFLECTOR_SYSTEM_PROMPT_REPO = (_REFLECTOR_SYSTEM_PROMPT
+    .replace(
+        'You have NO access to the repository beyond the diff below — treat everything you "know" about the codebase as unavailable.',
+        'You have the diff below plus, when present, a REPO EVIDENCE section '
+        'containing real repository file contents fetched for this review — '
+        'authoritative repo data that may differ from diff assumptions. Treat '
+        'everything else you "know" about the codebase as unavailable.')
+    .replace(
+        "Counter-evidence means a line or hunk inside the diff itself",
+        "Counter-evidence means a line or hunk inside the diff or REPO EVIDENCE")
+    .replace(
+        '- Do not use outside knowledge of the repo, its conventions, or what the code "probably" does elsewhere. Only the diff below exists for you.',
+        "- Do not use outside knowledge beyond the provided diff and REPO "
+        "EVIDENCE. Repository conventions or behavior shown in neither remain "
+        "unavailable.")
+    .replace(
+        "- Findings that rest entirely on context outside the diff (callers, config, other files, runtime behavior) cannot be CONFIRMED or REFUTED from the diff alone — they are INSUFFICIENT_EVIDENCE.",
+        "- Findings that rest on context outside the diff may be CONFIRMED or "
+        "REFUTED when the REPO EVIDENCE section settles the claim; they remain "
+        "INSUFFICIENT_EVIDENCE when no provided evidence settles them.")
+    .replace(
+        '- For EVERY verdict, "evidence" must be a verbatim one-line quote copied exactly from the diff (with file:line when visible).',
+        '- For EVERY verdict, "evidence" must be a verbatim one-line quote '
+        'copied exactly from the diff or REPO EVIDENCE (with file:line when '
+        "visible).")
+    .replace(
+        '"evidence": "<verbatim quote from the diff>"',
+        '"evidence": "<verbatim quote from the diff or REPO EVIDENCE>"')
+    .replace(
+        "If you cannot quote a diff line, the verdict must be INSUFFICIENT_EVIDENCE.",
+        "If you cannot quote a diff or REPO EVIDENCE line, the verdict must be "
+        "INSUFFICIENT_EVIDENCE.")
+)
+
+
 def _build_reflector_user_prompt(batch: Sequence[Any], offset: int, diff_context: str,
                                  extra_context: str = "") -> str:
     findings_block = "\n\n".join(
         _describe_finding(offset + i + 1, finding) for i, finding in enumerate(batch))
-    extra_block = f"\n\nADDITIONAL CONTEXT (weaker evidence than the diff):\n{extra_context}\n" if extra_context else ""
-    return ("Each finding below was produced by another reviewer. Check it against the diff ONLY.\n"
-            "Your job is falsification: hunt for counter-evidence inside the diff. If the diff\n"
+    repo_evidence = _REPO_EVIDENCE_MARKER in (extra_context or "")
+    if extra_context:
+        label = ("REPO EVIDENCE (authoritative repository content fetched for "
+                 "this review — real repo data, may differ from diff "
+                 "assumptions):" if repo_evidence else
+                 "ADDITIONAL CONTEXT (weaker evidence than the diff):")
+        extra_block = f"\n\n{label}\n{extra_context}\n"
+    else:
+        extra_block = ""
+    scope = "diff and REPO EVIDENCE" if repo_evidence else "diff ONLY"
+    evidence = "the diff or REPO EVIDENCE" if repo_evidence else "the diff"
+    return (f"Each finding below was produced by another reviewer. Check it against the {scope}.\n"
+            f"Your job is falsification: hunt for counter-evidence inside {evidence}. If {evidence}\n"
             "does not settle the claim either way, answer INSUFFICIENT_EVIDENCE.\n\n"
-            f"{findings_block}\n\n=== DIFF (your only evidence) ===\n{diff_context}\n"
+            f"{findings_block}\n\n=== DIFF{' (your only evidence)' if not repo_evidence else ''} ===\n{diff_context}\n"
             f"=== END DIFF ==={extra_block}\nReturn the JSON array now.")
 
 
 def _verifier_mode() -> str:
-    """Resolve the prompt framing: ``SHINO_VERIFIER_MODE=reflector`` opts in."""
+    """Resolve the prompt framing: ``SHINO_VERIFIER_MODE`` opts into
+    ``reflector`` or ``repo``; anything else keeps ``current``."""
     mode = os.environ.get(VERIFIER_MODE_ENV, "").strip().lower()
-    return VERIFIER_MODE_REFLECTOR if mode == VERIFIER_MODE_REFLECTOR else VERIFIER_MODE_CURRENT
+    if mode == VERIFIER_MODE_REFLECTOR:
+        return VERIFIER_MODE_REFLECTOR
+    if mode == VERIFIER_MODE_REPO:
+        return VERIFIER_MODE_REPO
+    return VERIFIER_MODE_CURRENT
 
 
 # --- Response parsing (never raises) ---
@@ -605,10 +685,19 @@ def verify_findings(
     enabled = is_enabled(config)
     tier_enabled = preexisting_tier_enabled(config)
     stats["preexisting_tier"] = tier_enabled
-    system_prompt = (_REFLECTOR_SYSTEM_PROMPT if mode == VERIFIER_MODE_REFLECTOR
-                     else _system_prompt(tier_enabled))
-    build_prompt = (_build_reflector_user_prompt if mode == VERIFIER_MODE_REFLECTOR
-                    else _build_user_prompt)
+    # A collected REPO EVIDENCE block (or SHINO_VERIFIER_MODE=repo) upgrades the
+    # prompt so repo content can settle CONFIRM/REFUTE decisions; without it
+    # the prompts stay byte-identical to the diff-only behavior.
+    repo_evidence = _REPO_EVIDENCE_MARKER in (extra_context or "")
+    repo_aware = repo_evidence or mode == VERIFIER_MODE_REPO
+    stats["repo_evidence"] = repo_evidence
+    if mode == VERIFIER_MODE_REFLECTOR:
+        system_prompt = (_REFLECTOR_SYSTEM_PROMPT_REPO if repo_aware
+                         else _REFLECTOR_SYSTEM_PROMPT)
+        build_prompt = _build_reflector_user_prompt
+    else:
+        system_prompt = _system_prompt(tier_enabled, repo_aware=repo_aware)
+        build_prompt = _build_user_prompt
     if not findings_list:
         return VerificationResult(stats=stats, enabled=enabled)
 
@@ -743,5 +832,6 @@ def verify_findings(
 __all__ = ["DEFAULT_BATCH_SIZE", "DEFAULT_TIMEOUT_SECONDS", "FindingVerdict",
            "ORIGIN_INTRODUCED", "ORIGIN_PRE_EXISTING", "ORIGIN_UNCERTAIN",
            "VERIFIER_MODE_CURRENT", "VERIFIER_MODE_ENV", "VERIFIER_MODE_REFLECTOR",
+           "VERIFIER_MODE_REPO",
            "VerificationResult", "VerdictRecord", "is_enabled",
            "normalize_finding_origin", "preexisting_tier_enabled", "verify_findings"]

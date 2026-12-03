@@ -275,6 +275,15 @@ repo_context_api_route_enabled=true
 # crossfile_context_repos restricts it to listed owner/repo slugs (empty = all).
 crossfile_context_enabled=false
 crossfile_context_repos=[]
+# Verifier repo evidence (P3.15, default on): before the second-pass finding
+# verification, fetch bounded real repository content for the files/symbols/
+# routes the findings cite — same backend chain as repo_context (local checkout,
+# shared clone cache, provider file APIs) — and append it to the verifier prompt
+# as a REPO EVIDENCE block. When evidence is collected the verifier automatically
+# uses a repo-aware prompt that may CONFIRM/REFUTE on it; SHINO_VERIFIER_MODE=repo
+# forces that framing. Fails open — any error skips the block.
+verifier_repo_context_enabled=true
+verifier_repo_context_max_chars=6000 # char cap for the REPO EVIDENCE block
 # Deterministic existence verification (default on): verify references in added diff
 # lines (require/include paths, relative imports, class/route-handler refs, SQL tables)
 # against a local repo view — the provider's repo_path, an existing checkout, or a
