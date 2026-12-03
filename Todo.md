@@ -56,6 +56,12 @@ Nguyên tắc: không promote lên PLAN.md cho tới khi có A/B proof trên cor
 
 ## T9 — Research backlog chưa explore (cần proof agent riêng)
 
+
+- [x] **P3.7 Callee-context injection** (37d5d3c): `CALLEE CONTEXT:` section trong REPO KNOWLEDGE — resolve `X::y()`/`new X()`/module.func từ added lines → signature + body excerpt (cap 6 callees/4k chars). Smoke-verified trên PHP diffs.
+- [x] **P3.8 Repo index + clone persistence** (37d5d3c): `_RepoIndex` disk cache per repo+sha (TTL 6h) + clone reuse; smoke 0.31s→0.03s.
+- [x] **Clone fallback cho repo_knowledge** (1dac9c2): webhook path giờ dùng shared clone cache thay API fetches.
+- [ ] **P3.9+ Gap còn lại vs Cubic**: frontend/business-logic semantic bugs (fulfillHold staff-account, returned-loan buttons, pagination selection) — cần frontend→backend route resolution hoặc agentic pull-context; deterministic checks không với tới. Eval PR#271-273: overlap thấp, Cubic vẫn dẫn ở functional correctness.
+
 ### Wave-1 execution results (feat/* branches, chờ merge quyết định)
 - [x] **Learnings loop PROVEN** → merged (feat/learnings @ e6415fd): cross-repo memory leak fix + review_commands upgrade wiring.
 - [x] **Structured reasoning JSON REFUTED** (feat/reasoning @ 2a4d438): Cubic claim không tái hiện — FP-CLEAN-01 false-positive 3/4 ON vs 0/4 OFF, judge 4.07 vs 4.83. Giữ opt-in off.
