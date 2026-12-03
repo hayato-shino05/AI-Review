@@ -83,3 +83,29 @@ semantic P2s (redirect semantics, double-cancel invariant) we missed.
    all live prompts; debug route-file discovery on custom `Router::` repos.
 2. Semantic service/frontend-state bugs need agentic pull-context or
    role-split micro-agents (P3.10) — the last structural gap.
+
+---
+
+## Round 2 — after P3.12/13/14/15/16 + ROUTE_MAX_READS fix (2026-12-03 ~06:10)
+
+New stack live: reasoning+confidence schema, PROJECT CONTEXT, API ROUTE
+CONTEXT (all matched routes — read-budget bug fixed in 11beeca), callee
+depth-2, verifier repo-evidence.
+
+| PR | Cubic | shino round-2 | Overlap |
+|---|---|---|---|
+| #270 | 10 | 9 | 4/4 deterministic classes + SQLi/auth/IDOR/race; LLM now cites repo evidence verbatim ("resolved to app/Models/Book.php") |
+| #271 | 4 | 3 | Partial — our watch-filter race on selectedIds is adjacent to Cubic's pagination-loses-selections |
+| #272 | 4 | 3 | ARC now resolves all 3 frontend calls incl. fulfill→HoldService::fulfillHold chain; NOTE: service code uses `$hold->user_id` as loan owner — Cubic's P1 may be stale/FP on current head |
+| #273 | 2 | 7 | **Cubic's P1 class CAUGHT**: "approve/reject buttons render on pendingExtension existence without checking actor/state" ≈ returned-loans-show-buttons; + deterministic Extension.id P1 |
+| NX#1 | 0 | ~5 | P0 SQLi + seeded classes |
+| NX#2 | 0 | 8 | missing-file P1s + SQLi + error handling |
+
+### Key wins this round
+- ARC fires live: `/holds/${id}/fulfill` → `HoldController::fulfill` →
+  `HoldService::fulfillHold` full excerpt incl. owner-vs-operator comment
+- #273 P1 ≈ Cubic's P1 — first semantic frontend-state catch
+- Reasoning field live (`**Why:**` in comments), confidence gating active
+- Caveat: #271/#273 round-2 retriggers failed on free-model quota; their
+  scores are the 05:44/05:45 runs (new stack, pre-readfix — minor for #273
+  PHP, relevant for #271 frontend)
