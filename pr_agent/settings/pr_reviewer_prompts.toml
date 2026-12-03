@@ -77,8 +77,9 @@ class KeyIssuesComponentLink(BaseModel):
     issue_content: str = Field(description="A short and concise description of the issue, why it matters, and the specific scenario or input that triggers it. Do not mention line numbers in this field.")
     start_line: int = Field(description="The start line that corresponds to this issue in the relevant file")
     end_line: int = Field(description="The end line that corresponds to this issue in the relevant file")
-{%- if preexisting_tier %}
+    reasoning: str = Field(description="One or two sentences explaining why the flagged code is actually a bug: the concrete mechanism or trigger that makes it wrong. Do not restate issue_content; state the causal chain.")
     confidence: float = Field(description="Calibrated confidence 0.0-1.0 that this is a real, actionable issue. 0.9 = verified directly against the shown code; 0.5 = plausible but not fully confirmed; below 0.3 = speculative — omit speculative findings instead of reporting them.", ge=0.0, le=1.0)
+{%- if preexisting_tier %}
     origin: Literal["introduced", "pre_existing", "uncertain"] = Field(description="'introduced' when this PR's added/changed lines create or directly expose the defect; 'pre_existing' when the defect already exists in code the diff does not introduce (unchanged context lines, untouched files, or pre-existing logic this change merely calls into); 'uncertain' when the visible diff cannot tell. Report 'pre_existing' findings only when the PR makes them worse or easier to trigger.")
 {%- endif %}
 
@@ -220,6 +221,9 @@ review:
         ...
       start_line: 12
       end_line: 14
+      reasoning: |
+        ...
+      confidence: 0.8
     - ...
   security_concerns: |
     No
@@ -421,6 +425,9 @@ review:
         ...
       start_line: ...
       end_line: ...
+      reasoning: |
+        ...
+      confidence: ...
     - ...
   security_concerns: |
     No

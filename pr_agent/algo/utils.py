@@ -451,6 +451,11 @@ def convert_to_markdown_v2(output_data: dict,
                         if issue_header.lower() == 'possible bug':
                             issue_header = 'Possible Issue'  # Make the header less frightening
                         issue_content = issue.get('issue_content', '').strip()
+                        # Model-supplied rationale (P3.12); display-only, kept
+                        # out of issue_content so finding identity is unchanged.
+                        reasoning = str(issue.get('reasoning') or '').strip()
+                        if reasoning:
+                            issue_content = f"{issue_content}\n\n**Why:** {reasoning}"
                         start_line = _as_line(issue.get('start_line')) or 0
                         end_line = _as_line(issue.get('end_line')) or start_line
                         valid_lines = start_line > 0 and end_line >= start_line

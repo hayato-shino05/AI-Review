@@ -21,6 +21,10 @@ class KeyIssuesComponentLink(BaseModel):
     issue_content: str
     start_line: int
     end_line: int
+    # Short model-generated rationale for why the flagged code is a real bug
+    # (the concrete mechanism or trigger). Display-only: it is never part of
+    # finding identity, fingerprinting, or state reconciliation.
+    reasoning: str | None = None
     # Optional calibrated confidence (0.0-1.0) the review model assigns to the
     # finding. The finding verifier may overwrite/augment it; absent or
     # unparseable values stay None and never gate the finding out.
@@ -29,6 +33,13 @@ class KeyIssuesComponentLink(BaseModel):
     # only when the pre-existing tier prompt flag is on. Unparseable values
     # degrade to None — origin must never block a review.
     origin: str | None = None
+
+    @field_validator("reasoning", mode="before")
+    @classmethod
+    def _coerce_reasoning(cls, value):
+        if value is None or isinstance(value, str):
+            return value
+        return str(value)
 
     @field_validator("origin", mode="before")
     @classmethod

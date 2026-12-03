@@ -342,8 +342,9 @@ class PRReviewer:
             # into the user prompt so later chunks do not repeat them (chunk_context.py).
             "already_found_findings": "",
             'duplicate_prompt_examples': get_settings().config.get('duplicate_prompt_examples', False),
-            # Opt-in pre-existing tier: adds `confidence`/`origin` fields to the
-            # findings schema and rubric-anchored verifier prompts.
+            # Opt-in pre-existing tier: adds the `origin` field to the findings
+            # schema and rubric-anchored verifier prompts (`reasoning` and
+            # `confidence` are unconditional since P3.12).
             "preexisting_tier": preexisting_tier_enabled(get_settings().pr_reviewer),
             "date": datetime.datetime.now().strftime('%Y-%m-%d'),
         }
@@ -2237,7 +2238,12 @@ class PRReviewer:
 
         from pr_agent.servers.review_upgrade import format_severity_badges
         content_formatted = format_severity_badges(issue_content)
-        body = f"""{badge_html}{sec_html} **{issue_header}**\n\n{content_formatted}\n\n<details><summary>Prompt To Fix With AI</summary>\n\n`````markdown\nThis is a comment left during a code review.\nPath: {relevant_file}\nLine: {line_str}\n\nComment:\n**{issue_header}**\n\n{content_formatted}\n\n---\n\nFor each issue above, determine whether it is valid and should be fixed. If so, fix it directly.\n`````\n</details>"""
+        # Model-supplied "why this is a bug" rationale (P3.12). Collapsed to a
+        # single line and capped so a runaway value cannot blow the comment
+        # budget; absent on older prompts, so the line is simply omitted.
+        reasoning = re.sub(r"\s+", " ", str(issue.get("reasoning") or "")).strip()[:400]
+        reasoning_html = f"\n\n**Why:** {reasoning}" if reasoning else ""
+        body = f"""{badge_html}{sec_html} **{issue_header}**\n\n{content_formatted}{reasoning_html}\n\n<details><summary>Prompt To Fix With AI</summary>\n\n`````markdown\nThis is a comment left during a code review.\nPath: {relevant_file}\nLine: {line_str}\n\nComment:\n**{issue_header}**\n\n{content_formatted}{reasoning_html}\n\n---\n\nFor each issue above, determine whether it is valid and should be fixed. If so, fix it directly.\n`````\n</details>"""
         return {"body": body,
                 "relevant_file": relevant_file,
                 "relevant_lines_start": start_line,

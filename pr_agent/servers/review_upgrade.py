@@ -1163,6 +1163,7 @@ _UI = {
         "no_findings": "No blocking findings identified.",
         "inline_findings_pub": "{n} finding(s) identified and published as inline review comments on the diff.",
         "verified": "How this was verified: Static call graph trace and invariant verification.",
+        "why": "Why",
         "fix_with_agent": "Fix with agent prompt",
         "fix_prompt_footer": "For each issue above, determine whether it is valid and should be fixed. If so, fix it directly.",
         "hdr_findings": "Findings",
@@ -1185,6 +1186,7 @@ _UI = {
         "no_findings": "Không phát hiện lỗi blocking nào.",
         "inline_findings_pub": "Đã phát hiện {n} finding và đăng dưới dạng inline review comments trên diff.",
         "verified": "Cách xác minh: truy vết static call graph và kiểm chứng invariant.",
+        "why": "Lý do",
         "fix_with_agent": "Sửa bằng agent prompt",
         "fix_prompt_footer": "Với mỗi issue trên, hãy xác định xem có hợp lệ và cần sửa không. Nếu có, hãy sửa trực tiếp.",
         "hdr_findings": "Phát hiện",
@@ -1207,6 +1209,7 @@ _UI = {
         "no_findings": "ブロッキングな問題は検出されませんでした。",
         "inline_findings_pub": "{n} 件の指摘を検出し、diff 上のインラインレビューコメントとして投稿しました。",
         "verified": "検証方法: 静的コールグラフのトレースと不変条件の検証。",
+        "why": "理由",
         "fix_with_agent": "エージェントプロンプトで修正",
         "fix_prompt_footer": "上記の各 issue について、有効で修正すべきかを判断してください。修正が必要な場合は直接修正してください。",
         "hdr_findings": "検出結果",
@@ -1360,10 +1363,14 @@ def format_and_publish_benchmark_review(data: dict, git_provider, main_language:
         findings_html.append(f'{idx}. {badge_img}&nbsp;{sec_img}**{header}** `file: {file_path}:{start_line}` <a href="#">▶</a>')
 
         formatted_content = format_severity_badges(content)
+        # Model-supplied rationale (P3.12); the label is localized, the
+        # reasoning text itself is model-generated and left as-is.
+        reasoning = str(issue.get("reasoning", "") or "").strip().replace("\r", "")
+        reasoning_block = f"\n\n**{ui['why']}:** {reasoning}" if reasoning else ""
         agent_prompt_issues.append(f"""### Issue {idx}
 {file_path}:{start_line}-{end_line}
 **{header}**
-{formatted_content}
+{formatted_content}{reasoning_block}
 
 **{ui["verified"]}**
 """)
