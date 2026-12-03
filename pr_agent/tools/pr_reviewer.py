@@ -113,6 +113,11 @@ try:  # deterministic existence check; a broken module must never break reviews
 except Exception:  # pragma: no cover
     _existence_check = None
 
+try:  # opt-in business-flow pass; a broken module must never break reviews
+    from pr_agent.algo import business_logic_review as _business_logic
+except Exception:  # pragma: no cover
+    _business_logic = None
+
 # Shino context enrichment (safe, never breaks the review flow)
 try:
     from pr_agent.algo.shino_context_enricher import (
@@ -1009,6 +1014,71 @@ class PRReviewer:
         )
         if parsed.state is not None or result.changed:
             self._review_state_result = result
+
+    def _business_logic_pass_diff(self) -> str:
+        """The diff text the business-logic pass re-reads.
+
+        Chunked reviews split the diff into per-chunk prompts; join them so
+        the pass sees the same coverage the merged review did. Single-call
+        reviews pass ``patches_diff`` unchanged.
+        """
+        chunks = getattr(self, "_chunked_patches_diff_list", None)
+        if isinstance(chunks, list) and chunks:
+            return "\n\n".join(chunk for chunk in chunks if isinstance(chunk, str) and chunk)
+        return self.patches_diff if isinstance(self.patches_diff, str) else ""
+
+    def _run_business_logic_pass(self, data: dict) -> None:
+        """P4.1: opt-in second pass hunting business-flow / functional defects.
+
+        One extra model call over the same diff plus the already-built
+        ``repo_context`` var (PROJECT CONTEXT + REPO KNOWLEDGE — passed through,
+        never recomputed). New findings are deduplicated against the existing
+        ``key_issues_to_review`` list and appended BEFORE finding verification,
+        so they go through the same REFUTED/confidence gating as primary
+        findings. Fails open: any error leaves the review untouched.
+        """
+        try:
+            if _business_logic is None:
+                return
+            if not _business_logic.is_enabled(get_settings().pr_reviewer):
+                return
+            review = data.get("review") if isinstance(data, dict) else None
+            if not isinstance(review, dict):
+                return
+            issues = review.get("key_issues_to_review")
+            if not isinstance(issues, list):
+                issues = []
+            diff_text = self._business_logic_pass_diff()
+            if not diff_text.strip():
+                return
+            vars_ = getattr(self, "vars", None) or {}
+            pr = getattr(getattr(self, "git_provider", None), "pr", None)
+            result = _business_logic.collect_business_logic_findings(
+                diff_text,
+                repo_context=vars_.get("repo_context", "") or "",
+                existing_findings=issues,
+                title=_redact_prompt_text(getattr(pr, "title", "") or ""),
+                description=getattr(self, "pr_description", "") or "",
+                # extra_instructions carries the response-language directive
+                # appended by pr_agent.py, so pass findings match the primary
+                # review's language convention.
+                extra_instructions=vars_.get("extra_instructions", "") or "",
+                ai_handler=getattr(self, "ai_handler", None),
+                config=get_settings().pr_reviewer,
+            )
+            new_findings = getattr(result, "findings", None) or []
+            if not new_findings:
+                if getattr(result, "error", None):
+                    get_logger().warning(f"Business-logic pass failed open: {result.error}")
+                return
+            issues.extend(new_findings)
+            review["key_issues_to_review"] = issues
+            get_logger().info(
+                "Business-logic pass added findings",
+                artifact={"added": len(new_findings), "stats": getattr(result, "stats", {})})
+        except Exception as e:
+            get_logger().warning(
+                f"Business-logic pass skipped after an unexpected error: {type(e).__name__}: {e}")
 
     def _verify_review_findings(self, data: dict) -> None:
         """Verify ``key_issues_to_review`` findings against the diff in a second LLM pass.
@@ -2027,6 +2097,10 @@ class PRReviewer:
             get_logger().exception("Failed to parse review data", artifact={"data": data})
             return ""
 
+        # P4.1 business-flow pass (opt-in): one extra model call hunting
+        # workflow-level defects, merged into key_issues_to_review BEFORE
+        # verification so its findings face the same REFUTED/confidence gating.
+        self._run_business_logic_pass(data)
         # Second-pass LLM verification of the findings must run BEFORE the
         # structured_data snapshot below, so the GitHub PR Review object,
         # --json-output, the finding state, inline comments and the markdown
