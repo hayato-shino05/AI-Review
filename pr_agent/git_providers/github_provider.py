@@ -1231,6 +1231,21 @@ class GithubProvider(GitProvider):
                 replies=replies, authored_by_agent=True,
             )
 
+    def get_review_comment(self, comment_id: int) -> dict | None:
+        """Fetch one pull-request review comment's raw REST payload.
+
+        Used by the repo-learnings capture path to walk a reply thread back to
+        PR-Agent's parent comment. Returns None on any failure.
+        """
+        try:
+            _, data = self.pr._requester.requestJsonAndCheck(
+                "GET", f"{self.base_url}/repos/{self.repo}/pulls/comments/{comment_id}"
+            )
+            return data if isinstance(data, dict) else None
+        except (GithubException, RequestException) as e:
+            get_logger().warning(f"Failed to fetch review comment {comment_id}: {e}")
+            return None
+
     def resolve_comment_thread(self, comment_id: int) -> bool:
         """Resolve the review thread containing the given comment via GitHub GraphQL API."""
         try:
