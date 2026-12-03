@@ -252,6 +252,12 @@ static_triage_enabled=false
 # checkout when available (LocalGitProvider or SHINO_REPO_KNOWLEDGE_ROOT), else
 # the provider file APIs. Fails open — any error skips the block.
 repo_context_enabled=true
+# Project-context files (P3.16, default on): ingest repo intent docs —
+# AGENTS.md, README*, CLAUDE.md, context.md, CONTRIBUTING*, plus capped
+# docs/ and .ai/ files — and inject them as a PROJECT CONTEXT section in the
+# REPO KNOWLEDGE block so the reviewer sees business intent. Fails open.
+repo_context_files_enabled=true
+repo_context_files_max_chars=3000 # total injected budget; per-file cap is fixed
 # Per-repo scoping for repo_context_enabled: repo_context_repos is an allowlist of
 # owner/repo slugs (empty = all repos); repo_context_exclude_repos is a denylist.
 repo_context_repos=[]

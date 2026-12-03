@@ -274,3 +274,109 @@ def test_api_route_context_skips_unmatched_path(api_route_repo):
     )
     # Route file exists but nothing matches -> section omitted silently.
     assert "API ROUTE CONTEXT" not in block
+
+
+# ---------------------------------------------------------------------------
+# P3.16 PROJECT CONTEXT (repo intent files)
+# ---------------------------------------------------------------------------
+
+@pytest.fixture()
+def context_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    root = tmp_path / "repo"
+    (root / "src").mkdir(parents=True)
+    (root / "docs").mkdir(parents=True)
+    (root / ".ai").mkdir(parents=True)
+    (root / "AGENTS.md").write_text("# Agents\nLibrary holds expire after 14 days.\n", encoding="utf-8")
+    (root / "README.md").write_text("# LibMgmt\nA library management system.\n", encoding="utf-8")
+    (root / "CONTRIBUTING.md").write_text("Run pytest before submitting.\n", encoding="utf-8")
+    (root / "docs/architecture.md").write_text("Holds are fulfilled by HoldService.\n", encoding="utf-8")
+    (root / "docs/deep/nested.md").parent.mkdir(parents=True, exist_ok=True)
+    (root / "docs/deep/nested.md").write_text("nested doc must not be ingested\n", encoding="utf-8")
+    (root / ".ai/notes.md").write_text("AI-specific note.\n", encoding="utf-8")
+    (root / "src/hold.py").write_text("def fulfill():\n    return 1\n", encoding="utf-8")
+    monkeypatch.setenv(rk.ENV_ROOT, str(root))
+    return root
+
+
+def _context_diff() -> str:
+    return _diff_text("src/hold.py", ["def fulfill():", "    return compute()"])
+
+
+def _context_section(block: str) -> str:
+    marker = "PROJECT CONTEXT"
+    if marker not in block:
+        return ""
+    return block.split(marker, 1)[1]
+
+
+def test_project_context_injected_from_intent_files(context_repo):
+    block = rk.collect_repo_knowledge(
+        _provider(),
+        changed_paths=["src/hold.py"],
+        diff_text=_context_diff(),
+    )
+    assert block, "expected a REPO KNOWLEDGE block"
+    section = _context_section(block)
+    assert section, "expected a PROJECT CONTEXT section"
+    assert "Library holds expire after 14 days." in section
+    assert "A library management system." in section
+    assert "Run pytest before submitting." in section
+    assert "Holds are fulfilled by HoldService." in section
+    assert "AI-specific note." in section
+    # docs/ is one level deep only.
+    assert "nested doc must not be ingested" not in section
+
+
+def test_project_context_prioritizes_agents_and_readme(context_repo):
+    block = rk.collect_repo_knowledge(
+        _provider(),
+        changed_paths=["src/hold.py"],
+        diff_text=_context_diff(),
+    )
+    section = _context_section(block)
+    assert section.index("AGENTS.md") < section.index("README.md")
+    assert section.index("README.md") < section.index("docs/architecture.md")
+
+
+def test_project_context_disabled_by_setting(context_repo, monkeypatch: pytest.MonkeyPatch):
+    fake = types.SimpleNamespace(pr_reviewer={
+        "repo_context_enabled": True,
+        "repo_context_files_enabled": False,
+    })
+    monkeypatch.setattr(rk, "get_settings", lambda: fake)
+    block = rk.collect_repo_knowledge(
+        _provider(),
+        changed_paths=["src/hold.py"],
+        diff_text=_context_diff(),
+    )
+    assert "PROJECT CONTEXT" not in block
+
+
+def test_project_context_respects_max_chars(context_repo, monkeypatch: pytest.MonkeyPatch):
+    fake = types.SimpleNamespace(pr_reviewer={
+        "repo_context_enabled": True,
+        "repo_context_files_max_chars": 200,
+    })
+    monkeypatch.setattr(rk, "get_settings", lambda: fake)
+    block = rk.collect_repo_knowledge(
+        _provider(),
+        changed_paths=["src/hold.py"],
+        diff_text=_context_diff(),
+    )
+    section = _context_section(block)
+    assert section
+    # Budget covers file excerpts only; the section stays small.
+    assert len(section) < 600
+
+
+def test_project_context_absent_without_intent_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    root = tmp_path / "repo"
+    (root / "src").mkdir(parents=True)
+    (root / "src/hold.py").write_text("x = 1\n", encoding="utf-8")
+    monkeypatch.setenv(rk.ENV_ROOT, str(root))
+    block = rk.collect_repo_knowledge(
+        _provider(),
+        changed_paths=["src/hold.py"],
+        diff_text=_context_diff(),
+    )
+    assert "PROJECT CONTEXT" not in block
