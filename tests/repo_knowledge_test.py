@@ -298,6 +298,52 @@ def context_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return root
 
 
+@pytest.fixture()
+def api_route_backend_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Monorepo layout: Laravel backend under backend/, axios frontend."""
+    root = tmp_path / "repo"
+    (root / "backend/routes").mkdir(parents=True)
+    (root / "backend/app/Http/Controllers/Api").mkdir(parents=True)
+    (root / "backend/app/Services").mkdir(parents=True)
+    (root / "backend/routes/api.php").write_text(
+        "<?php\n"
+        "use App\\Http\\Controllers\\Api\\HoldController;\n"
+        "\n"
+        "Route::middleware('auth:sanctum')->group(function () {\n"
+        "    Route::post('/holds/{hold}/fulfill', [HoldController::class, 'fulfill']);\n"
+        "});\n"
+        "Route::middleware(['auth:sanctum', 'role:admin,librarian'])->group(function () {\n"
+        "    Route::get('/admin/holds', [HoldController::class, 'adminIndex']);\n"
+        "    Route::put('/admin/holds/{hold}/priority', [HoldController::class, 'updatePriority']);\n"
+        "});\n", encoding="utf-8")
+    (root / "backend/app/Http/Controllers/Api/HoldController.php").write_text(
+        "<?php\nnamespace App\\Http\\Controllers\\Api;\n"
+        "use App\\Services\\HoldService;\n"
+        "class HoldController {\n"
+        "    public function fulfill($id) {\n"
+        "        $result = HoldService::fulfillHold($user->id, $id);\n"
+        "        return response()->json($result);\n"
+        "    }\n"
+        "    public function adminIndex() {\n"
+        "        return response()->json([]);\n"
+        "    }\n"
+        "    public function updatePriority($id) {\n"
+        "        return response()->json([]);\n"
+        "    }\n"
+        "}\n", encoding="utf-8")
+    (root / "backend/app/Services/HoldService.php").write_text(
+        "<?php\nnamespace App\\Services;\n"
+        "class HoldService {\n"
+        "    public static function fulfillHold($userId, $bookId) {\n"
+        "        $loan = new \\App\\Models\\Loan();\n"
+        "        $loan->user_id = $userId;\n"
+        "        return $loan->save();\n"
+        "    }\n"
+        "}\n", encoding="utf-8")
+    monkeypatch.setenv(rk.ENV_ROOT, str(root))
+    return root
+
+
 def _context_diff() -> str:
     return _diff_text("src/hold.py", ["def fulfill():", "    return compute()"])
 
@@ -380,3 +426,134 @@ def test_project_context_absent_without_intent_files(tmp_path: Path, monkeypatch
         diff_text=_context_diff(),
     )
     assert "PROJECT CONTEXT" not in block
+
+
+TS_GENERIC_DIFF = [
+    "export async function fulfillHold(id: number | string): Promise<HoldDetailResponse> {",
+    "  const { data } = await http.post<HoldDetailResponse>(`/holds/${id}/fulfill`, {});",
+    "  return data;",
+    "}",
+    "export async function listAdminHolds() {",
+    "  const { data } = await http.get<{ data: { holds: Hold[] }; meta: HoldListMeta }>(",
+    "    '/admin/holds',",
+    "    { params },",
+    "  );",
+    "  return { data: data.data.holds, meta: data.meta };",
+    "}",
+]
+
+
+def test_api_route_context_ts_generics_nested_backend(api_route_backend_repo):
+    """P3.14: `http.get<T>(...)` call sites + backend/routes/*.php registrations."""
+    block = rk.collect_repo_knowledge(
+        _provider(),
+        changed_paths=["frontend/src/api/holds.ts"],
+        diff_text=_diff_text("frontend/src/api/holds.ts", TS_GENERIC_DIFF),
+    )
+    assert block, "expected a REPO KNOWLEDGE block"
+    section = _api_section(block)
+    assert section, "expected an API ROUTE CONTEXT section"
+    assert "FRONTEND CALL `/holds/${id}/fulfill` (METHOD POST)" in section
+    assert "backend/routes/api.php" in section
+    assert "HoldController::fulfill" in section
+    assert "backend/app/Http/Controllers/Api/HoldController.php" in section
+    assert "HoldService::fulfillHold" in section
+    assert "backend/app/Services/HoldService.php" in section
+    # Generic-typed GET with a multiline argument list also resolves.
+    assert "FRONTEND CALL `/admin/holds` (METHOD GET)" in section
+    assert "HoldController::adminIndex" in section
+
+
+def test_api_route_context_disabled_by_setting(api_route_backend_repo, monkeypatch):
+    monkeypatch.setattr(
+        rk, "get_settings",
+        lambda: types.SimpleNamespace(
+            pr_reviewer={"repo_context_enabled": True,
+                         "repo_context_api_route_enabled": False}))
+    block = rk.collect_repo_knowledge(
+        _provider(),
+        changed_paths=["frontend/src/api/holds.ts"],
+        diff_text=_diff_text("frontend/src/api/holds.ts", TS_GENERIC_DIFF),
+    )
+    assert "API ROUTE CONTEXT" not in block
+
+
+# ---------------------------------------------------------------------------
+# P3.13 depth-2 callee expansion
+# ---------------------------------------------------------------------------
+
+@pytest.fixture()
+def depth2_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    root = tmp_path / "repo"
+    (root / "app/Services").mkdir(parents=True)
+    (root / "app/Services/HoldService.php").write_text(
+        "<?php\nnamespace App\\Services;\n"
+        "class HoldService {\n"
+        "    public static function fulfillHold($userId, $bookId) {\n"
+        "        return LoanLedger::post($userId, $bookId);\n"
+        "    }\n"
+        "}\n", encoding="utf-8")
+    (root / "app/Services/LoanLedger.php").write_text(
+        "<?php\nnamespace App\\Services;\n"
+        "class LoanLedger {\n"
+        "    public static function post($userId, $bookId) {\n"
+        "        $loan = new \\App\\Models\\Loan();\n"
+        "        $loan->user_id = $userId;\n"
+        "        return $loan->save();\n"
+        "    }\n"
+        "}\n", encoding="utf-8")
+    monkeypatch.setenv(rk.ENV_ROOT, str(root))
+    return root
+
+
+DEPTH2_DIFF = [
+    "<?php",
+    "namespace App\\Controllers\\Api;",
+    "",
+    "use App\\Services\\HoldService;",
+    "",
+    "class HoldController {",
+    "    public function create() {",
+    "        $hold = HoldService::fulfillHold($user->id, $bookId);",
+    "    }",
+    "}",
+]
+
+
+def test_callee_context_depth2_expansion(depth2_repo):
+    block = rk.collect_repo_knowledge(
+        _provider(),
+        changed_paths=["app/Controllers/Api/HoldController.php"],
+        diff_text=_diff_text("app/Controllers/Api/HoldController.php", DEPTH2_DIFF),
+    )
+    assert block, "expected a REPO KNOWLEDGE block"
+    section = _callee_section(block)
+    assert section, "expected a CALLEE CONTEXT section"
+    # Depth-1: the directly referenced callee.
+    assert "HoldService::fulfillHold" in section
+    assert "app/Services/HoldService.php" in section
+    # Depth-2: the call inside the injected excerpt resolves too.
+    assert "LoanLedger::post" in section
+    assert "app/Services/LoanLedger.php" in section
+    assert "depth-2 via `HoldService::fulfillHold`" in section
+    assert "post($userId, $bookId)" in section
+
+
+def test_callee_context_depth2_disabled(depth2_repo, monkeypatch):
+    monkeypatch.setattr(
+        rk, "get_settings",
+        lambda: types.SimpleNamespace(
+            pr_reviewer={"repo_context_enabled": True,
+                         "repo_context_callee_depth_2": False}))
+    block = rk.collect_repo_knowledge(
+        _provider(),
+        changed_paths=["app/Controllers/Api/HoldController.php"],
+        diff_text=_diff_text("app/Controllers/Api/HoldController.php", DEPTH2_DIFF),
+    )
+    section = _callee_section(block)
+    assert section, "expected a CALLEE CONTEXT section"
+    assert "HoldService::fulfillHold" in section
+    # The depth-1 excerpt still mentions the call textually, but no depth-2
+    # block is emitted for it.
+    assert "app/Services/LoanLedger.php" not in section
+    assert "depth-2 via" not in section
