@@ -1038,6 +1038,22 @@ class PRReviewer:
                 )
             except Exception as e:
                 get_logger().warning(f"Cross-file context skipped: {type(e).__name__}: {e}")
+            try:
+                from pr_agent.algo.verifier_repo_context import collect_verifier_repo_context
+
+                repo_context = collect_verifier_repo_context(
+                    issues,
+                    self.patches_diff if isinstance(self.patches_diff, str) else "",
+                    repo_root=getattr(self.git_provider, "repo_path", None),
+                    repo_slug=self._repo_slug_for_settings(),
+                    config=get_settings().pr_reviewer,
+                    git_provider=self.git_provider,
+                )
+                if repo_context:
+                    extra_context = (f"{extra_context}\n\n{repo_context}"
+                                     if extra_context else repo_context)
+            except Exception as e:
+                get_logger().warning(f"Verifier repo context skipped: {type(e).__name__}: {e}")
             result = verify_findings(
                 issues,
                 self.patches_diff,
