@@ -838,6 +838,20 @@ def collect_repo_knowledge(
             return ""
 
         root = _local_repo_root(git_provider)
+        clone_cleanup = None
+        if root is None:
+            # Fall back to the shared clone cache used by existence_check —
+            # gives us a real filesystem (callee resolution, route tables)
+            # instead of per-file API fetches. Cleanup is a no-op while the
+            # clone cache TTL is enabled.
+            try:
+                from pr_agent.algo import existence_check as _ec
+
+                cloned, clone_cleanup = _ec.resolve_repo_root(git_provider)
+                if cloned:
+                    root = Path(cloned)
+            except Exception:
+                root = None
         backend = _FsBackend(root) if root else _make_api_backend(git_provider)
         if backend is None:
             return ""
@@ -974,6 +988,8 @@ def collect_repo_knowledge(
                 sections.append("GITNEXUS SYMBOL CONTEXT:\n" + nexus)
 
         if not sections:
+            if clone_cleanup is not None:
+                clone_cleanup()
             return ""
 
         block = (
@@ -987,7 +1003,15 @@ def collect_repo_knowledge(
         )
         if len(block) > max_chars:
             block = block[:max_chars] + "\n...(truncated)..."
+        if clone_cleanup is not None:
+            clone_cleanup()
         return block
     except Exception as e:  # noqa: BLE001 — fail-open by contract
         get_logger().warning(f"repo_knowledge collection failed: {type(e).__name__}: {e}")
+        _cleanup = locals().get("clone_cleanup")
+        if _cleanup is not None:
+            try:
+                _cleanup()
+            except Exception:
+                pass
         return ""
