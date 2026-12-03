@@ -65,7 +65,7 @@ API_ROUTE_MAX_CALLS = 12          # frontend call sites scanned per review
 API_ROUTE_MAX_ROUTES = 5          # matched routes rendered
 API_ROUTE_MAX_EXCERPTS = 2        # service-level excerpts per route (handler is +1)
 API_ROUTE_MAX_CHARS = 8_000       # total API ROUTE CONTEXT section budget
-ROUTE_MAX_READS = 15              # fs reads for route/handler/service resolution
+ROUTE_MAX_READS = 40              # fs reads for route/handler/service resolution
 
 # P3.16 project-context files: repo intent docs (README/AGENTS/CLAUDE/...)
 # injected as a PROJECT CONTEXT section so the reviewer sees business intent.
@@ -1436,16 +1436,17 @@ def _collect_api_route_context(backend, paths: Sequence[str],
         return ""
 
     reads = 0
-    contents: dict[str, str] = {}
+    contents: dict[str, str | None] = {}
 
     def read_route(path: str) -> str | None:
         nonlocal reads
+        if path in contents:
+            return contents[path]
         if reads >= ROUTE_MAX_READS:
             return None
         reads += 1
         content = backend.read(path)
-        if content is not None:
-            contents[path] = content
+        contents[path] = content
         return content
 
     regs: list[dict] = []
