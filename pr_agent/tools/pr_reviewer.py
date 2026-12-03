@@ -1476,6 +1476,35 @@ class PRReviewer:
         ).rstrip()
         self.vars["repo_context"] = f"{existing}\n\n{block}" if existing else block
 
+    def _attach_team_learnings(self) -> None:
+        """Append the TEAM FEEDBACK block (P4.2 repo learnings) to ``repo_context``.
+
+        Human replies to our earlier published findings, stored under
+        ``repo_memory/learnings/``, are injected as a bounded, explicitly
+        untrusted section so recurring rejected patterns and team quotes can
+        temper the review. Gated by ``pr_reviewer.learnings_enabled`` (default
+        false) and ``pr_reviewer.learnings_max_chars``. Idempotent like
+        ``_attach_repo_knowledge``; fails open.
+        """
+        try:
+            if not get_settings().pr_reviewer.get("learnings_enabled", False):
+                return
+            from pr_agent.algo import repo_learnings
+
+            max_chars = int(get_settings().pr_reviewer.get("learnings_max_chars", 1500) or 0)
+            block = repo_learnings.build_feedback_block(self._repo_slug_for_settings(), max_chars)
+        except Exception as e:
+            get_logger().warning(f"Team learnings skipped: {type(e).__name__}: {e}")
+            return
+        if not block:
+            return
+        existing = self.vars.get("repo_context", "") or ""
+        existing = re.sub(
+            r"=== TEAM FEEDBACK / PAST REVIEW OUTCOMES.*?=== END TEAM FEEDBACK ===",
+            "", existing, flags=re.DOTALL,
+        ).rstrip()
+        self.vars["repo_context"] = f"{existing}\n\n{block}" if existing else block
+
     def _repo_knowledge_paths(self) -> list[str]:
         try:
             paths = self.git_provider.get_pr_file_paths()
@@ -1579,6 +1608,7 @@ class PRReviewer:
         if self.patches_diff or self.remaining_files_list or has_incomplete_chunk_plan:
             self._attach_shino_context()
             self._attach_repo_knowledge()
+            self._attach_team_learnings()
         if chunking_enabled and (self.remaining_files_list or has_incomplete_chunk_plan):
             prepared_diff = output if isinstance(output, PreparedPRDiff) else None
             if await self._prepare_chunked_prediction(model, prepared_diff):
