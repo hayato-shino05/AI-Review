@@ -11,7 +11,6 @@ import os
 import re
 import time
 import uuid
-from contextlib import asynccontextmanager
 from typing import Any
 
 import uvicorn
@@ -69,11 +68,19 @@ _completed_webhook_deliveries = DefaultDictWithTimeout(
 # and submitted reviews had no lock, so two overlapping reviews of the same
 # PR raced on state-marker read-modify-write and inline-comment dedup
 # (last-writer-wins could resurrect resolved findings or duplicate comments).
+#
 # Entries are reference-counted and removed once no coroutine holds or waits
-# on them, so the registry cannot grow without bound or deadlock: the lock is
-# always released in a finally block.
+# on them, so the registry cannot grow without bound or deadlock.
+#
+# Coalescing: while one dispatch is active for a PR, additional triggers do
+# NOT queue their own full dispatch — they only record their payload as
+# `latest`. When the active dispatch finishes, at most one rerun executes,
+# using the newest recorded payload. N rapid retriggers therefore cost at
+# most one extra review instead of N, matching how users expect repeated
+# /review commands to behave.
 _pr_review_locks: dict[str, dict[str, Any]] = {}
 _PR_REVIEW_LOCK_MAX = 512
+_QUEUED = object()  # sentinel: request folded into a pending rerun
 
 
 def _pr_lock_key(body: dict[str, Any], event: str) -> str:
@@ -91,25 +98,46 @@ def _pr_lock_key(body: dict[str, Any], event: str) -> str:
     return f"{repo}|{pr_url}" if repo else pr_url
 
 
-@asynccontextmanager
-async def _pr_review_lock(key: str):
-    """Serialize review dispatch for one PR; a no-op for non-PR events."""
+async def _dispatch_coalesced(key: str, invoke):
+    """Run ``invoke()`` serialized per PR; collapse concurrent triggers.
+
+    ``invoke`` is a zero-arg coroutine factory producing the dispatch for ONE
+    request. The first caller becomes the runner; callers arriving while a
+    runner is active only overwrite ``entry["latest"]`` and get ``_QUEUED``
+    back immediately. After each dispatch the runner replays the newest
+    pending payload once, so the latest request always gets served.
+    """
     if not key:
-        yield
-        return
+        return await invoke()
     entry = _pr_review_locks.get(key)
     if entry is None:
         if len(_pr_review_locks) >= _PR_REVIEW_LOCK_MAX:
-            # Evict only idle entries (no holder, no waiter) before growing
-            # past the cap; a held lock is never evicted.
-            for stale in [k for k, e in _pr_review_locks.items() if e["refs"] == 0]:
+            # Evict only idle entries (no holder, no waiter, no active run)
+            # before growing past the cap.
+            for stale in [k for k, e in _pr_review_locks.items()
+                          if e["refs"] == 0 and not e["active"]]:
                 _pr_review_locks.pop(stale, None)
-        entry = {"lock": asyncio.Lock(), "refs": 0}
+        entry = {"refs": 0, "active": False, "latest": None}
         _pr_review_locks[key] = entry
     entry["refs"] += 1
     try:
-        async with entry["lock"]:
-            yield
+        if entry["active"]:
+            # Check-and-set above is await-free, so on a single event loop
+            # exactly one coroutine can observe active=False and become the
+            # runner; everyone else folds into `latest`.
+            entry["latest"] = invoke
+            return _QUEUED
+        entry["active"] = True
+        try:
+            current = invoke
+            while True:
+                result = await current()
+                if entry["latest"] is None:
+                    return result
+                current = entry["latest"]
+                entry["latest"] = None
+        finally:
+            entry["active"] = False
     finally:
         entry["refs"] -= 1
         if entry["refs"] == 0:
@@ -642,10 +670,10 @@ async def handle_request(body: dict[str, Any], event: str, delivery_id: str | No
     # skip-unchanged gate silently drop the user's command). Auto-command
     # dispatch re-sets the flag for its own request below.
     settings.set("config.is_auto_command", False)
-    async with _pr_review_lock(_pr_lock_key(body, event)):
+
+    async def _invoke():
         if not delivery_id or not settings.get("GITHUB_APP.WEBHOOK_DELIVERY_DEDUPLICATION", False):
-            await _dispatch_request(body, event, action)
-            return {}
+            return await _dispatch_request(body, event, action)
 
         async with push_trigger_slot(
             f"github-webhook-delivery:{delivery_id}",
@@ -657,7 +685,49 @@ async def handle_request(body: dict[str, Any], event: str, delivery_id: str | No
             succeeded = await _dispatch_request(body, event, action)
             if succeeded is not False:
                 _completed_webhook_deliveries[delivery_id] = time.monotonic() + _WEBHOOK_DELIVERY_TTL
+            return succeeded
+
+    result = await _dispatch_coalesced(_pr_lock_key(body, event), _invoke)
+    if result is _QUEUED:
+        _ack_queued_trigger(body, event)
     return {}
+
+
+def _ack_queued_trigger(body: dict[str, Any], event: str) -> None:
+    """Best-effort acknowledgement when a comment trigger is coalesced.
+
+    The request is not dropped — the active runner replays the newest pending
+    payload after finishing — but without an immediate signal the author sees
+    no reaction until the queued rerun actually starts minutes later.
+    """
+    try:
+        if event != "issue_comment":
+            return
+        comment = body.get("comment") or {}
+        api_url = (comment.get("pull_request_url")
+                   or ((body.get("issue") or {}).get("pull_request") or {}).get("url"))
+        comment_id = comment.get("id")
+        if not api_url or not comment_id:
+            return
+        provider = get_git_provider_with_context(pr_url=api_url)
+        provider.add_eyes_reaction(comment_id)
+    except Exception as e:
+        get_logger().warning(f"Queued-trigger ack failed: {type(e).__name__}: {e}")
+
+
+def _publish_retrigger_failure(api_url: str, repo: str, pr: int) -> None:
+    """Post a visible failure notice when a retriggered review dies silently.
+
+    Retriggers have no comment thread of their own, so without this a failed
+    review leaves the PR looking untouched — indistinguishable from success.
+    """
+    try:
+        provider = get_git_provider_with_context(pr_url=api_url)
+        provider.publish_comment(
+            "⚠️ The AI review failed to run (model/provider error). "
+            "Use the Retrigger link in the latest review to try again.")
+    except Exception as e:
+        get_logger().warning(f"Retrigger failure notice failed: {type(e).__name__}: {e}")
 
 
 def _check_pull_request_event(action: str, body: dict, log_context: dict) -> tuple[dict[str, Any], str]:
@@ -817,11 +887,22 @@ async def retrigger_review(background_tasks: BackgroundTasks, repo: str = "", pr
                 context["git_provider"] = {}
                 # Same per-PR serialization key format as webhook events
                 # ("<full_name>|<api_url>") so a retrigger cannot race a
-                # webhook-driven review of the same PR.
-                async with _pr_review_lock(f"{repo}|{api_url}"):
-                    await PRAgent().handle_request(api_url, "/review")
+                # webhook-driven review of the same PR; concurrent retriggers
+                # coalesce into a single rerun of the newest request.
+                async def _invoke():
+                    return await PRAgent().handle_request(api_url, "/review")
+
+                result = await _dispatch_coalesced(f"{repo}|{api_url}", _invoke)
+                if result is _QUEUED:
+                    get_logger().info(f"Retrigger coalesced into pending rerun: {api_url}")
+                elif result is False:
+                    _publish_retrigger_failure(api_url, repo, pr)
             except Exception as e:
                 get_logger().error(f"Error in retrigger task: {e}")
+                try:
+                    _publish_retrigger_failure(api_url, repo, pr)
+                except Exception:
+                    pass
 
         background_tasks.add_task(_run_retrigger)
         return RedirectResponse(url=f"https://github.com/{repo}/pull/{pr}", status_code=303)
