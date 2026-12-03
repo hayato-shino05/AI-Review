@@ -55,12 +55,14 @@ existence evidence; a mere text mention is not enough to refute a claim.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
 import shutil
 import subprocess
 import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, Iterable, Iterator
@@ -79,11 +81,14 @@ SETTING_COLUMN_CHECK = "existence_check_column_check"
 SETTING_RETURN_SHAPE_CHECK = "existence_check_return_shape_check"
 SETTING_ROUTE_CHECK = "existence_check_route_check"
 SETTING_CONTEXT_MAX_REFS = "existence_check_context_max_refs"
+SETTING_INDEX_CACHE_TTL = "existence_check_index_cache_ttl_seconds"
 
 DEFAULT_CLONE_TIMEOUT_SECONDS = 60
 DEFAULT_MAX_REFERENCES = 60
 DEFAULT_MAX_FINDINGS = 10
 DEFAULT_CONTEXT_MAX_REFS = 40
+DEFAULT_INDEX_CACHE_TTL_SECONDS = 6 * 3600
+_INDEX_CACHE_DIRNAME = "pr_agent_repo_index"
 GIT_TIMEOUT_SECONDS = 20
 
 FINDING_HEADER = "[P1] Missing file/symbol reference"
@@ -252,6 +257,84 @@ def is_enabled(config: Any = None) -> bool:
 
 
 # ---------------------------------------------------------------------------
+# Repo-index disk cache (P3.8)
+# ---------------------------------------------------------------------------
+
+def _index_cache_ttl() -> int:
+    """``existence_check_index_cache_ttl_seconds`` — 0 disables caching."""
+    try:
+        return _setting_int(get_settings().pr_reviewer, SETTING_INDEX_CACHE_TTL,
+                           DEFAULT_INDEX_CACHE_TTL_SECONDS)
+    except Exception:
+        return DEFAULT_INDEX_CACHE_TTL_SECONDS
+
+
+def _index_cache_root() -> Path:
+    return Path(tempfile.gettempdir()) / _INDEX_CACHE_DIRNAME
+
+
+def _git_out(root: Any, *args: str) -> str:
+    """stdout of a bounded ``git -C root`` call; "" on any failure."""
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(root), *args],
+            capture_output=True, text=True, timeout=GIT_TIMEOUT_SECONDS)
+        if proc.returncode == 0:
+            return (proc.stdout or "").strip()
+    except Exception:
+        pass
+    return ""
+
+
+def _strip_url_credentials(url: str) -> str:
+    try:
+        from pr_agent.git_providers.git_provider import _URL_USERINFO_RE
+        return _URL_USERINFO_RE.sub(lambda m: m.group("scheme"), url)
+    except Exception:
+        return url
+
+
+def _prune_cache_root(ttl_seconds: int) -> None:
+    """Best-effort removal of cache entries older than the TTL."""
+    try:
+        root = _index_cache_root()
+        if not root.is_dir():
+            return
+        cutoff = time.time() - max(int(ttl_seconds), 3600)
+        for child in root.iterdir():
+            try:
+                if not child.is_dir():
+                    continue
+                meta = child / "index.json"
+                if not meta.exists():
+                    meta = child / "clone.json"
+                if not meta.exists() or meta.stat().st_mtime >= cutoff:
+                    continue
+                shutil.rmtree(child, ignore_errors=True)
+            except OSError:
+                continue
+    except Exception:
+        pass
+
+
+def _clone_cache_dir(clone_url: str, branch: str | None) -> Path:
+    """Persistent clone dir keyed by credential-free URL + branch."""
+    clean = _strip_url_credentials(clone_url)
+    key = hashlib.sha1(f"{clean}\n{branch or ''}".encode("utf-8", "replace")).hexdigest()
+    return _index_cache_root() / f"clone-{key}"
+
+
+def _clone_cache_fresh(cache_dir: Path, ttl_seconds: int) -> bool:
+    try:
+        meta = json.loads((cache_dir / "clone.json").read_text(encoding="utf-8"))
+        if time.time() - float(meta.get("ts") or 0) > ttl_seconds:
+            return False
+        return (cache_dir / ".git").exists()
+    except Exception:
+        return False
+
+
+# ---------------------------------------------------------------------------
 # Patch parsing
 # ---------------------------------------------------------------------------
 
@@ -307,9 +390,15 @@ class _RepoIndex:
         self._psr4_loaded = False
         self._def_cache: dict[str, bool] = {}
         self._mention_cache: dict[str, bool] = {}
+        # P3.8 disk-cache state: 0 = not tried, 1 = loaded, 2 = unavailable.
+        self._persist_state = 0
+        self._identity_done = False
+        self._identity_key: str | None = None
+        self._extra_files: set[str] = set()
 
     # -- file set ---------------------------------------------------------
     def _load_files(self) -> set[str]:
+        self._load_persisted()
         if self._files is not None:
             return self._files
         files: set[str] = set()
@@ -360,6 +449,7 @@ class _RepoIndex:
             p = str(p or "").strip().lstrip("/")
             if p:
                 files.add(p)
+                self._extra_files.add(p)
 
     @staticmethod
     def _normalize_rel(path: str, from_file: str = "") -> str:
@@ -425,6 +515,7 @@ class _RepoIndex:
 
     # -- composer PSR-4 ----------------------------------------------------
     def _load_psr4(self) -> list[tuple[str, str]]:
+        self._load_persisted()
         if self._psr4_loaded:
             return self._psr4 or []
         self._psr4_loaded = True
@@ -540,6 +631,108 @@ class _RepoIndex:
                 if n in chunk_found:
                     found.add(n)
         return found
+
+    # -- disk persistence (P3.8) -------------------------------------------
+    def _identity(self) -> str | None:
+        """sha1 of (remote-or-path, HEAD) — None for non-git roots, which are
+        never cached."""
+        if self._identity_done:
+            return self._identity_key
+        self._identity_done = True
+        try:
+            head = _git_out(self.root, "rev-parse", "HEAD")
+            if not head:
+                return None
+            remote = _strip_url_credentials(
+                _git_out(self.root, "remote", "get-url", "origin"))
+            if not remote:
+                for name in _git_out(self.root, "remote").split():
+                    remote = _strip_url_credentials(
+                        _git_out(self.root, "remote", "get-url", name))
+                    if remote:
+                        break
+            base = remote or str(self.root.resolve())
+            self._identity_key = hashlib.sha1(
+                f"{base}\n{head}".encode("utf-8", "replace")).hexdigest()
+        except Exception:
+            self._identity_key = None
+        return self._identity_key
+
+    def _load_persisted(self) -> bool:
+        """Restore the file set / PSR-4 map / grep caches from disk when a
+        fresh, HEAD-matching entry exists. Fail-open."""
+        if self._persist_state != 0:
+            return self._persist_state == 1
+        self._persist_state = 2
+        try:
+            ttl = _index_cache_ttl()
+            key = self._identity() if ttl > 0 else None
+            if not key:
+                return False
+            data = json.loads(
+                (_index_cache_root() / key / "index.json").read_text(
+                    encoding="utf-8"))
+            if not isinstance(data, dict):
+                return False
+            try:
+                age = time.time() - float(data.get("ts") or 0)
+            except (TypeError, ValueError):
+                return False
+            if age < 0 or age > ttl:
+                return False
+            cached_head = data.get("head")
+            current_head = _git_out(self.root, "rev-parse", "HEAD")
+            if cached_head and current_head and cached_head != current_head:
+                return False
+            files = data.get("files")
+            if not isinstance(files, list):
+                return False
+            self._files = {str(f) for f in files}
+            if isinstance(data.get("psr4"), list):
+                self._psr4 = [
+                    (str(p[0]), str(p[1])) for p in data["psr4"]
+                    if isinstance(p, (list, tuple)) and len(p) == 2]
+                self._psr4_loaded = True
+            for attr, blob_key in (("_def_cache", "def_cache"),
+                                   ("_mention_cache", "mention_cache")):
+                blob = data.get(blob_key)
+                if isinstance(blob, dict):
+                    setattr(self, attr,
+                            {str(k): bool(v) for k, v in blob.items()})
+            self._persist_state = 1
+            return True
+        except Exception as e:
+            get_logger().debug(f"existence_check: index cache load failed: {e}")
+            return False
+
+    def save_cache(self) -> None:
+        """Persist the expensive view (file set, PSR-4 map, grep caches).
+        No-op for non-git roots or when the TTL setting disables caching."""
+        try:
+            if _index_cache_ttl() <= 0 or self._files is None:
+                return
+            key = self._identity()
+            if not key:
+                return
+            cache_dir = _index_cache_root() / key
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            payload: dict[str, Any] = {
+                "v": 1,
+                "ts": time.time(),
+                "head": _git_out(self.root, "rev-parse", "HEAD"),
+                # Diff-added paths are per-PR — never persist them.
+                "files": sorted(self._files - self._extra_files),
+                "def_cache": self._def_cache,
+                "mention_cache": self._mention_cache,
+            }
+            if self._psr4_loaded:
+                payload["psr4"] = [list(t) for t in (self._psr4 or [])]
+            tmp = cache_dir / "index.json.tmp"
+            tmp.write_text(json.dumps(payload), encoding="utf-8")
+            tmp.replace(cache_dir / "index.json")
+            _prune_cache_root(_index_cache_ttl())
+        except Exception as e:
+            get_logger().debug(f"existence_check: index cache save failed: {e}")
 
 
 # ---------------------------------------------------------------------------
@@ -1332,7 +1525,13 @@ def check_diff_references(diff_files: list, repo_root: str | Path | _RepoIndex) 
     no LLM, no network beyond local git/FS probes.
     """
     index = repo_root if isinstance(repo_root, _RepoIndex) else _RepoIndex(repo_root)
-    return _check_with_index(diff_files or [], index)
+    try:
+        return _check_with_index(diff_files or [], index)
+    finally:
+        try:
+            index.save_cache()
+        except Exception:
+            pass
 
 
 # ---------------------------------------------------------------------------
@@ -1447,7 +1646,7 @@ def _target_exists(index: _RepoIndex, target: str) -> bool | None:
     return None
 
 
-def verify_finding_claims(findings: list, repo_root: str | Path | None = None,
+def verify_finding_claims(findings: list, repo_root: str | Path | _RepoIndex | None = None,
                           git_provider: Any = None) -> list[dict]:
     """Verify non-existence claims in review findings against the repo.
 
@@ -1467,7 +1666,7 @@ def verify_finding_claims(findings: list, repo_root: str | Path | None = None,
         return [{"index": i, "verdict": _VERDICT_UNCERTAIN, "target": None,
                  "detail": "no repository view available"} for i, _ in claim_findings]
     try:
-        index = _RepoIndex(root)
+        index = root if isinstance(root, _RepoIndex) else _RepoIndex(root)
     except Exception as e:
         get_logger().debug(f"existence_check: index init failed: {e}")
         return [{"index": i, "verdict": _VERDICT_UNCERTAIN, "target": None,
@@ -1490,6 +1689,10 @@ def verify_finding_claims(findings: list, repo_root: str | Path | None = None,
             else:
                 verdict, detail = _VERDICT_UNCERTAIN, f"`{target}` not deterministically checkable"
         results.append({"index": i, "verdict": verdict, "target": target, "detail": detail})
+    try:
+        index.save_cache()
+    except Exception:
+        pass
     return results
 
 
@@ -1578,7 +1781,14 @@ def _git_clone(clone_url: str, dest: str, branch: str | None, timeout: int) -> b
 
 
 def _clone_repo_root(git_provider: Any) -> tuple[str | None, Any]:
-    """Clone the PR repository shallowly → (root, cleanup)."""
+    """Clone the PR repository shallowly → (root, cleanup).
+
+    With ``existence_check_index_cache_ttl_seconds`` > 0 the clone is kept
+    under the shared cache dir (keyed by credential-free URL + branch) and
+    reused while fresh — cleanup is then a no-op. TTL=0 keeps the old
+    mkdtemp + delete-after-use behaviour. User-provided checkouts are never
+    routed through this path.
+    """
     clone_url = _clone_url_for(git_provider)
     if not clone_url:
         return None, None
@@ -1595,19 +1805,48 @@ def _clone_repo_root(git_provider: Any) -> tuple[str | None, Any]:
     except Exception:
         branch = None
 
-    dest = tempfile.mkdtemp(prefix="pr_agent_existscheck_")
     try:
-        if _git_clone(clone_url, dest, branch, timeout):
-            return dest, lambda: shutil.rmtree(dest, ignore_errors=True)
-        # PR head may be a fork branch absent from the base remote — retry
-        # the default branch before giving up.
+        ttl = _index_cache_ttl()
+    except Exception:
+        ttl = DEFAULT_INDEX_CACHE_TTL_SECONDS
+
+    # (branch, cache_dir) attempts: PR head branch first, then the default
+    # branch — the PR head may be a fork branch absent from the base remote.
+    attempts: list[tuple[str | None, Path | None]] = []
+    for br in (branch, None):
+        if any(b == br for b, _ in attempts):
+            continue
+        attempts.append((br, _clone_cache_dir(clone_url, br) if ttl > 0 else None))
+
+    for _, cache_dir in attempts:
+        if cache_dir is not None and _clone_cache_fresh(cache_dir, ttl):
+            get_logger().debug("existence_check: reusing cached repository clone")
+            return str(cache_dir), lambda: None
+
+    for br, cache_dir in attempts:
+        keep = cache_dir is not None
+        if keep:
+            shutil.rmtree(cache_dir, ignore_errors=True)
+            dest = str(cache_dir)
+            Path(dest).mkdir(parents=True, exist_ok=True)
+        else:
+            dest = tempfile.mkdtemp(prefix="pr_agent_existscheck_")
+        try:
+            if _git_clone(clone_url, dest, br, timeout):
+                if keep:
+                    try:
+                        (Path(dest) / "clone.json").write_text(
+                            json.dumps({"ts": time.time(), "branch": br}),
+                            encoding="utf-8")
+                    except Exception:
+                        pass
+                    _prune_cache_root(ttl)
+                    return dest, lambda: None
+                return dest, lambda: shutil.rmtree(dest, ignore_errors=True)
+        except Exception as e:
+            get_logger().warning(f"existence_check: repository clone failed: {type(e).__name__}")
         shutil.rmtree(dest, ignore_errors=True)
-        dest = tempfile.mkdtemp(prefix="pr_agent_existscheck_")
-        if _git_clone(clone_url, dest, None, timeout):
-            return dest, lambda: shutil.rmtree(dest, ignore_errors=True)
-    except Exception as e:
-        get_logger().warning(f"existence_check: repository clone failed: {type(e).__name__}")
-    shutil.rmtree(dest, ignore_errors=True)
+
     return None, None
 
 
@@ -1651,7 +1890,7 @@ def apply_existence_check(data: dict, git_provider: Any) -> dict:
             # --- post-review verification of LLM findings -----------------
             if issues:
                 try:
-                    verdicts = verify_finding_claims(issues, repo_root=root)
+                    verdicts = verify_finding_claims(issues, repo_root=index)
                 except Exception as e:
                     get_logger().debug(f"existence_check: claim verify failed: {e}")
                     verdicts = []
@@ -1727,6 +1966,10 @@ def apply_existence_check(data: dict, git_provider: Any) -> dict:
                         "existence_check injected missing-reference findings",
                         artifact={"count": added})
         finally:
+            try:
+                index.save_cache()
+            except Exception:
+                pass
             try:
                 cleanup()
             except Exception:

@@ -46,6 +46,13 @@ GITNEXUS_TIMEOUT_SECONDS = 6.0
 GITNEXUS_MAX_SYMBOLS = 3
 OUTPUT_MAX_CHARS = 16_000
 
+# P3.7 callee context: deterministic stand-in for agentic context pulling —
+# inject compact definitions of repo-local callees referenced by added lines.
+CALLEE_MAX_CALLEES = 6
+CALLEE_MAX_READS = 10             # separate small budget, on top of MAX_FILE_READS
+CALLEE_MAX_LINES = 30             # excerpt length per callee
+CALLEE_MAX_CHARS = 4_000          # total CALLEE CONTEXT section budget
+
 _SKIP_DIRS = {".git", "node_modules", "vendor", "dist", "build", "coverage", ".next", "__pycache__"}
 _SOURCE_EXTS = {
     ".php", ".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs",
@@ -87,6 +94,50 @@ _MODEL_HINT_RE = re.compile(
     r"^\s*'[a-zA-Z_][a-zA-Z0-9_]*'\s*[,=>]",
     re.IGNORECASE,
 )
+
+# --- P3.7 callee extraction ----------------------------------------------
+# PHP: `X::method(`, `new X(`, `use function` imports. Python: `module.func(`,
+# `Class.method(`. JS/TS: `new X(`, `Class.method(` only — `obj.method(` stays
+# unresolved on purpose (too noisy without type info).
+_PHP_STATIC_CALL_RE = re.compile(
+    r"(?<![\w$>.\-])(\\?[A-Z][\w]*(?:\\[A-Z][\w]*)*)::([A-Za-z_]\w*)\s*\(")
+_NEW_CALL_RE = re.compile(r"\bnew\s+(\\?[A-Z][\w\\]*)\s*\(")
+_PHP_USE_FUNCTION_RE = re.compile(
+    r"^\s*use\s+function\s+([A-Za-z_][\w\\]*)\s*;", re.MULTILINE)
+_PY_DOTTED_CALL_RE = re.compile(
+    r"\b([a-zA-Z_]\w*(?:\.[a-zA-Z_]\w*)+)\.([a-zA-Z_]\w*)\s*\(")
+_CLASS_METHOD_CALL_RE = re.compile(
+    r"(?<![\w.])([A-Z][A-Za-z0-9_]*)\.([a-zA-Z_]\w*)\s*\(")
+_PY_FROM_RE = re.compile(r"(?m)^\s*from\s+([A-Za-z_][\w.]*)\s+import\s+([^\n]+)")
+_PHP_FUNC_DECL_RE = (
+    r"(?m)^[ \t]*(?:(?:public|protected|private|static|abstract|final|readonly)\s+)*"
+    r"function\s+%s\s*\(")
+_PY_DEF_RE = r"(?m)^[ \t]*(?:async\s+)?def\s+%s\s*\("
+_JS_METHOD_RE = (
+    r"(?m)^[ \t]*(?:(?:public|private|protected|static|async|readonly)\s+)*%s"
+    r"\s*\([^;{]*\)\s*(?::[^\n{]*)?\{")
+_CLASS_DEF_RE = r"\b(?:class|interface|trait|enum)\s+%s\b"
+
+# Builtins/framework/global names that must never be treated as repo callees.
+_CALLEE_SKIP_NAMES = {
+    "self", "static", "parent", "this", "stdclass", "closure", "exception",
+    "throwable", "error", "datetime", "datetimeimmutable", "dateinterval",
+    "dateperiod", "timezone", "generator", "arrayobject", "stringable",
+    "arrayaccess", "countable", "serializable", "iterable", "void", "mixed",
+    "never", "route", "db", "auth", "cache", "config", "session", "log",
+    "view", "app", "url", "validator", "hash", "crypt", "schema", "str",
+    "arr", "collect", "collection", "carbon", "env", "event", "mail",
+    "queue", "storage", "file", "image", "lang", "blade", "csrf", "http",
+    "https", "request", "response", "redirect", "cookie", "gate", "bus",
+    "notification", "broadcast", "process", "artisan", "kernel", "pipeline",
+    "once", "rescue", "retry", "report", "throwif", "throwunless", "value",
+    "basepath", "storagepath", "publicpath", "apppath", "configpath",
+    "databasepath", "resourcepath", "routepath", "excel", "dompdf", "snappy",
+    "tcpdf", "mpdf", "uuid", "ulid", "lazy", "ordered", "facade",
+    "telescope", "horizon", "pulse", "reverb", "sanctum", "passport",
+    "socialite", "cashier", "invoice", "filesystem", "translation", "dns",
+    "ip", "mac", "middleware", "console", "super", "cls",
+}
 
 
 # ---------------------------------------------------------------------------
@@ -487,6 +538,279 @@ def _gitnexus_context(root: Path, names: Sequence[str]) -> str:
 
 
 # ---------------------------------------------------------------------------
+# P3.7 callee context — deterministic stand-in for agentic context pulling
+# ---------------------------------------------------------------------------
+
+def _php_use_alias_map(content: str) -> dict[str, str]:
+    """short class name -> FQCN from ``use`` imports visible in the file."""
+    aliases: dict[str, str] = {}
+    for fqcn in _PHP_USE_RE.findall(content or ""):
+        fqcn = fqcn.strip().lstrip("\\")
+        if fqcn:
+            aliases[fqcn.rsplit("\\", 1)[-1]] = fqcn
+    return aliases
+
+
+def _py_from_imports(content: str) -> dict[str, str]:
+    """imported name -> dotted module, from ``from x.y import a, b as c``."""
+    imports: dict[str, str] = {}
+    text = content or ""
+    for m in _PY_FROM_RE.finditer(text):
+        module = m.group(1)
+        rest = m.group(2).split("#", 1)[0]
+        if rest.lstrip().startswith("("):
+            end = text.find(")", m.end())
+            if end > 0:
+                rest = text[m.end():end]
+        for part in rest.replace("\n", " ").split(","):
+            bits = part.split()
+            if not bits:
+                continue
+            name = bits[0]
+            if not re.match(r"^[A-Za-z_]\w*$", name):
+                continue
+            alias = bits[-1] if len(bits) >= 3 and bits[-2] == "as" else name
+            imports[alias] = module
+    return imports
+
+
+def _extract_callees(added: str, path: str) -> list[tuple[str, str, str]]:
+    """Static call sites in added lines → ``(kind, ref, method)`` tuples."""
+    lang = _lang_for(path)
+    out: list[tuple[str, str, str]] = []
+    if lang == "php":
+        for m in _PHP_STATIC_CALL_RE.finditer(added):
+            out.append(("php_class", m.group(1), m.group(2)))
+        for m in _NEW_CALL_RE.finditer(added):
+            out.append(("php_class", m.group(1), ""))
+        for m in _PHP_USE_FUNCTION_RE.finditer(added):
+            fqcn = m.group(1).strip().lstrip("\\")
+            out.append(("php_function", fqcn, fqcn.rsplit("\\", 1)[-1]))
+    elif lang == "python":
+        for m in _PY_DOTTED_CALL_RE.finditer(added):
+            out.append(("py_module", m.group(1), m.group(2)))
+        for m in _CLASS_METHOD_CALL_RE.finditer(added):
+            out.append(("py_class", m.group(1), m.group(2)))
+    elif lang == "js":
+        for m in _NEW_CALL_RE.finditer(added):
+            out.append(("js_class", m.group(1), ""))
+        for m in _CLASS_METHOD_CALL_RE.finditer(added):
+            out.append(("js_class", m.group(1), m.group(2)))
+    return out
+
+
+def _resolve_callee_path(backend, source_path: str, kind: str, ref: str,
+                         aliases: dict[str, str],
+                         imports: dict[str, str]) -> str | None:
+    """Map a callee reference to a repo file, or None when unresolvable."""
+    try:
+        if kind == "php_class":
+            v = ref.strip().lstrip("\\")
+            short = v.rsplit("\\", 1)[-1]
+            if not short or short.lower() in _CALLEE_SKIP_NAMES:
+                return None
+            fqcn = v if "\\" in v else aliases.get(short)
+            candidates: list[str] = []
+            if fqcn:
+                candidates += _candidate_paths("phpns:" + fqcn.lstrip("\\"), source_path)
+            candidates += _class_candidates(short, source_path)
+            for cand in candidates:
+                if cand and backend.exists(cand):
+                    return cand
+            return backend.find_file(short + ".php")
+        if kind == "php_function":
+            fqcn = ref.strip().lstrip("\\")
+            if not fqcn or fqcn.rsplit("\\", 1)[-1].lower() in _CALLEE_SKIP_NAMES:
+                return None
+            for cand in _candidate_paths("phpns:" + fqcn, source_path):
+                if backend.exists(cand):
+                    return cand
+            return None
+        if kind == "py_module":
+            module = ref.strip().strip(".")
+            if not module or module.split(".")[0].lower() in _CALLEE_SKIP_NAMES:
+                return None
+            for cand in _candidate_paths("pymod:" + module, source_path):
+                if backend.exists(cand):
+                    return cand
+            return None
+        # py_class / js_class — bare class name resolved via from-imports or
+        # a bounded basename search.
+        name = ref.strip()
+        if not name or not name[:1].isupper() or name.lower() in _CALLEE_SKIP_NAMES:
+            return None
+        if kind == "py_class":
+            module = imports.get(name)
+            if module:
+                for cand in _candidate_paths("pymod:" + module, source_path):
+                    if backend.exists(cand):
+                        return cand
+            return backend.find_file(name + ".py")
+        for ext in (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"):
+            found = backend.find_file(name + ext)
+            if found:
+                return found
+        return None
+    except Exception:
+        return None
+
+
+def _bounded_excerpt(src: str, start: int, max_lines: int = CALLEE_MAX_LINES) -> str:
+    return "\n".join(src[start:].splitlines()[:max_lines])
+
+
+def _php_callable_excerpt(src: str, func: str) -> str | None:
+    """Signature + brace-matched body of a PHP function/method."""
+    m = re.search(_PHP_FUNC_DECL_RE % re.escape(func), src)
+    if not m:
+        return None
+    brace = src.find("{", m.end())
+    semi = src.find(";", m.end())
+    if brace < 0 or (0 <= semi < brace):
+        end = semi + 1 if semi >= 0 else m.end()
+        return _bounded_excerpt(src[m.start():end], 0)
+    depth = 0
+    limit = min(brace + 14000, len(src))
+    for i in range(brace, limit):
+        if src[i] == "{":
+            depth += 1
+        elif src[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return _bounded_excerpt(src[m.start():i + 1], 0)
+    return _bounded_excerpt(src[m.start():limit], 0)
+
+
+def _py_callable_excerpt(src: str, func: str) -> str | None:
+    m = re.search(_PY_DEF_RE % re.escape(func), src)
+    if not m:
+        m = re.search(r"(?m)^[ \t]*" + re.escape(func) + r"\s*=", src)
+        if not m:
+            return None
+    return _bounded_excerpt(src, m.start())
+
+
+def _js_callable_excerpt(src: str, name: str, method: str) -> str | None:
+    target = method or "constructor"
+    m = re.search(_JS_METHOD_RE % re.escape(target), src)
+    if not m:
+        if method:
+            return None
+        m = re.search(
+            r"(?m)^[ \t]*(?:export\s+)?(?:default\s+)?class\s+"
+            + re.escape(name) + r"\b", src)
+        if not m:
+            return None
+        return _bounded_excerpt(src, m.start(), 20)
+    return _bounded_excerpt(src, m.start())
+
+
+def _callee_excerpt(src: str, kind: str, ref: str, method: str) -> str | None:
+    """Verified definition excerpt for a resolved callee, or None."""
+    if kind == "php_class":
+        short = ref.strip().lstrip("\\").rsplit("\\", 1)[-1]
+        if not re.search(_CLASS_DEF_RE % re.escape(short), src):
+            return None
+        if method:
+            return _php_callable_excerpt(src, method)
+        ctor = _php_callable_excerpt(src, "__construct")
+        if ctor:
+            return ctor
+        m = re.search(r"(?m)^[ \t]*(?:abstract\s+|final\s+)?class\s+"
+                      + re.escape(short) + r"\b", src)
+        return _bounded_excerpt(src, m.start(), 20) if m else None
+    if kind == "php_function":
+        func = method or ref.rsplit("\\", 1)[-1]
+        return _php_callable_excerpt(src, func)
+    if kind == "py_module":
+        return _py_callable_excerpt(src, method)
+    if kind == "py_class":
+        if not re.search(r"\bclass\s+" + re.escape(ref.strip()) + r"\b", src):
+            return None
+        if method:
+            return _py_callable_excerpt(src, method)
+        m = re.search(r"(?m)^[ \t]*class\s+" + re.escape(ref.strip()) + r"\b", src)
+        return _bounded_excerpt(src, m.start(), 20) if m else None
+    # js_class
+    name = ref.strip()
+    if not re.search(r"\bclass\s+" + re.escape(name) + r"\b", src):
+        return None
+    return _js_callable_excerpt(src, name, method)
+
+
+def _callee_label(kind: str, ref: str, method: str) -> str:
+    short = ref.strip().lstrip("\\").rsplit("\\", 1)[-1]
+    if kind == "php_class":
+        return f"{short}::{method}" if method else f"new {short}"
+    if kind == "php_function":
+        return f"{ref}()"
+    if kind == "py_module":
+        return f"{ref}.{method}"
+    return f"{short}.{method}" if method else f"new {short}"
+
+
+def _collect_callee_context(backend, paths: Sequence[str],
+                            added_contents: dict[str, str],
+                            content_by_path: dict[str, str]) -> str:
+    """Resolve repo-local callees referenced by added lines and render a
+    compact ``CALLEE CONTEXT`` section. Fail-open, fully bounded."""
+    blocks: list[str] = []
+    total = 0
+    seen: set[tuple[str, str]] = set()
+    reads = 0
+    emitted = 0
+
+    def read_callee(path: str) -> str | None:
+        nonlocal reads
+        if reads >= CALLEE_MAX_READS:
+            return None
+        reads += 1
+        return backend.read(path)
+
+    for source_path in paths:
+        if emitted >= CALLEE_MAX_CALLEES or total >= CALLEE_MAX_CHARS:
+            break
+        added = added_contents.get(source_path)
+        if not added:
+            continue
+        content = content_by_path.get(source_path) or added
+        lang = _lang_for(source_path)
+        aliases = _php_use_alias_map(content) if lang == "php" else {}
+        imports = _py_from_imports(content) if lang == "python" else {}
+        for kind, ref, method in _extract_callees(added, source_path):
+            if emitted >= CALLEE_MAX_CALLEES or total >= CALLEE_MAX_CHARS:
+                break
+            resolved = _resolve_callee_path(
+                backend, source_path, kind, ref, aliases, imports)
+            if not resolved or resolved == source_path:
+                continue
+            dedup = (resolved, method or kind)
+            if dedup in seen:
+                continue
+            seen.add(dedup)
+            src = read_callee(resolved)
+            if not src:
+                continue
+            excerpt = _callee_excerpt(src, kind, ref, method)
+            if not excerpt:
+                continue
+            emitted += 1
+            block = (f"### `{_callee_label(kind, ref, method)}` — `{resolved}`\n"
+                     + excerpt)
+            if total + len(block) > CALLEE_MAX_CHARS:
+                break
+            blocks.append(block)
+            total += len(block)
+
+    if not blocks:
+        return ""
+    return (
+        "CALLEE CONTEXT (repo-local definitions of callees referenced by the "
+        "added lines — check argument usage, return shape, and side effects "
+        "against these):\n" + "\n\n".join(blocks))
+
+
+# ---------------------------------------------------------------------------
 # Public entry point
 # ---------------------------------------------------------------------------
 
@@ -537,6 +861,7 @@ def collect_repo_knowledge(
         route_candidate_files: list[str] = []
         gitnexus_names: list[str] = []
         added_contents = _added_contents_by_path(diff_text)
+        content_by_path: dict[str, str] = {}
 
         for path in paths:
             content = read(path)
@@ -551,6 +876,7 @@ def collect_repo_knowledge(
             elif added:
                 # Modified file: also scan the PR's added lines for new refs.
                 content = content + "\n" + added
+            content_by_path[path] = content
             targets, classes, route_decorated = _extract_references(content, path)
             if route_decorated:
                 route_candidate_files.extend(route_decorated)
@@ -619,6 +945,13 @@ def collect_repo_knowledge(
                             f"`{path}` declares route handlers but no route registration referencing `{stem}` was found in: {', '.join('`'+r+'`' for r in route_files[:4])}"
                         )
 
+        callee_ctx = ""
+        try:
+            callee_ctx = _collect_callee_context(
+                backend, paths, added_contents, content_by_path)
+        except Exception as e:
+            get_logger().debug(f"repo_knowledge: callee context failed: {e}")
+
         sections: list[str] = []
         if missing_files:
             sections.append("MISSING FILES / IMPORT TARGETS:\n" + "\n".join(f"- {m}" for m in missing_files[:15]))
@@ -633,6 +966,8 @@ def collect_repo_knowledge(
                 "REFERENCED MODEL/ENTITY EXCERPTS (verify column & API assumptions against these):\n"
                 + "\n\n".join(model_hints[:6])
             )
+        if callee_ctx:
+            sections.append(callee_ctx)
         if root is not None:
             nexus = _gitnexus_context(root, gitnexus_names)
             if nexus:

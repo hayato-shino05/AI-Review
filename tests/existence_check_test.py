@@ -5,6 +5,7 @@ Run:  PYTHONPATH=<repo-root> python -m pytest tests/existence_check_test.py -v
 
 Builds a throwaway git fixture repo under tmp_path — no network, no LLM.
 """
+import json
 import os
 import subprocess
 import sys
@@ -427,3 +428,113 @@ def test_context_checks_disabled_by_settings(tmp_path, monkeypatch):
     assert "not defined on that model" not in text
     assert "array-shaped data" not in text
     assert "route registration" not in text
+
+
+# ---------------------------------------------------------------------------
+# P3.8 repo-index disk cache
+# ---------------------------------------------------------------------------
+
+def _ls_files_counter(monkeypatch):
+    """Count ``git ls-files`` invocations through ec.subprocess.run."""
+    real_run = subprocess.run
+    counts = {"ls": 0}
+
+    def spy(*args, **kwargs):
+        cmd = args[0] if args else kwargs.get("args")
+        if isinstance(cmd, (list, tuple)) and "ls-files" in cmd:
+            counts["ls"] += 1
+        return real_run(*args, **kwargs)
+
+    monkeypatch.setattr(ec.subprocess, "run", spy)
+    return counts
+
+
+def _cache_files(cache_root: Path) -> list[Path]:
+    if not cache_root.is_dir():
+        return []
+    return sorted(cache_root.glob("*/index.json"))
+
+
+def test_index_cache_hit_on_second_call(tmp_path, monkeypatch):
+    repo = _make_repo(tmp_path, {
+        "composer.json": _COMPOSER,
+        "app/Models/Book.php": _BOOK_MODEL,
+    })
+    cache_root = tmp_path / "idxcache"
+    monkeypatch.setattr(ec, "_index_cache_root", lambda: cache_root)
+    counts = _ls_files_counter(monkeypatch)
+    fp = _fp("app/Http/Controllers/C.php", CLEAN_PHP[:8])
+
+    ec.check_diff_references([fp], repo)
+    first = counts["ls"]
+    assert first >= 1
+    assert _cache_files(cache_root), "expected a persisted index.json"
+
+    ec.check_diff_references([fp], repo)
+    assert counts["ls"] == first, "second call must reuse the disk cache"
+
+
+def test_index_cache_ttl_expiry(tmp_path, monkeypatch):
+    repo = _make_repo(tmp_path, {
+        "composer.json": _COMPOSER,
+        "app/Models/Book.php": _BOOK_MODEL,
+    })
+    cache_root = tmp_path / "idxcache"
+    monkeypatch.setattr(ec, "_index_cache_root", lambda: cache_root)
+    counts = _ls_files_counter(monkeypatch)
+    fp = _fp("app/Http/Controllers/C.php", CLEAN_PHP[:8])
+
+    ec.check_diff_references([fp], repo)
+    first = counts["ls"]
+    cached = _cache_files(cache_root)
+    assert cached
+    # Age the cache entry past any TTL.
+    for f in cached:
+        data = json.loads(f.read_text(encoding="utf-8"))
+        data["ts"] = 0
+        f.write_text(json.dumps(data), encoding="utf-8")
+
+    ec.check_diff_references([fp], repo)
+    assert counts["ls"] > first, "expired cache must trigger a rebuild"
+
+
+def test_index_cache_disabled_by_setting(tmp_path, monkeypatch):
+    repo = _make_repo(tmp_path, {
+        "composer.json": _COMPOSER,
+        "app/Models/Book.php": _BOOK_MODEL,
+    })
+    cache_root = tmp_path / "idxcache"
+    monkeypatch.setattr(ec, "_index_cache_root", lambda: cache_root)
+    counts = _ls_files_counter(monkeypatch)
+    fp = _fp("app/Http/Controllers/C.php", CLEAN_PHP[:8])
+
+    real_get_settings = ec.get_settings
+
+    class _S:
+        pr_reviewer = {"existence_check_index_cache_ttl_seconds": 0}
+
+        def get(self, k, d=None):
+            return d
+
+    monkeypatch.setattr(ec, "get_settings", lambda: _S())
+    ec.check_diff_references([fp], repo)
+    ec.check_diff_references([fp], repo)
+    monkeypatch.setattr(ec, "get_settings", real_get_settings)
+    assert counts["ls"] >= 2, "disabled cache must rebuild every call"
+    assert not _cache_files(cache_root), "disabled cache must not persist"
+
+
+def test_index_cache_skipped_for_non_git_root(tmp_path, monkeypatch):
+    root = tmp_path / "plain"
+    (root / "src").mkdir(parents=True)
+    (root / "src/helper.php").write_text("<?php\nfunction h() {}\n")
+    # No git init — non-git roots are never cached.
+    cache_root = tmp_path / "idxcache"
+    monkeypatch.setattr(ec, "_index_cache_root", lambda: cache_root)
+    counts = _ls_files_counter(monkeypatch)
+    fp = _fp("src/x.php", ["<?php", "echo h();"])
+    findings = ec.check_diff_references([fp], root)
+    assert findings == []
+    # git ls-files is still probed once, but nothing is persisted.
+    assert counts["ls"] <= 1
+    assert not _cache_files(cache_root)

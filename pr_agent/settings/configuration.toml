@@ -281,6 +281,11 @@ existence_check_column_check=true
 existence_check_return_shape_check=true
 existence_check_route_check=true
 existence_check_context_max_refs=40
+# P3.8 repo-index persistence: cache the repository view (file list, composer
+# PSR-4 map, symbol grep results) and reused shallow clones under
+# <temp>/pr_agent_repo_index, keyed by repo identity + HEAD and bound by this
+# TTL in seconds. 0 disables caching entirely (rebuild + delete per review).
+existence_check_index_cache_ttl_seconds=21600
 
 [pr_description] # /describe #
 publish_labels=false

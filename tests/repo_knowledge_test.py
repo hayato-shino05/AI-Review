@@ -1,0 +1,168 @@
+"""Unit tests for pr_agent.algo.repo_knowledge callee context (P3.7).
+
+Run:  PYTHONPATH=<repo-root> python -m pytest tests/repo_knowledge_test.py -v
+
+Builds a throwaway repo under tmp_path — no network, no LLM.
+"""
+import sys
+import types
+from pathlib import Path
+
+REPO = str(Path(__file__).resolve().parent.parent)
+sys.path.insert(0, REPO)
+
+import pytest  # noqa: E402
+
+from pr_agent.algo import repo_knowledge as rk  # noqa: E402
+
+
+@pytest.fixture()
+def knowledge_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    root = tmp_path / "repo"
+    (root / "app/Services").mkdir(parents=True)
+    (root / "app/Models").mkdir(parents=True)
+    (root / "app/Helpers").mkdir(parents=True)
+    (root / "composer.json").write_text(
+        '{"autoload":{"psr-4":{"App\\\\":"app/"}}}', encoding="utf-8")
+    (root / "app/Services/HoldService.php").write_text(
+        "<?php\nnamespace App\\Services;\n"
+        "class HoldService {\n"
+        "    public static function fulfillHold($userId, $bookId) {\n"
+        "        $loan = new \\App\\Models\\Loan();\n"
+        "        $loan->user_id = $userId;\n"
+        "        $loan->book_id = $bookId;\n"
+        "        return $loan->save();\n"
+        "    }\n"
+        "}\n", encoding="utf-8")
+    (root / "app/Models/Book.php").write_text(
+        "<?php\nnamespace App\\Models;\n"
+        "class Book {\n"
+        "    public static function find($id) {\n"
+        "        return Database::query('SELECT * FROM books WHERE id = ?', [$id]);\n"
+        "    }\n"
+        "}\n", encoding="utf-8")
+    (root / "app/Helpers/str_random.php").write_text(
+        "<?php\nnamespace App\\Helpers;\n"
+        "function str_random($n = 8) {\n"
+        "    return substr(bin2hex(random_bytes(16)), 0, $n);\n"
+        "}\n", encoding="utf-8")
+    monkeypatch.setenv(rk.ENV_ROOT, str(root))
+    return root
+
+
+def _diff_text(path: str, added: list[str]) -> str:
+    lines = "\n".join(f"{i + 1} +{line}" for i, line in enumerate(added))
+    return f"## File: '{path}'\n{lines}\n"
+
+
+def _provider():
+    return types.SimpleNamespace()
+
+
+def _callee_section(block: str) -> str:
+    marker = "CALLEE CONTEXT"
+    if marker not in block:
+        return ""
+    return block.split(marker, 1)[1]
+
+
+PHP_DIFF = [
+    "<?php",
+    "namespace App\\Controllers\\Api;",
+    "",
+    "use App\\Services\\HoldService;",
+    "use App\\Models\\Book;",
+    "use function App\\Helpers\\str_random;",
+    "",
+    "class HoldController {",
+    "    public function create() {",
+    "        $hold = HoldService::fulfillHold($user->id, $bookId);",
+    "        $book = Book::find($bookId);",
+    "        $token = str_random(16);",
+    "        $when = DateTime::createFromFormat('Y-m-d', $input);",
+    "        Route::get('/api/holds', 'HoldController@create');",
+    "        $ghost = \\Vendor\\Lib\\Missing::go($x);",
+    "    }",
+    "}",
+]
+
+
+def test_callee_context_injected_for_repo_calls(knowledge_repo):
+    block = rk.collect_repo_knowledge(
+        _provider(),
+        changed_paths=["app/Controllers/Api/HoldController.php"],
+        diff_text=_diff_text("app/Controllers/Api/HoldController.php", PHP_DIFF),
+    )
+    assert block, "expected a REPO KNOWLEDGE block"
+    section = _callee_section(block)
+    assert section, "expected a CALLEE CONTEXT section"
+    # Repo-local callees resolved and excerpted.
+    assert "HoldService::fulfillHold" in section
+    assert "fulfillHold($userId, $bookId)" in section
+    assert "app/Services/HoldService.php" in section
+    assert "Book::find" in section
+    assert "app/Models/Book.php" in section
+    assert "App\\Helpers\\str_random()" in section
+    # Builtins/framework/external names are skipped.
+    assert "DateTime" not in section
+    assert "Route::" not in section
+    assert "Missing" not in section
+    assert "Vendor" not in section
+
+
+def test_callee_context_empty_when_no_repo_calls(knowledge_repo):
+    diff = [
+        "<?php",
+        "$x = DateTime::now();",
+        "$y = strlen($x);",
+        "echo $x;",
+    ]
+    block = rk.collect_repo_knowledge(
+        _provider(),
+        changed_paths=["app/Controllers/Api/Plain.php"],
+        diff_text=_diff_text("app/Controllers/Api/Plain.php", diff),
+    )
+    # Either no block at all, or a block without a callee section.
+    assert "CALLEE CONTEXT" not in block
+
+
+def test_callee_context_python(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    root = tmp_path / "repo"
+    (root / "services").mkdir(parents=True)
+    (root / "services/hold.py").write_text(
+        "def fulfill_hold(user_id, book_id):\n"
+        "    loan = Loan()\n"
+        "    loan.user_id = user_id\n"
+        "    return loan.save()\n", encoding="utf-8")
+    monkeypatch.setenv(rk.ENV_ROOT, str(root))
+    diff = [
+        "from services import hold",
+        "",
+        "def create(user_id, book_id):",
+        "    return hold.fulfill_hold(user_id, book_id)",
+    ]
+    # `hold.fulfill_hold(` is single-segment — not extracted (conservative).
+    # Use a dotted module call instead.
+    diff2 = [
+        "import services.hold",
+        "",
+        "def create(user_id, book_id):",
+        "    return services.hold.fulfill_hold(user_id, book_id)",
+    ]
+    block = rk.collect_repo_knowledge(
+        _provider(),
+        changed_paths=["api/holds.py"],
+        diff_text=_diff_text("api/holds.py", diff2),
+    )
+    section = _callee_section(block)
+    assert section, "expected a CALLEE CONTEXT section"
+    assert "services.hold.fulfill_hold" in section
+    assert "fulfill_hold(user_id, book_id)" in section
+    assert "services/hold.py" in section
+    # Sanity: the single-segment variant really produces no callee section.
+    block1 = rk.collect_repo_knowledge(
+        _provider(),
+        changed_paths=["api/holds.py"],
+        diff_text=_diff_text("api/holds.py", diff),
+    )
+    assert "CALLEE CONTEXT" not in block1
