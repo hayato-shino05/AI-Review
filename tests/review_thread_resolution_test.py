@@ -54,11 +54,17 @@ class TestThreadMatchesFinding:
         body = THREAD_BODY + "\n<!-- pr-agent-finding: abcdef123456 -->"
         assert _thread_matches_finding(_thread(body=body), FINDING)
 
-    def test_marker_other_finding_falls_back_to_heuristic(self):
-        # A comment tagged for a different finding can still match by
-        # file+header+lines when the heuristic agrees.
+    def test_marker_other_finding_disqualifies_thread(self):
+        # A thread stamped for a different finding must never fall through to
+        # the heuristic: with generic headers it could resolve the wrong
+        # still-open finding.
         body = THREAD_BODY + "\n<!-- pr-agent-finding: 000000000000 -->"
-        assert _thread_matches_finding(_thread(body=body), FINDING)
+        assert not _thread_matches_finding(_thread(body=body), FINDING)
+
+    def test_marker_mismatch_without_finding_id_still_rejected(self):
+        finding = {k: v for k, v in FINDING.items() if k != "finding_id"}
+        body = THREAD_BODY + "\n<!-- pr-agent-finding: 000000000000 -->"
+        assert not _thread_matches_finding(_thread(body=body), finding)
 
     def test_heuristic_match(self):
         assert _thread_matches_finding(_thread(), FINDING)

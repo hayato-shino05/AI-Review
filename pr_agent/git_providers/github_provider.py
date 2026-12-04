@@ -676,6 +676,12 @@ class GithubProvider(GitProvider):
         if not since_sha or not head_sha:
             raise ValueError("delta review requires both a base and a head SHA")
         compare = self._get_repo().compare(since_sha, head_sha)
+        # GitHub's compare API truncates the files array at 300 entries with
+        # no pagination; a full page means the set may be incomplete, so treat
+        # it as inconclusive and let the caller fall back to a full review.
+        if len(compare.files) >= 300:
+            raise RuntimeError(
+                f"delta compare returned {len(compare.files)} files; GitHub caps compare at 300, scope inconclusive")
         names = set()
         for changed_file in compare.files:
             filename = getattr(changed_file, "filename", None)

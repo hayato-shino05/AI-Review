@@ -19,7 +19,7 @@ const I18N = {
     "page.eval": "Eval", "page.eval.note": "benchmarks & verifier history",
     "page.benchmark": "Benchmark", "page.benchmark.note": "eval runs, compared",
     "page.logs": "Stream", "page.logs.note": "live service log",
-    "page.settings": "Settings", "page.settings.note": "effective runtime config — read only",
+    "page.settings": "Settings", "page.settings.note": "effective runtime config — edits apply to new requests",
 
     "ov.queue": "Dispatch queue", "ov.queue.note": "coalesced per-PR reviews",
     "ov.breakers": "Model breakers", "ov.breakers.note": "open circuits retry automatically",
@@ -82,9 +82,12 @@ const I18N = {
     "set.groups.model": "Model & provider", "set.groups.github": "GitHub app",
     "set.groups.openai": "OpenAI endpoint", "set.groups.review": "Review pipeline",
     "set.groups.skills": "Skills",
-    "set.note_restart": "read-only view — config changes require a service restart",
+    "set.note_restart": "edits persist to repo_memory/dashboard_overrides.toml · apply to new requests",
     "set.loading": "Loading settings…", "empty.settings": "No settings reported.",
     "err.settings": "Could not load settings",
+    "set.edit": "Edit", "set.save": "Save", "set.cancel": "Cancel",
+    "set.saved": "Saved — {key}", "set.save_fail": "Save failed",
+    "set.rejected": "Rejected: {keys}", "set.overridden": "override",
 
     "rv.inbox": "PR inbox", "rv.inbox.note": "one row per PR — events and run history merged",
     "rv.raw": "Raw event feed", "rv.raw.note": "{n} events",
@@ -105,6 +108,7 @@ const I18N = {
     "tip.retrigger": "Queue a fresh /review for this PR — coalesces if one is running",
     "th.outcome": "Outcome", "th.trigger": "Trigger", "th.model": "Model", "th.error": "Error",
     "th.sev": "P1/P2/P3",
+    "rv.fnd.none": "No findings recorded for this run.",
 
     "pal.open": "Command palette", "pal.ph": "Type a command or search…",
     "pal.empty": "No matches.", "pal.hint": "↑↓ move · ↵ select · esc close",
@@ -145,14 +149,14 @@ const I18N = {
     "lvl.title.WARNING": "Something degraded but recovered or tolerated",
     "lvl.title.ERROR": "Operation failed — check Stream tab",
     "lvl.title.CRITICAL": "Critical failure — check Stream tab",
-    "set.hint.fallback": "Configuration value — changes require service restart",
+    "set.hint.fallback": "Configuration value",
 
     "nav.tip.overview": "Service health, queue, breakers",
     "nav.tip.reviews": "Review inbox, run history, raw events",
     "nav.tip.eval": "Eval runner history & verifier stats",
     "nav.tip.benchmark": "Benchmark runs vs previous",
     "nav.tip.logs": "Live service log",
-    "nav.tip.settings": "Effective configuration (read-only)",
+    "nav.tip.settings": "Effective configuration — writable keys persist as overrides",
     "conn.tip": "Green = API reachable, red = unreachable",
     "clock.tip": "Local server time",
     "aria.sections": "Sections", "aria.lang": "Language",
@@ -218,7 +222,7 @@ const I18N = {
     "page.eval": "Eval", "page.eval.note": "benchmark & lịch sử verifier",
     "page.benchmark": "Benchmark", "page.benchmark.note": "các lần chạy eval, so sánh",
     "page.logs": "Luồng log", "page.logs.note": "log dịch vụ trực tiếp",
-    "page.settings": "Cài đặt", "page.settings.note": "cấu hình hiệu lực — chỉ đọc",
+    "page.settings": "Cài đặt", "page.settings.note": "cấu hình hiệu lực — chỉnh sửa áp dụng cho request mới",
 
     "ov.queue": "Hàng đợi dispatch", "ov.queue.note": "review được gộp theo PR",
     "ov.breakers": "Bộ ngắt mạch model", "ov.breakers.note": "mạch hở tự thử lại",
@@ -281,9 +285,12 @@ const I18N = {
     "set.groups.model": "Model & provider", "set.groups.github": "GitHub app",
     "set.groups.openai": "Endpoint OpenAI", "set.groups.review": "Pipeline review",
     "set.groups.skills": "Skills",
-    "set.note_restart": "chế độ chỉ đọc — thay đổi cấu hình cần khởi động lại dịch vụ",
+    "set.note_restart": "chỉnh sửa ghi vào repo_memory/dashboard_overrides.toml · áp dụng cho request mới",
     "set.loading": "Đang tải cài đặt…", "empty.settings": "Không có cài đặt nào.",
     "err.settings": "Không tải được cài đặt",
+    "set.edit": "Sửa", "set.save": "Lưu", "set.cancel": "Hủy",
+    "set.saved": "Đã lưu — {key}", "set.save_fail": "Lưu thất bại",
+    "set.rejected": "Bị từ chối: {keys}", "set.overridden": "ghi đè",
 
     "rv.inbox": "Hộp thư PR", "rv.inbox.note": "mỗi PR một dòng — gộp sự kiện và lịch sử chạy",
     "rv.raw": "Luồng sự kiện thô", "rv.raw.note": "{n} sự kiện",
@@ -304,6 +311,7 @@ const I18N = {
     "tip.retrigger": "Xếp một /review mới cho PR này — gộp nếu đang chạy",
     "th.outcome": "Kết quả", "th.trigger": "Trigger", "th.model": "Model", "th.error": "Lỗi",
     "th.sev": "P1/P2/P3",
+    "rv.fnd.none": "Lần chạy này chưa ghi nhận finding nào.",
 
     "pal.open": "Bảng lệnh", "pal.ph": "Nhập lệnh hoặc tìm kiếm…",
     "pal.empty": "Không có kết quả.", "pal.hint": "↑↓ di chuyển · ↵ chọn · esc đóng",
@@ -344,14 +352,14 @@ const I18N = {
     "lvl.title.WARNING": "Có dấu hiệu suy giảm nhưng đã phục hồi hoặc được chấp nhận",
     "lvl.title.ERROR": "Thao tác thất bại — xem tab Luồng log",
     "lvl.title.CRITICAL": "Lỗi nghiêm trọng — xem tab Luồng log",
-    "set.hint.fallback": "Giá trị cấu hình — thay đổi cần khởi động lại dịch vụ",
+    "set.hint.fallback": "Giá trị cấu hình",
 
     "nav.tip.overview": "Sức khỏe dịch vụ, hàng đợi, circuit",
     "nav.tip.reviews": "Hộp thư review, lịch sử chạy, sự kiện thô",
     "nav.tip.eval": "Lịch sử eval & thống kê verifier",
     "nav.tip.benchmark": "So sánh các lần chạy benchmark",
     "nav.tip.logs": "Log dịch vụ trực tiếp",
-    "nav.tip.settings": "Cấu hình hiệu lực (chỉ đọc)",
+    "nav.tip.settings": "Cấu hình hiệu lực — key cho phép ghi sẽ lưu thành override",
     "conn.tip": "Xanh = API truy cập được, đỏ = không truy cập được",
     "clock.tip": "Giờ máy chủ cục bộ",
     "aria.sections": "Các mục", "aria.lang": "Ngôn ngữ",
@@ -440,6 +448,16 @@ $("#lang").addEventListener("change", (e) => {
 });
 
 let sse = null, sseAlive = false, pollTimer = null, clockTimer = null, tickTimer = null;
+
+/* Poll only while the tab is visible; the armed loader fires once on focus. */
+let _resumePoll = null;
+function pollEvery(fn, ms) {
+  _resumePoll = fn;
+  return setInterval(() => { if (!document.hidden) fn(); }, ms);
+}
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && _resumePoll) _resumePoll();
+});
 
 /* Native-tooltip text for log levels, localized via the dictionary. */
 const lvlTitle = (level) => {
@@ -532,6 +550,7 @@ function route() {
     a.classList.toggle("active", a.dataset.route === name));
   clearInterval(pollTimer); clearInterval(tickTimer); pollTimer = tickTimer = null;
   clearInterval(_evalJobTimer); _evalJobTimer = null;
+  _resumePoll = null;
   closeSSE();
   if (detail) { renderReviewDetail(detail.repo, detail.pr); return; }
   ({ overview: renderOverview, reviews: () => renderReviews(params), eval: renderEval,
@@ -547,7 +566,7 @@ async function renderOverview() {
     panel(t("ov.breakers"), t("ov.breakers.note"), `<div id="ov-breakers">${skel(4)}</div>`) +
     panel(t("ov.chain"), t("ov.chain.note"), `<div id="ov-chain">${skel(1)}</div>`) +
     panel(t("ov.events"), t("ov.events.note"), `<div id="ov-events">${skel(3)}</div>`);
-  pollTimer = setInterval(loadOverviewData, 10000);
+  pollTimer = pollEvery(loadOverviewData, 10000);
   tickTimer = setInterval(tickElapsed, 1000);
   loadOverviewData();
 }
@@ -617,7 +636,7 @@ function renderQueue(q) {
         <td class="mono">${pr ? `<a href="${prHref}">#${esc(pr)}</a>` : "—"}</td>
         <td><span class="st ${i.active ? "st-run" : "st-idle"}">${i.active ? t("st.running") : t("st.idle")}</span></td>
         <td class="mono nowrap" ${i.active ? `data-since="${now}"` : ""}>${i.active ? "0s" : "—"}</td>
-        <td>${i.pending_run
+        <td>${i.pending_rerun
           ? `<span class="st st-wait">${t("st.queued")}</span>` : `<span class="faint">—</span>`}</td>
       </tr>`;
     }).join("")}</tbody></table>`;
@@ -664,7 +683,7 @@ function renderEvents(a) {
 /* ---------- Reviews ---------- */
 const GH_DONE_RE = /published \d+ review finding|successfully updated pr body|review summary already published|review (completed|finished)/i;
 const GH_REVIEW_RE = /reviewing pr|starting review/i;
-const GH_PR_URL = (repo, pr) => `https://github.com/${repo}/pull/${pr}`;
+const GH_PR_URL = (repo, pr) => `https://github.com/${encodeURIComponent(repo)}/pull/${encodeURIComponent(pr)}`;
 const rvHref = (repo, pr) => `#/reviews/${encodeURIComponent(repo)}/${encodeURIComponent(pr)}`;
 
 let _rvEvents = [];
@@ -825,7 +844,7 @@ async function renderReviews(params) {
     applyRvFilter();
     renderInbox(buildInbox(v));
   };
-  pollTimer = setInterval(loadReviews, 20000);
+  pollTimer = pollEvery(loadReviews, 20000);
   loadReviews();
 }
 
@@ -890,6 +909,32 @@ function applyRvFilter() {
 }
 
 /* ---------- Review detail ---------- */
+const _openFindings = new Set();  // survives the 20s detail re-poll
+
+function sevBadge(sev) {
+  const s = String(sev || "").toUpperCase();
+  const cls = /^P[0-3]$/.test(s) ? "sev-" + s.toLowerCase() : "sev-other";
+  return `<span class="sev ${cls}">${esc(s || "?")}</span>`;
+}
+
+function findingsDetailRow(r) {
+  if (!Array.isArray(r.findings)) return "";
+  const items = r.findings;
+  // Old records have no findings key at all; completed runs with an empty
+  // list still get the row so "no findings" is explicit rather than absent.
+  if (!items.length && runStatus(r) !== "done") return "";
+  const key = [r.repo || "", r.pr || "", r.ts || "", r.model || ""].join("|");
+  const body = items.length
+    ? `<ul class="findings-list">${items.map(f => {
+        const loc = [f.file, f.line].filter(x => x != null && x !== "").join(":");
+        return `<li>${sevBadge(f.severity)}<span class="fnd-title" title="${esc(f.title || "")}">${esc(f.title || "—")}</span>${loc ? `<span class="fnd-loc">${esc(loc)}</span>` : ""}</li>`;
+      }).join("")}</ul>`
+    : `<div class="faint" style="padding:6px 0">${esc(t("rv.fnd.none"))}</div>`;
+  return `<tr class="fnd-row"><td colspan="7"><details class="fnd" data-key="${esc(key)}">
+    <summary><span class="fnd-sum">${t("th.findings")}</span> <span class="faint mono">${items.length}</span></summary>
+    <div class="fnd-body">${body}</div></details></td></tr>`;
+}
+
 function renderRunRow(r) {
   const st = runStatus(r);
   const f = runFindings(r);
@@ -902,7 +947,7 @@ function renderRunRow(r) {
     <td class="mono dim" title="${esc(t("tip.run_model"))}">${esc(r.model || "—")}</td>
     <td class="dim">${esc(r.trigger || "—")}</td>
     <td class="dim" style="max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"${r.error ? ` title="${esc(r.error)}"` : ""}>${esc(r.error || "—")}</td>
-  </tr>`;
+  </tr>` + findingsDetailRow(r);
 }
 
 async function renderReviewDetail(repo, pr) {
@@ -921,7 +966,7 @@ async function renderReviewDetail(repo, pr) {
       <span class="panel-note" id="rvd-ev-note"></span>
     </div><div id="rvd-events">${skel(4)}</div></div>`;
   $("#rvd-refresh").onclick = () => loadReviewDetail(repo, pr);
-  pollTimer = setInterval(() => loadReviewDetail(repo, pr), 20000);
+  pollTimer = pollEvery(() => loadReviewDetail(repo, pr), 20000);
   loadReviewDetail(repo, pr);
 }
 
@@ -945,6 +990,13 @@ async function loadReviewDetail(repo, pr) {
         <th>${t("th.when")}</th><th>${t("th.outcome")}</th><th title="${esc(t("tip.run_findings"))}">${t("th.sev")}</th>
         <th>${t("th.duration")}</th><th>${t("th.model")}</th><th>${t("th.trigger")}</th><th>${t("th.error")}</th>
       </tr></thead><tbody>${sorted.map(renderRunRow).join("")}</tbody></table>` : empty(t("empty.runs"));
+    runEl.querySelectorAll("details.fnd").forEach(d => {
+      const key = d.dataset.key;
+      if (_openFindings.has(key)) d.open = true;
+      d.addEventListener("toggle", () => {
+        if (d.open) _openFindings.add(key); else _openFindings.delete(key);
+      });
+    });
   }
   // timeline from log events
   const wantPr = prNum(pr);
@@ -1028,10 +1080,12 @@ async function pollEvalJobs() {
   if (running) {
     btn.disabled = true;
     if (status) status.textContent = t("ev.job", { id: running.job_id ?? running.pid ?? "?", status: running.status });
-    _evalJobTimer = setInterval(pollEvalJobs, 5000);
+    _evalJobTimer = setInterval(() => { if (!document.hidden) pollEvalJobs(); }, 5000);
+    _resumePoll = pollEvalJobs;
   } else {
     btn.disabled = false;
     if (status) status.textContent = "";
+    _resumePoll = null;
   }
 }
 async function startEvalRun() {
@@ -1245,28 +1299,122 @@ const settingHint = (k) => {
   return I18N.en[key] ? t(key) : t("set.hint.fallback");
 };
 
+const _setGroupNames = () => ({
+  model: t("set.groups.model"), github: t("set.groups.github"),
+  openai: t("set.groups.openai"), review: t("set.groups.review"),
+  skills: t("set.groups.skills"),
+});
+
 async function renderSettings() {
-  const groupNames = {
-    model: t("set.groups.model"), github: t("set.groups.github"),
-    openai: t("set.groups.openai"), review: t("set.groups.review"),
-    skills: t("set.groups.skills"),
-  };
   view.innerHTML = head(t("page.settings"), t("page.settings.note")) +
     `<div id="set-body">${skel(6)}</div>`;
+  const body = $("#set-body");
+  body.addEventListener("click", onSettingClick);
+  await loadSettings();
+}
+
+async function loadSettings() {
+  const body = $("#set-body"); if (!body) return;
   try {
-    const d = await api("/settings");
+    const [d, schema] = await Promise.all([
+      api("/settings"),
+      api("/settings/schema").catch(() => null),
+    ]);
     setConn("ok");
+    // key -> schema field ({type, hint, writable}); absent = read-only
+    const meta = {};
+    for (const g of (schema && schema.groups) || [])
+      for (const f of g.fields || []) meta[f.key] = f;
+    const names = _setGroupNames();
     const groups = d.groups || [];
-    $("#set-body").innerHTML = groups.length ? groups.map(g =>
+    body.innerHTML = groups.length ? groups.map(g =>
       `<div class="panel"><div class="panel-head">
-        <span class="panel-title">${esc(groupNames[g.section] || g.section)}</span>
+        <span class="panel-title">${esc(names[g.section] || g.section)}</span>
         <span class="panel-note">${esc(t("set.note_restart"))}</span></div>
         <div class="panel-body"><dl class="set-grid">${(g.fields || []).map(f =>
-          `<dt title="${esc(settingHint(f.key))}">${esc(f.key)}</dt><dd>${fmtVal(f.value)}</dd>`).join("")}</dl></div></div>`
+          settingRow(f, meta[f.key])).join("")}</dl></div></div>`
     ).join("") : empty(t("empty.settings"));
   } catch (e) {
     setConn("err");
-    $("#set-body").innerHTML = errBox(t("err.settings"));
+    body.innerHTML = errBox(t("err.settings"));
+  }
+}
+
+function settingRow(f, meta) {
+  const writable = !!(meta && meta.writable !== false);
+  const badge = f.overridden ? ` <span class="faint" title="${esc(t("set.overridden"))}">●</span>` : "";
+  const edit = writable
+    ? `<button class="btn btn-ghost btn-sm set-edit" data-key="${esc(f.key)}"
+        data-type="${esc(meta.type || "unknown")}" data-value="${esc(JSON.stringify(f.value ?? null))}"
+        title="${esc(t("set.edit"))}" aria-label="${esc(t("set.edit"))}">✎</button>`
+    : "";
+  return `<dt title="${esc(settingHint(f.key))}">${esc(f.key)}${badge}</dt>
+    <dd><span class="set-val">${fmtVal(f.value)}</span>${edit}</dd>`;
+}
+
+function settingEditorHtml(key, type, raw) {
+  const init = Array.isArray(raw) ? raw.join(", ") : (raw == null ? "" : String(raw));
+  const input = type === "boolean"
+    ? `<label class="set-bool"><input type="checkbox" class="set-input" ${raw === true ? "checked" : ""}> true</label>`
+    : `<input class="set-input" type="text" value="${esc(init)}" spellcheck="false">`;
+  return `<span class="set-editbox" data-key="${esc(key)}" data-type="${esc(type)}">${input}
+    <button class="btn btn-sm set-save">${t("set.save")}</button>
+    <button class="btn btn-ghost btn-sm set-cancel">${t("set.cancel")}</button>
+    <span class="faint set-msg"></span></span>`;
+}
+
+function startSettingEdit(btn) {
+  const dd = btn.closest("dd"); if (!dd) return;
+  dd.dataset.orig = dd.innerHTML;
+  let raw = null;
+  try { raw = JSON.parse(btn.dataset.value || "null"); } catch (e) { raw = null; }
+  dd.innerHTML = settingEditorHtml(btn.dataset.key, btn.dataset.type || "unknown", raw);
+  const input = dd.querySelector(".set-input");
+  if (input) { input.focus(); input.select && input.select(); }
+}
+
+function readSettingEditor(box) {
+  const input = box.querySelector(".set-input");
+  if (!input) return null;
+  if (input.type === "checkbox") return input.checked;
+  return input.value;
+}
+
+async function saveSetting(box) {
+  const key = box.dataset.key;
+  const value = readSettingEditor(box);
+  const msg = box.querySelector(".set-msg");
+  try {
+    const r = await fetch(API + "/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ [key]: value }),
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      const keys = [...(d.unknown_keys || []), ...(d.secret_keys || [])].join(", ");
+      const text = (d.error || t("set.save_fail")) + (keys ? " — " + keys : "");
+      toast(text, "err");
+      if (msg) msg.textContent = text;
+      return;
+    }
+    toast(t("set.saved", { key: Object.keys(d.applied || {}).join(", ") || key }), "ok");
+    await loadSettings();
+  } catch (e) {
+    toast(t("set.save_fail"), "err");
+    if (msg) msg.textContent = t("set.save_fail");
+  }
+}
+
+function onSettingClick(e) {
+  const edit = e.target.closest(".set-edit");
+  if (edit) { startSettingEdit(edit); return; }
+  const save = e.target.closest(".set-save");
+  if (save) { const box = save.closest(".set-editbox"); if (box) saveSetting(box); return; }
+  const cancel = e.target.closest(".set-cancel");
+  if (cancel) {
+    const dd = cancel.closest("dd");
+    if (dd && dd.dataset.orig != null) { dd.innerHTML = dd.dataset.orig; delete dd.dataset.orig; }
   }
 }
 

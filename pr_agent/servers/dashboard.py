@@ -19,7 +19,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 
 router = APIRouter()
 
@@ -50,15 +50,79 @@ def _read_json(path: Path):
         return None
 
 
+# ---------------------------------------------------------------------------
+# Read caches. Single-process service: a plain dict is sufficient and the
+# event loop never awaits between check and store, so no locking is needed.
+#
+# Two layers:
+# - ``_file_cached`` memoizes file parses on (path, size, mtime_ns), so an
+#   appended/rotated file is reparsed on the very next request — file-backed
+#   data is never staler than one stat() call.
+# - ``_ttl_*`` caches rendered JSON bodies for _DASH_TTL seconds to absorb
+#   bursts from multiple visible tabs — hits skip recompute AND serialization.
+#   This is the only staleness window: a brand-new review run or log line can
+#   take up to _DASH_TTL to appear. Errors are never cached — bodies are
+#   stored only after the handler computes them successfully.
+# ---------------------------------------------------------------------------
+
+_DASH_TTL = 5.0
+_TTL_CACHE_MAX = 512
+_TTL_CACHE: dict = {}
+_FILE_CACHE: dict = {}
+
+
+def _ttl_get(key):
+    ent = _TTL_CACHE.get(key)
+    if ent is None:
+        return None
+    expires, payload = ent
+    if expires <= time.time():
+        _TTL_CACHE.pop(key, None)
+        return None
+    return payload
+
+
+def _ttl_set(key, payload):
+    if len(_TTL_CACHE) >= _TTL_CACHE_MAX:
+        now = time.time()
+        for k in [k for k, v in _TTL_CACHE.items() if v[0] <= now]:
+            _TTL_CACHE.pop(k, None)
+        if len(_TTL_CACHE) >= _TTL_CACHE_MAX:
+            oldest = min(_TTL_CACHE, key=lambda k: _TTL_CACHE[k][0])
+            _TTL_CACHE.pop(oldest, None)
+    _TTL_CACHE[key] = (time.time() + _DASH_TTL, payload)
+
+
+def _file_cached(path: Path, extra, fn):
+    """Memoize ``fn()`` on ``path``'s (size, mtime_ns); reparse when it changes."""
+    try:
+        st = path.stat()
+        sig = (st.st_size, st.st_mtime_ns)
+    except OSError:
+        sig = None
+    path_key = str(path)
+    for k in [k for k in _FILE_CACHE
+              if k[0] == path_key and k[2] == extra and k[1] != sig]:
+        _FILE_CACHE.pop(k, None)
+    key = (path_key, sig, extra)
+    if key not in _FILE_CACHE:
+        _FILE_CACHE[key] = fn()
+    return _FILE_CACHE[key]
+
+
 @router.get("/api/dashboard/overview")
 async def overview():
+    key = ("overview", str(_log_path()))
+    hit = _ttl_get(key)
+    if hit is not None:
+        return Response(content=hit, media_type="application/json")
     log = Path(_log_path())
     try:
         st = log.stat()
         log_size, log_mtime = st.st_size, st.st_mtime
     except OSError:
         log_size = log_mtime = None
-    return JSONResponse({
+    payload = {
         "uptime_seconds": round(time.time() - _STARTED_AT, 1),
         "pid": os.getpid(),
         "python": os.sys.version.split()[0],
@@ -66,7 +130,10 @@ async def overview():
         "log_size": log_size,
         "log_mtime": log_mtime,
         "time": time.time(),
-    })
+    }
+    resp = JSONResponse(payload)
+    _ttl_set(key, resp.body)
+    return resp
 
 
 @router.get("/api/dashboard/queue")
@@ -129,6 +196,11 @@ async def models():
 
 def _parse_log_events(limit: int = _ACTIVITY_LIMIT) -> list[dict]:
     path = Path(_log_path())
+    return _file_cached(path, ("log-events", limit),
+                        lambda: _parse_log_events_tail(path, limit))
+
+
+def _parse_log_events_tail(path: Path, limit: int) -> list[dict]:
     try:
         size = path.stat().st_size
         with path.open("rb") as f:
@@ -166,12 +238,19 @@ def _parse_log_events(limit: int = _ACTIVITY_LIMIT) -> list[dict]:
 
 @router.get("/api/dashboard/activity")
 async def activity():
+    key = ("activity", str(_log_path()))
+    hit = _ttl_get(key)
+    if hit is not None:
+        return Response(content=hit, media_type="application/json")
     events = _parse_log_events()
     counts = {"DEBUG": 0, "INFO": 0, "WARNING": 0, "ERROR": 0}
     for e in events:
         counts[e["level"]] = counts.get(e["level"], 0) + 1
-    return JSONResponse({"events": list(reversed(events)), "counts": counts,
-                         "time": time.time()})
+    payload = {"events": list(reversed(events)), "counts": counts,
+               "time": time.time()}
+    resp = JSONResponse(payload)
+    _ttl_set(key, resp.body)
+    return resp
 
 
 def _eval_summary(path: Path) -> dict | None:
@@ -239,7 +318,7 @@ _SETTINGS_GROUPS = [
         "model", "fallback_models", "model_weak", "ai_timeout",
         "http_request_timeout", "num_retries", "retry_same_model_on_timeout",
         "retry_same_model_on_length", "response_language", "log_level",
-        "max_output_tokens", "max_skills_tokens", "custom_model_max_tokens",
+        "max_output_tokens", "custom_model_max_tokens",
         "publish_output", "publish_output_progress",
     ]),
     ("github", "GITHUB", [
@@ -350,6 +429,9 @@ _RUNS_TAIL_BYTES = 512 * 1024
 _RUN_TEXT_FIELDS = ("ts", "repo", "pr", "level", "trigger", "outcome",
                     "model", "error")
 _RUN_COUNT_FIELDS = ("findings_count", "p1_count", "p2_count", "p3_count")
+_FINDING_KEYS = ("severity", "file", "line", "title", "finding_id")
+_FINDING_MAX_ITEMS = 20
+_FINDING_FIELD_MAX = 500
 
 
 def _runs_path() -> Path:
@@ -360,15 +442,22 @@ def _tail_lines(path: Path, max_lines: int) -> list[str]:
     """Return the last ``max_lines`` lines of ``path`` without loading it all."""
     try:
         size = path.stat().st_size
+        offset = max(0, size - _RUNS_TAIL_BYTES)
         with path.open("rb") as f:
-            f.seek(max(0, size - _RUNS_TAIL_BYTES))
+            # The tail may begin mid-line; the first line is partial only when
+            # the byte before the offset is not a newline (offset 0 is a boundary).
+            partial_first = False
+            if offset > 0:
+                f.seek(offset - 1)
+                partial_first = f.read(1) != b"\n"
+            f.seek(offset)
             raw = f.read()
     except OSError:
         return []
     text = raw.decode("utf-8", errors="replace")
     lines = text.splitlines()
-    # A byte-tail can start mid-line; drop the partial first line.
-    if size > _RUNS_TAIL_BYTES and lines:
+    # Drop the partial first line; keep it when the seek landed on a boundary.
+    if partial_first and lines:
         lines = lines[1:]
     return lines[-max_lines:]
 
@@ -391,11 +480,37 @@ def _coerce_float(v):
         return None
 
 
+def _sanitize_findings(v) -> list:
+    """Whitelist + bound the findings array before it leaves the API.
+
+    The writer already caps at 20 items, but the jsonl file is local state and
+    could be corrupted — re-validate shape and truncate string fields.
+    """
+    if not isinstance(v, list):
+        return []
+    out = []
+    for item in v[:_FINDING_MAX_ITEMS]:
+        if not isinstance(item, dict):
+            continue
+        f = {}
+        for k in _FINDING_KEYS:
+            val = item.get(k)
+            if val is None or isinstance(val, bool):
+                continue
+            if not isinstance(val, (str, int, float)):
+                continue
+            f[k] = str(val)[:_FINDING_FIELD_MAX]
+        if f:
+            out.append(f)
+    return out
+
+
 def _normalize_run(d: dict) -> dict:
     rec = {k: d.get(k) for k in _RUN_TEXT_FIELDS}
     for k in _RUN_COUNT_FIELDS:
         rec[k] = _coerce_int(d.get(k))
     rec["duration_s"] = _coerce_float(d.get("duration_s"))
+    rec["findings"] = _sanitize_findings(d.get("findings"))
     # Keep the documented field order stable for consumers.
     return {
         "ts": rec["ts"], "repo": rec["repo"], "pr": rec["pr"],
@@ -404,12 +519,11 @@ def _normalize_run(d: dict) -> dict:
         "findings_count": rec["findings_count"], "p1_count": rec["p1_count"],
         "p2_count": rec["p2_count"], "p3_count": rec["p3_count"],
         "duration_s": rec["duration_s"], "model": rec["model"],
-        "error": rec["error"],
+        "error": rec["error"], "findings": rec["findings"],
     }
 
 
-def _read_review_runs() -> list[dict]:
-    """Parse the tail of review_runs.jsonl, newest first. Never raises."""
+def _parse_review_runs_tail() -> list[dict]:
     runs = []
     for line in _tail_lines(_runs_path(), _RUNS_TAIL_LINES):
         line = line.strip()
@@ -426,10 +540,23 @@ def _read_review_runs() -> list[dict]:
     return runs
 
 
+def _read_review_runs() -> list[dict]:
+    """Parsed tail of review_runs.jsonl, newest first. Never raises.
+
+    Memoized on the file's (size, mtime_ns): appends are picked up on the
+    next request, so callers never see staler-than-one-stat data.
+    """
+    return _file_cached(_runs_path(), "runs", _parse_review_runs_tail)
+
+
 @router.get("/api/dashboard/runs")
 async def review_runs(repo: str = "", pr: str = "", outcome: str = "",
                       limit: int = 100):
     limit = max(1, min(int(limit or 100), _RUNS_TAIL_LINES))
+    key = ("runs", str(_runs_path()), repo, pr, outcome, limit)
+    hit = _ttl_get(key)
+    if hit is not None:
+        return Response(content=hit, media_type="application/json")
     runs = _read_review_runs()
     if repo:
         want = repo.strip().lower()
@@ -442,7 +569,9 @@ async def review_runs(repo: str = "", pr: str = "", outcome: str = "",
         want = outcome.strip().lower()
         runs = [r for r in runs
                 if str(r.get("outcome") or "").lower() == want]
-    return JSONResponse(runs[:limit])
+    resp = JSONResponse(runs[:limit])
+    _ttl_set(key, resp.body)
+    return resp
 
 
 def _run_date(ts) -> str | None:
@@ -459,6 +588,10 @@ def _run_date(ts) -> str | None:
 
 @router.get("/api/dashboard/analytics")
 async def analytics():
+    key = ("analytics", str(_runs_path()))
+    hit = _ttl_get(key)
+    if hit is not None:
+        return Response(content=hit, media_type="application/json")
     runs = _read_review_runs()
     total = len(runs)
     successes = sum(1 for r in runs
@@ -489,7 +622,7 @@ async def analytics():
     model_counts = Counter(
         str(r.get("model")) for r in runs if r.get("model"))
 
-    return JSONResponse({
+    payload = {
         "reviews_total": total,
         "success_rate": round(successes / total, 4) if total else None,
         "successes": successes,
@@ -502,7 +635,10 @@ async def analytics():
                       for k, v in repo_counts.most_common(10)],
         "model_usage": dict(model_counts.most_common()),
         "time": time.time(),
-    })
+    }
+    resp = JSONResponse(payload)
+    _ttl_set(key, resp.body)
+    return resp
 
 
 # ---------------------------------------------------------------------------

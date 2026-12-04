@@ -588,6 +588,12 @@ class PRAgent:
             span.set_attribute("error.type", "unknown_command")
             if get_settings().get("OTEL.INCLUDE_ERROR_DETAILS", False):
                 span.set_attribute("error.message", f"Unknown command: {action}")
+            # Record the rejected command as a failure so analytics see it;
+            # without this it would be invisible or, worse, miscounted.
+            if review_run_store.parse_repo_pr(pr_url)[0]:
+                init_run_details()
+                _record_review_run(action, pr_url, None, "failure",
+                                   "unknown_command", get_run_details())
             return False
 
         # Only after validation: an unknown action is arbitrary user input and
@@ -626,6 +632,13 @@ class PRAgent:
 
                     run_tool = command2class[action](pr_url, ai_handler=self.ai_handler, args=args)
                     result = await run_tool.run()
+                    if result is False:
+                        # A tool that reports failure by return value (rather than
+                        # raising or flagging command_failed) must not be recorded
+                        # as a success. Only the recorded outcome changes here —
+                        # the command's return contract stays as before.
+                        run_outcome = "failure"
+                        run_error = run_error or f"{action}_tool_returned_false"
                     if action == "add_docs" and result is False:
                         span.set_status(StatusCode.ERROR)
                         span.set_attribute("error.type", "documentation_publication_failed")

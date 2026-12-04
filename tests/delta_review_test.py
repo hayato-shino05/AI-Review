@@ -218,6 +218,25 @@ class TestProviderCompareHelper:
         with pytest.raises(RuntimeError):
             provider.get_files_changed_since("oldsha")
 
+    def test_compare_at_300_file_cap_is_inconclusive(self):
+        # GitHub's compare API truncates the files array at 300 entries with
+        # no pagination; a full page must raise so the caller falls back to
+        # a full review instead of silently scoping to a subset.
+        provider = self._provider(compare_result=[
+            SimpleNamespace(filename=f"f{i}.py", previous_filename=None)
+            for i in range(300)
+        ])
+        with pytest.raises(RuntimeError, match="300"):
+            provider.get_files_changed_since("oldsha")
+
+    def test_compare_just_below_cap_still_scopes(self):
+        provider = self._provider(compare_result=[
+            SimpleNamespace(filename=f"f{i}.py", previous_filename=None)
+            for i in range(299)
+        ])
+        names = provider.get_files_changed_since("oldsha")
+        assert len(names) == 299
+
 
 class TestGithubAppHelpers:
     def _settings(self, enabled):

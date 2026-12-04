@@ -3,6 +3,7 @@ and P0-6 failure-alert state).
 
 Run:  PYTHONPATH=<repo-root> python -m pytest tests/review_run_store_test.py -v
 """
+import json
 import sys
 from pathlib import Path
 
@@ -296,3 +297,39 @@ def test_alert_scoped_per_repo_pr(memory_dir):
     _fail(memory_dir, repo="o/r", pr=1, n=3)
     assert rrs.alert_status("o/r", 2)["consecutive_failures"] == 0
     assert rrs.alert_status("other/repo", 1)["consecutive_failures"] == 0
+
+
+# --- failure_alerts.json bounds ------------------------------------------------
+
+
+def test_alerts_prune_entries_older_than_max_age(memory_dir):
+    alerts = memory_dir / rrs.ALERTS_FILENAME
+    stale_ts = "2020-01-01T00:00:00+00:00"
+    alerts.write_text(json.dumps({
+        "old/repo#1": {"consecutive_failures": 5, "last_failure_ts": stale_ts},
+        "new/repo#2": {"consecutive_failures": 1,
+                       "last_failure_ts": rrs._now_iso()},
+    }), encoding="utf-8")
+    # Any save rewrites the file through the pruning path.
+    rrs._save_alerts(rrs._load_alerts(alerts), alerts)
+    data = json.loads(alerts.read_text(encoding="utf-8"))
+    assert "old/repo#1" not in data
+    assert "new/repo#2" in data
+
+
+def test_alerts_cap_evicts_stalest_entries(memory_dir, monkeypatch):
+    monkeypatch.setattr(rrs, "ALERTS_MAX_ENTRIES", 5)
+    monkeypatch.setattr(rrs, "ALERTS_MAX_AGE_S", 100 * 365 * 24 * 3600)
+    state = {}
+    for i in range(8):
+        # Older entries get progressively older timestamps.
+        state[f"o/r#{i}"] = {
+            "consecutive_failures": 1,
+            "last_failure_ts": f"2026-01-0{i + 1}T00:00:00+00:00",
+        }
+    alerts = memory_dir / rrs.ALERTS_FILENAME
+    rrs._save_alerts(state, alerts)
+    data = json.loads(alerts.read_text(encoding="utf-8"))
+    assert len(data) == 5
+    # The three oldest (i=0,1,2) were evicted; newest five survive.
+    assert set(data) == {f"o/r#{i}" for i in range(3, 8)}

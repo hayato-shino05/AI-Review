@@ -357,16 +357,22 @@ def _finding_header_text(body: str) -> str:
 def _thread_matches_finding(thread, finding) -> bool:
     """Best-effort match between a review-thread root comment and a resolved finding.
 
-    Exact ``pr-agent-finding`` marker first; otherwise require the same file,
-    the same ``**header**`` line, and overlapping line ranges (small drift
-    tolerated). A finding without line info falls back to file+header.
+    Exact ``pr-agent-finding`` marker first; a marker for a *different* id
+    disqualifies the thread outright. Threads without any marker fall back to
+    requiring the same file, the same ``**header**`` line, and overlapping
+    line ranges (small drift tolerated). A finding without line info falls
+    back to file+header.
     """
     body = thread.get("body") or ""
     finding_id = finding.get("finding_id")
-    if finding_id:
-        marker = _FINDING_THREAD_MARKER_RE.search(body)
-        if marker and marker.group(1).lower() == str(finding_id).lower():
-            return True
+    marker_ids = [m.lower() for m in _FINDING_THREAD_MARKER_RE.findall(body)]
+    if finding_id and str(finding_id).lower() in marker_ids:
+        return True
+    if marker_ids:
+        # The thread is stamped for a different finding; falling through to
+        # the path+header heuristic could resolve it against the wrong
+        # still-open finding when headers are generic.
+        return False
     path = str(finding.get("path") or "").strip().lstrip("/")
     thread_path = str(thread.get("path") or "").strip().lstrip("/")
     if not path or path != thread_path:

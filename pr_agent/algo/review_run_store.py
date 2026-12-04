@@ -43,6 +43,12 @@ _TRUNCATE_KEEP_LINES = MAX_RUN_LINES // 2
 FAILURE_ALERT_THRESHOLD = 3
 FAILURE_ALERT_INTERVAL_S = 6 * 3600
 
+# Bounds for failure_alerts.json: entries for repo#pr pairs not seen within
+# ALERTS_MAX_AGE_S are dropped, and the dict is capped at ALERTS_MAX_ENTRIES
+# with the stalest entries evicted first.
+ALERTS_MAX_AGE_S = 30 * 24 * 3600
+ALERTS_MAX_ENTRIES = 500
+
 # Commands whose failures count toward the repeated-failure streak. Other
 # commands (ask/describe/config/...) still get a run record but must not
 # trigger a "review keeps failing" notice.
@@ -284,6 +290,30 @@ def _load_alerts(path: Path | None = None) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+def _alert_last_seen(entry: dict) -> float:
+    """Latest timestamp recorded on an alert entry, or 0 when unparseable."""
+    latest = 0.0
+    for field in ("last_failure_ts", "last_success_ts", "last_alert_ts"):
+        ts = _parse_ts(entry.get(field))
+        if ts is not None and ts > latest:
+            latest = ts
+    return latest
+
+
+def _prune_alerts(state: dict) -> dict:
+    """Drop stale alert entries and cap the dict size before persisting."""
+    now = datetime.now(timezone.utc).timestamp()
+    pruned = {
+        key: entry for key, entry in state.items()
+        if isinstance(entry, dict)
+        and (now - _alert_last_seen(entry)) <= ALERTS_MAX_AGE_S
+    }
+    if len(pruned) > ALERTS_MAX_ENTRIES:
+        ordered = sorted(pruned.items(), key=lambda kv: _alert_last_seen(kv[1]))
+        pruned = dict(ordered[-ALERTS_MAX_ENTRIES:])
+    return pruned
+
+
 def _save_alerts(state: dict, path: Path | None = None) -> None:
     path = path or alerts_path()
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -292,7 +322,7 @@ def _save_alerts(state: dict, path: Path | None = None) -> None:
     )
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as tmp:
-            json.dump(state, tmp, ensure_ascii=False, indent=1)
+            json.dump(_prune_alerts(state), tmp, ensure_ascii=False, indent=1)
             tmp.write("\n")
         os.replace(tmp_name, path)
     except Exception:

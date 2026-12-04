@@ -210,6 +210,151 @@ def test_runs_filters_and_limit(client):
     assert len(clamped) == 4
 
 
+def test_runs_findings_passthrough_and_sanitized(client):
+    repo = dashboard._REPO_ROOT
+    good = {"severity": "P1", "file": "a/b.py", "line": 12,
+            "title": "null deref", "finding_id": "f-1"}
+    bad_items = ["junk", {"severity": "P2", "title": "x" * 600,
+                          "extra": "dropped", "line": {"bad": "dict"}},
+                 {"file": "c.py", "title": "kept"}]
+    _write_runs(repo, [
+        _run_line(pr="1", findings=[good] + bad_items +
+                  [{"title": f"f{i}"} for i in range(25)]),
+        _run_line(pr="2", findings="not-a-list"),
+        _run_line(pr="3"),
+    ])
+    body = client.get("/api/dashboard/runs").json()
+    by_pr = {r["pr"]: r for r in body}
+    f1 = by_pr["1"]["findings"]
+    assert f1[0] == {k: str(good[k]) for k in
+                     ("severity", "file", "line", "title", "finding_id")}
+    assert f1[1]["severity"] == "P2" and len(f1[1]["title"]) == 500
+    assert "extra" not in f1[1] and "line" not in f1[1]
+    assert f1[2] == {"file": "c.py", "title": "kept"}
+    assert len(f1) <= 20  # capped (slice happens before dict filtering)
+    assert all(set(f) <= {"severity", "file", "line", "title", "finding_id"}
+               for f in f1)
+    assert by_pr["2"]["findings"] == []
+    assert by_pr["3"]["findings"] == []
+    # analytics ignores the findings array entirely
+    an = client.get("/api/dashboard/analytics").json()
+    assert an["reviews_total"] == 3
+
+
+# ---------------------------------------------------------------------------
+# Read caches: 5s endpoint TTL + (size, mtime_ns)-gated file parses
+# ---------------------------------------------------------------------------
+
+@pytest.fixture(autouse=True)
+def _clear_dash_caches():
+    dashboard._TTL_CACHE.clear()
+    dashboard._FILE_CACHE.clear()
+    yield
+    dashboard._TTL_CACHE.clear()
+    dashboard._FILE_CACHE.clear()
+
+
+def test_runs_ttl_cache_separate_params(client, monkeypatch):
+    repo = dashboard._REPO_ROOT
+    _write_runs(repo, [_run_line(pr="1", repo="acme/widgets"),
+                       _run_line(pr="2", repo="other/lib")])
+    calls = []
+    orig = dashboard._read_review_runs
+
+    def spy():
+        calls.append(1)
+        return orig()
+
+    monkeypatch.setattr(dashboard, "_read_review_runs", spy)
+    assert len(client.get("/api/dashboard/runs").json()) == 2
+    assert len(client.get("/api/dashboard/runs").json()) == 2
+    assert len(calls) == 1  # second call served from TTL cache
+    # Different query params are separate cache entries -> handler re-runs
+    # (the underlying file parse is still shared via the stat cache).
+    assert len(client.get("/api/dashboard/runs",
+                          params={"repo": "acme/widgets"}).json()) == 1
+    assert len(calls) == 2
+    assert len(client.get("/api/dashboard/runs",
+                          params={"repo": "acme/widgets"}).json()) == 1
+    assert len(calls) == 2  # repeat of the filtered query hits its own entry
+
+
+def test_runs_file_cache_reparses_on_change(client, monkeypatch):
+    repo = dashboard._REPO_ROOT
+    path = _write_runs(repo, [_run_line(pr="1")])
+    # Disable the endpoint TTL so every request reaches the file cache.
+    monkeypatch.setattr(dashboard, "_DASH_TTL", -1.0)
+    parses = []
+    orig_tail = dashboard._tail_lines
+
+    def spy(p, max_lines):
+        parses.append(1)
+        return orig_tail(p, max_lines)
+
+    monkeypatch.setattr(dashboard, "_tail_lines", spy)
+    assert client.get("/api/dashboard/runs").json()[0]["pr"] == "1"
+    assert client.get("/api/dashboard/runs").json()[0]["pr"] == "1"
+    assert len(parses) == 1  # unchanged file -> no re-read/re-parse
+    # Simulate TTL expiry, then append a run: (size, mtime) change forces
+    # a reparse and the new record is visible immediately.
+    dashboard._TTL_CACHE.clear()
+    with path.open("a") as f:
+        f.write(_run_line(pr="2") + "\n")
+    body = client.get("/api/dashboard/runs").json()
+    assert len(parses) == 2
+    assert body[0]["pr"] == "2"  # newest first
+
+
+def test_activity_file_cache_reparses_on_change(client, monkeypatch, tmp_path):
+    log = tmp_path / "pr-agent.log"
+    monkeypatch.setattr(dashboard, "_log_path", lambda: str(log))
+    monkeypatch.setattr(dashboard, "_DASH_TTL", -1.0)
+    parses = []
+    orig = dashboard._parse_log_events_tail
+
+    def spy(path, limit):
+        parses.append(1)
+        return orig(path, limit)
+
+    monkeypatch.setattr(dashboard, "_parse_log_events_tail", spy)
+    log.write_text("")
+    assert client.get("/api/dashboard/activity").json()["events"] == []
+    assert client.get("/api/dashboard/activity").json()["events"] == []
+    assert len(parses) == 1
+    rec = {"text": "x", "record": {
+        "time": {"repr": "2026-02-01 10:00:00", "timestamp": 1.0},
+        "level": {"name": "ERROR"}, "message": "boom",
+        "extra": {}, "function": "fn"}}
+    with log.open("a") as f:
+        f.write(json.dumps(rec) + "\n")
+    body = client.get("/api/dashboard/activity").json()
+    assert len(parses) == 2
+    assert body["events"][0]["message"] == "boom"
+    assert body["counts"]["ERROR"] == 1
+
+
+def test_dashboard_errors_not_cached(client, monkeypatch):
+    calls = []
+
+    def boom():
+        calls.append(1)
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(dashboard, "_read_review_runs", boom)
+    app = FastAPI()
+    app.include_router(dashboard.router)
+    c = TestClient(app, raise_server_exceptions=False)
+    assert c.get("/api/dashboard/runs").status_code == 500
+    assert c.get("/api/dashboard/runs").status_code == 500
+    assert len(calls) == 2  # failure is retried, never cached
+    # Once the failure clears, the endpoint recovers immediately.
+    monkeypatch.setattr(dashboard, "_read_review_runs",
+                        lambda: [dashboard._normalize_run(
+                            json.loads(_run_line(pr="9")))])
+    body = c.get("/api/dashboard/runs").json()
+    assert body[0]["pr"] == "9"
+
+
 def test_analytics_empty_store(client):
     body = client.get("/api/dashboard/analytics").json()
     assert body["reviews_total"] == 0
@@ -441,3 +586,47 @@ def test_settings_post_bad_envelope(client, settings_repo):
     assert client.post("/api/dashboard/settings", json={}).status_code == 400
     assert client.post("/api/dashboard/settings",
                        content="not json").status_code == 400
+
+
+# ---------------------------------------------------------------------------
+# Settings grouping + runs-file tail edge cases (review fixes)
+# ---------------------------------------------------------------------------
+
+def test_settings_max_skills_tokens_only_in_skills_group(client):
+    """max_skills_tokens is owned by [skills]; it must not also render under
+    the CONFIG group where it would display/write the wrong section."""
+    body = client.get("/api/dashboard/settings").json()
+    hits = [(g["section"], f["key"]) for g in body["groups"]
+            for f in g["fields"] if f["key"] == "max_skills_tokens"]
+    assert hits == [("skills", "max_skills_tokens")]
+
+
+def _fixed_width_runs(path: Path, n: int = 10):
+    path.write_bytes(b"".join(f"line{i:05d}\n".encode() for i in range(n)))
+
+
+def test_tail_lines_boundary_seek_keeps_first_line(tmp_path, monkeypatch):
+    # 10 lines x 10 bytes = 100 bytes; tail 50 -> offset 50 lands exactly on
+    # a line boundary, so the first returned line is complete and must stay.
+    monkeypatch.setattr(dashboard, "_RUNS_TAIL_BYTES", 50)
+    path = tmp_path / "runs.jsonl"
+    _fixed_width_runs(path)
+    assert dashboard._tail_lines(path, 100) == [
+        f"line{i:05d}" for i in range(5, 10)]
+
+
+def test_tail_lines_midline_seek_drops_partial(tmp_path, monkeypatch):
+    # tail 49 -> offset 51 lands inside "line00005"; the partial first line
+    # is dropped and the tail starts at line00006.
+    monkeypatch.setattr(dashboard, "_RUNS_TAIL_BYTES", 49)
+    path = tmp_path / "runs.jsonl"
+    _fixed_width_runs(path)
+    assert dashboard._tail_lines(path, 100) == [
+        f"line{i:05d}" for i in range(6, 10)]
+
+
+def test_tail_lines_small_file_returns_everything(tmp_path):
+    path = tmp_path / "runs.jsonl"
+    _fixed_width_runs(path, n=3)
+    assert dashboard._tail_lines(path, 100) == [
+        f"line{i:05d}" for i in range(3)]
