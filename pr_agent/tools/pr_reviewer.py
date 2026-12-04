@@ -233,6 +233,71 @@ _STATE_BLOCK_READ_ERROR = "read_error"
 _STATE_BLOCK_REVIEW_DATA = "review_data"
 _STATE_BLOCK_SIZE = "state_size"
 
+# repo_context inner-section headers emitted by repo_knowledge / repo_learnings,
+# ordered from most to least expendable when the prompt exceeds the model's
+# token budget. Deterministic existence checks stay longest; bulky excerpts
+# (gitnexus, route/callee resolution) shed first — a smaller-context review is
+# better than no review at all.
+_RK_SECTION_HEADERS = (
+    "PROJECT CONTEXT",
+    "MISSING FILES",
+    "MISSING SYMBOLS",
+    "ROUTE REGISTRATION HINTS",
+    "RESOLVED REFERENCES",
+    "REFERENCED MODEL/ENTITY EXCERPTS",
+    "CALLEE CONTEXT",
+    "API ROUTE CONTEXT",
+    "GITNEXUS SYMBOL CONTEXT",
+)
+# Shed bulky/semantic sections first; tiny deterministic existence checks are
+# the last to go because they cost almost nothing and carry the highest
+# precision. PROJECT CONTEXT can be tens of KB, so it sheds before them.
+_RK_SHED_ORDER = (
+    "GITNEXUS SYMBOL CONTEXT",
+    "API ROUTE CONTEXT",
+    "CALLEE CONTEXT",
+    "REFERENCED MODEL/ENTITY EXCERPTS",
+    "PROJECT CONTEXT",
+    "RESOLVED REFERENCES",
+    "ROUTE REGISTRATION HINTS",
+    "MISSING SYMBOLS",
+    "MISSING FILES",
+)
+
+
+def _shed_repo_context_section(repo_context: str) -> str:
+    """Drop one inner section from the ``repo_context`` prompt variable.
+
+    Sections are ``HEADER (...):\\n<body>`` runs joined by blank lines inside
+    the ``=== REPO KNOWLEDGE ===`` / ``=== TEAM FEEDBACK ===`` wrappers. Returns
+    the reduced text, or the input unchanged when no known section is present.
+    """
+    if not repo_context:
+        return repo_context
+    positions = []
+    for header in _RK_SECTION_HEADERS:
+        idx = repo_context.find("\n" + header)
+        if idx == -1 and repo_context.startswith(header):
+            idx = 0
+        if idx != -1:
+            positions.append((idx, header))
+    if not positions:
+        return repo_context
+    positions.sort()
+    shed_header = next((h for h in _RK_SHED_ORDER
+                        if any(hd == h for _, hd in positions)), None)
+    if shed_header is None:
+        return repo_context
+    start = next(i for i, h in positions if h == shed_header)
+    # Section ends at the next known header or at a closing === marker.
+    end_candidates = [i for i, _ in positions if i > start]
+    for marker in ("\n=== END REPO KNOWLEDGE ===", "\n=== END TEAM FEEDBACK ==="):
+        j = repo_context.find(marker, start)
+        if j != -1:
+            end_candidates.append(j)
+    end = min(end_candidates) if end_candidates else len(repo_context)
+    return (repo_context[:start].rstrip() + repo_context[end:]).strip()
+
 
 class PRReviewer:
     """
@@ -1914,15 +1979,26 @@ class PRReviewer:
         variables = copy.deepcopy(self.vars)
         patches_diff = self.patches_diff if patches_diff is None else patches_diff
         budget = self._review_attempt_budget(model)
-        fitted = budget.fit_prompt_variable(
-            variables,
-            "diff",
-            patches_diff,
-            ai_handler=self.ai_handler,
-            default_output_tokens=OUTPUT_BUFFER_TOKENS_HARD_THRESHOLD,
-            preserve_minimum=True,
-        )
-        if fitted.optional_text != patches_diff:
+        fitted = None
+        for _ in range(len(_RK_SHED_ORDER) + 1):
+            fitted = budget.fit_prompt_variable(
+                variables,
+                "diff",
+                patches_diff,
+                ai_handler=self.ai_handler,
+                default_output_tokens=OUTPUT_BUFFER_TOKENS_HARD_THRESHOLD,
+                preserve_minimum=True,
+            )
+            if fitted.optional_text == patches_diff:
+                break
+            shed = _shed_repo_context_section(variables.get("repo_context", "") or "")
+            if not shed or shed == variables.get("repo_context"):
+                break
+            get_logger().info(
+                f"Prompt over budget for {model}; shed a repo-context section and refit")
+            variables = dict(variables)
+            variables["repo_context"] = shed
+        if fitted is None or fitted.optional_text != patches_diff:
             raise FallbackEligibleError(
                 f"The complete packed review diff does not fit the token limit for {model}"
             )
