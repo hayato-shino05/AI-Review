@@ -11,20 +11,20 @@
 <header class="topbar">
   <a class="brand" href="#/overview">Shino Review</a>
   <nav class="nav" aria-label="Sections">
-    <a href="#/overview" data-route="overview" data-i18n="nav.overview">Now</a>
-    <a href="#/reviews" data-route="reviews" data-i18n="nav.reviews">Reviews</a>
-    <a href="#/eval" data-route="eval" data-i18n="nav.eval">Eval</a>
-    <a href="#/benchmark" data-route="benchmark" data-i18n="nav.benchmark">Benchmark</a>
-    <a href="#/logs" data-route="logs" data-i18n="nav.logs">Stream</a>
-    <a href="#/settings" data-route="settings" data-i18n="nav.settings">Settings</a>
+    <a href="#/overview" data-route="overview" data-i18n="nav.overview" title="Service health, queue, breakers">Now</a>
+    <a href="#/reviews" data-route="reviews" data-i18n="nav.reviews" title="Review events parsed from logs">Reviews</a>
+    <a href="#/eval" data-route="eval" data-i18n="nav.eval" title="Eval runner history & verifier stats">Eval</a>
+    <a href="#/benchmark" data-route="benchmark" data-i18n="nav.benchmark" title="Benchmark runs vs previous">Benchmark</a>
+    <a href="#/logs" data-route="logs" data-i18n="nav.logs" title="Live service log">Stream</a>
+    <a href="#/settings" data-route="settings" data-i18n="nav.settings" title="Effective configuration (read-only)">Settings</a>
   </nav>
   <div class="topbar-right">
     <select id="lang" class="lang-select" aria-label="Language">
       <option value="en">EN</option>
       <option value="vi">VI</option>
     </select>
-    <span id="conn" class="conn" title="service link"><i></i><span id="conn-text">linking</span></span>
-    <span id="clock" class="clock"></span>
+    <span id="conn" class="conn" title="Green = API reachable, red = unreachable"><i></i><span id="conn-text">linking</span></span>
+    <span id="clock" class="clock" title="Local server time"></span>
     <button id="refresh" class="icon-btn" title="Reload view (R)" aria-label="Reload view">⟳</button>
   </div>
 </header>

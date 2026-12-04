@@ -193,6 +193,13 @@ $("#lang").addEventListener("change", (e) => {
 
 let sse = null, sseAlive = false, pollTimer = null, clockTimer = null, tickTimer = null;
 
+/* Native-tooltip text for log levels (English only, per UI policy). */
+const LVL_TITLES = {
+  INFO: "Informational log",
+  WARNING: "Something degraded but recovered or tolerated",
+  ERROR: "Operation failed — check Stream tab",
+};
+
 /* ---------- utils ---------- */
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -320,11 +327,15 @@ function renderStats(ov, q, c, a) {
   const errs = (a.counts || {}).ERROR || 0;
   el.className = "stats";
   el.innerHTML = [
-    [t("stat.uptime"), fmtDur(ov.uptime_seconds), t("stat.pid", { pid: ov.pid })],
-    [t("stat.in_review"), active, t("stat.reruns", { n: pending })],
-    [t("stat.breakers_open"), open, t("stat.models", { n: c.models.length })],
-    [t("stat.errors"), errs, fmtBytes(ov.log_size)],
-  ].map(([l, v, s]) => `<div class="stat"><span class="s-label">${l}</span>
+    [t("stat.uptime"), fmtDur(ov.uptime_seconds), t("stat.pid", { pid: ov.pid }),
+      "Wall-clock time since the service process started"],
+    [t("stat.in_review"), active, t("stat.reruns", { n: pending }),
+      "Reviews in flight plus reruns queued in the dispatch queue"],
+    [t("stat.breakers_open"), open, t("stat.models", { n: c.models.length }),
+      "Models currently in circuit-open cooldown after failures"],
+    [t("stat.errors"), errs, fmtBytes(ov.log_size),
+      "ERROR/CRITICAL lines counted in the tail of the service log"],
+  ].map(([l, v, s, tip]) => `<div class="stat" title="${tip}"><span class="s-label">${l}</span>
       <span class="s-num ${l === t("stat.errors") && errs ? "bad" : ""}">${v}</span>
       <span class="s-sub">${s}</span></div>`).join("");
 }
@@ -358,8 +369,10 @@ function renderBreakers(c) {
     return `<div class="breaker ${m.open ? "open" : "closed"}">
       <span class="b-name" title="${esc(m.model)}">${esc(m.model.replace(/^openai\//, ""))}</span>
       <span class="b-track"><span class="b-fill" style="width:${m.open ? pct : 100}%"></span></span>
-      <span class="b-state">${m.open ? `${t("st.queued")} ${fmtDur(m.remaining_seconds)}` : t("st.idle")}</span>
-      <span class="b-kind">${esc(m.kind)}</span>
+      <span class="b-state" title="${m.open
+        ? "Circuit open: model is in cooldown after failures; retries resume automatically"
+        : "Circuit closed: model is healthy"}">${m.open ? `${t("st.queued")} ${fmtDur(m.remaining_seconds)}` : t("st.idle")}</span>
+      <span class="b-kind" title="server = provider 5xx/timeout, quota = rate-limit quota exhausted">${esc(m.kind)}</span>
     </div>`;
   }).join("");
 }
@@ -368,8 +381,8 @@ function renderChain(m) {
   const el = $("#ov-chain"); if (!el) return;
   el.dataset.loaded = "1";
   const links = [];
-  if (m.primary) links.push(`<span class="link primary">${esc(m.primary)}</span>`);
-  (m.fallbacks || []).forEach(f => links.push(`<span class="link">${esc(f)}</span>`));
+  if (m.primary) links.push(`<span class="link primary" title="Primary model — first choice for every LLM call">${esc(m.primary)}</span>`);
+  (m.fallbacks || []).forEach((f, i) => links.push(`<span class="link" title="Fallback ${i + 1} — used when earlier models fail">${esc(f)}</span>`));
   el.innerHTML = links.length ? `<div class="chain">${links.join("")}</div>`
     : empty(t("empty.chain"));
 }
@@ -435,12 +448,12 @@ function applyRvFilter() {
       <th>${t("th.when")}</th><th>${t("th.level")}</th><th>${t("th.repo")}</th><th>${t("th.pr")}</th><th>${t("th.command")}</th><th>${t("th.event")}</th><th></th>
     </tr></thead><tbody>${rows.slice(0, 80).map(e => `<tr>
       <td class="nowrap faint mono" style="font-size:11px">${esc(e.time.slice(5, 19).replace("T", " "))}</td>
-      <td><span class="lvl lvl-${e.level}">${e.level}</span></td>
+      <td><span class="lvl lvl-${e.level}"${LVL_TITLES[e.level] ? ` title="${LVL_TITLES[e.level]}"` : ""}>${e.level}</span></td>
       <td class="mono nowrap">${esc(e.repo || "—")}</td>
-      <td class="mono">${e.pr ? "#" + esc(e.pr) : "—"}</td>
+      <td class="mono" title="Pull request number parsed from the webhook api_url">${e.pr ? "#" + esc(e.pr) : "—"}</td>
       <td class="dim">${esc(e.command || "—")}</td>
       <td class="dim" style="max-width:380px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(e.message)}">${esc(e.message)}</td>
-      <td class="nowrap">${e.repo && e.pr ? `<button class="btn btn-ghost btn-sm" data-repo="${esc(e.repo)}" data-pr="${esc(e.pr)}">${t("btn.retrigger")}</button>` : ""}</td>
+      <td class="nowrap">${e.repo && e.pr ? `<button class="btn btn-ghost btn-sm" title="Queue a fresh /review for this PR — coalesces if one is running" data-repo="${esc(e.repo)}" data-pr="${esc(e.pr)}">${t("btn.retrigger")}</button>` : ""}</td>
     </tr>`).join("")}</tbody></table>`;
   el.querySelectorAll("[data-repo]").forEach(b => b.onclick = () => retrigger(b.dataset.repo, b.dataset.pr, b));
 }
@@ -478,19 +491,28 @@ async function renderEval() {
 function renderEvalData(d) {
   const runs = (d.runs || []).filter(r => r.kind === "run");
   const recent = runs.slice(-24);
-  const bars = (vals, fmt) => {
+  const bars = (vals, fmt, tips) => {
     const max = Math.max(...vals.map(v => v ?? 0), 0.001);
     const step = Math.ceil(vals.length / 8);
     return `<div class="bars">${vals.map((v, i) =>
-      `<div class="bar-col"><div class="bar ${i === vals.length - 1 ? "latest" : ""}" style="height:${Math.max(2, ((v ?? 0) / max) * 100)}%"></div><span class="bar-x">${i % step === 0 ? fmt(v) : ""}</span></div>`).join("")}</div>`;
+      `<div class="bar-col"${tips && tips[i] ? ` title="${esc(tips[i])}"` : ""}><div class="bar ${i === vals.length - 1 ? "latest" : ""}" style="height:${Math.max(2, ((v ?? 0) / max) * 100)}%"></div><span class="bar-x">${i % step === 0 ? fmt(v) : ""}</span></div>`).join("")}</div>`;
   };
+  const runTip = (r, label, v) =>
+    `${(r.run_at || "").slice(5, 19).replace("T", " ")}: ${label} ${v}`;
   const rEl = $("#ev-recall"), jEl = $("#ev-judge");
-  if (rEl) rEl.innerHTML = recent.length ? bars(recent.map(r => r.recall_rate), v => fmtPct(v)) : empty(t("empty.no_runs"));
-  if (jEl) jEl.innerHTML = recent.length ? bars(recent.map(r => r.judge_score), v => (v ?? 0).toFixed(1)) : empty(t("empty.no_judge"));
+  if (rEl) rEl.innerHTML = recent.length ? bars(recent.map(r => r.recall_rate), v => fmtPct(v),
+      recent.map(r => runTip(r, "recall", fmtPct(r.recall_rate)))) : empty(t("empty.no_runs"));
+  if (jEl) jEl.innerHTML = recent.length ? bars(recent.map(r => r.judge_score), v => (v ?? 0).toFixed(1),
+      recent.map(r => runTip(r, "judge", (r.judge_score ?? 0).toFixed(1)))) : empty(t("empty.no_judge"));
 
   $("#ev-runs").innerHTML = panel(t("ev.ledger"), t("ev.ledger.note", { n: runs.length }),
     runs.length ? `<table class="tbl"><thead><tr>
-      <th>${t("th.run_at")}</th><th>${t("th.mode")}</th><th>${t("th.cases")}</th><th>${t("th.recall")}</th><th>${t("th.p1")}</th><th>${t("th.fp")}</th><th>${t("th.judge")}</th><th>${t("th.duration")}</th>
+      <th>${t("th.run_at")}</th><th>${t("th.mode")}</th><th>${t("th.cases")}</th>
+      <th title="Fraction of seeded true-positive bugs the reviewer caught">${t("th.recall")}</th>
+      <th title="Severity-P1 bugs caught / total seeded">${t("th.p1")}</th>
+      <th title="False-positive findings emitted">${t("th.fp")}</th>
+      <th title="LLM judge score out of 5">${t("th.judge")}</th>
+      <th title="Wall-clock duration of the eval run">${t("th.duration")}</th>
     </tr></thead><tbody>${[...runs].reverse().slice(0, 40).map(r => `<tr>
       <td class="nowrap faint mono" style="font-size:11px">${esc((r.run_at || "").slice(5, 19).replace("T", " "))}</td>
       <td class="dim">${esc(r.mode || "—")}</td>
@@ -511,7 +533,7 @@ function renderEvalData(d) {
 
   const specs = d.specs || [];
   $("#ev-specs").innerHTML = panel(t("ev.specs"), t("ev.specs.note", { n: specs.length }),
-    specs.length ? `<div class="chain">${specs.map(s => `<span class="link">${esc(s.name)}</span>`).join("")}</div>`
+    specs.length ? `<div class="chain">${specs.map(s => `<span class="link" title="Eval spec suite — structured cases run by evals/runner.py">${esc(s.name)}</span>`).join("")}</div>`
       : empty(t("empty.specs")));
 }
 
@@ -574,13 +596,13 @@ function renderBenchmarkData(d, b) {
       const older = idx > 0 ? runs[idx - 1] : null;
       const isBest = bestRecall != null && r.recall_rate === bestRecall;
       return `<tr${isBest ? ` title="${t("bm.best")}"` : ""}>
-        <td class="nowrap faint mono" style="font-size:11px">${esc((r.run_at || "").slice(5, 19).replace("T", " "))}${isBest ? ` <span class="st st-run">★</span>` : ""}</td>
+        <td class="nowrap faint mono" style="font-size:11px">${esc((r.run_at || "").slice(5, 19).replace("T", " "))}${isBest ? ` <span class="st st-run" title="Best recall across recorded runs">★</span>` : ""}</td>
         <td class="dim">${esc(r.mode || "—")}</td>
         <td class="num">${fmtNum(r.total_cases)}</td>
         <td class="score ${r.recall_rate == null ? "" : r.recall_rate >= 0.99 ? "ok" : r.recall_rate >= 0.8 ? "mid" : "bad"}">${fmtPct(r.recall_rate)}</td>
-        <td class="num">${older ? delta(r.recall_rate, older.recall_rate) : '<span class="faint">—</span>'}</td>
+        <td class="num" title="Change vs previous recorded run">${older ? delta(r.recall_rate, older.recall_rate) : '<span class="faint">—</span>'}</td>
         <td class="num">${r.judge_score == null ? "—" : r.judge_score.toFixed(2)}</td>
-        <td class="num">${older ? delta(r.judge_score, older.judge_score) : '<span class="faint">—</span>'}</td>
+        <td class="num" title="Change vs previous recorded run">${older ? delta(r.judge_score, older.judge_score) : '<span class="faint">—</span>'}</td>
         <td class="num">${fmtNum(r.caught_p1)}/${fmtNum(r.total_p1)}</td>
         <td class="num">${fmtNum(r.false_positives)}</td>
         <td class="dim nowrap">${fmtDur(r.duration_seconds)}</td>
@@ -597,6 +619,54 @@ function renderBenchmarkData(d, b) {
 }
 
 /* ---------- Settings ---------- */
+const SETTING_FALLBACK = "Configuration value — changes require service restart";
+const SETTING_HINTS = {
+  model: "Primary LLM model used for review calls",
+  fallback_models: "Ordered fallback models tried when earlier ones fail",
+  model_weak: "Cheaper model used for lightweight tasks",
+  ai_timeout: "Per-call LLM timeout in seconds; free-tier models need ~300",
+  http_request_timeout: "HTTP timeout for outbound API requests",
+  num_retries: "Retries per failed LLM call before falling back",
+  retry_same_model_on_timeout: "Retry the same model after a timeout",
+  retry_same_model_on_length: "Retry the same model after a length error",
+  response_language: "Language used for review output",
+  log_level: "Minimum log level emitted by the service",
+  max_output_tokens: "Maximum tokens requested per LLM response",
+  deployment_type: "GitHub integration mode: app or actions",
+  app_id: "GitHub App ID used for webhook authentication",
+  installation_id: "GitHub App installation ID on the target account",
+  api_base: "Base URL of the OpenAI-compatible API endpoint",
+  enable_large_pr_chunking: "Split oversized PR diffs into chunks for review",
+  max_number_of_calls: "Maximum LLM calls allowed per review run",
+  semantic_chunking: "Group diff hunks semantically before review",
+  chunk_prior_findings_summary: "Summarize prior findings when chunking",
+  business_logic_pass_enabled: "Extra pass checking business-logic regressions",
+  business_logic_pass_model: "Model used for the business-logic pass",
+  business_logic_pass_timeout_seconds: "Timeout for the business-logic pass",
+  business_logic_pass_repo_context_max_chars: "Max repo context chars for the pass",
+  business_logic_pass_max_chunks: "Max chunks the business-logic pass reviews",
+  finding_verification_enabled: "Verify emitted findings before publishing",
+  finding_verification_batch_size: "Findings verified per batch",
+  finding_verification_timeout_seconds: "Timeout per verification batch",
+  finding_verification_total_timeout_seconds: "Total timeout for verification",
+  learnings_enabled: "Capture repo learnings and inject them into reviews",
+  learnings_max_chars: "Max characters of learnings injected per review",
+  inline_key_issues: "Post key issues as inline PR comments",
+  persistent_inline_comments: "Keep inline comments across review runs",
+  num_max_findings: "Maximum findings reported per review",
+  enable_review_skip: "Skip review when the diff is trivial",
+  final_update_message: "Message posted when the review finishes",
+  enable_intro_text: "Post an intro comment on the PR",
+  enable_help_text: "Post a help/usage comment on the PR",
+  enable_review_coverage_footer: "Append a coverage footer to the review",
+  require_risk_assessment: "Require a risk assessment in the review",
+  require_merge_recommendation: "Require a merge recommendation",
+  require_failure_modes: "Require listed failure modes in the review",
+  review_dimensions_enabled: "Enable per-dimension review checks",
+  enabled: "Enable this feature group",
+  paths: "Paths/globs this feature applies to",
+  max_skills_tokens: "Token budget for skills context",
+};
 async function renderSettings() {
   const groupNames = {
     model: t("set.groups.model"), github: t("set.groups.github"),
@@ -614,7 +684,7 @@ async function renderSettings() {
         <span class="panel-title">${esc(groupNames[g.section] || g.section)}</span>
         <span class="panel-note">${esc(t("set.note_restart"))}</span></div>
         <div class="panel-body"><dl class="set-grid">${(g.fields || []).map(f =>
-          `<dt>${esc(f.key)}</dt><dd>${fmtVal(f.value)}</dd>`).join("")}</dl></div></div>`
+          `<dt title="${esc(SETTING_HINTS[f.key] || SETTING_FALLBACK)}">${esc(f.key)}</dt><dd>${fmtVal(f.value)}</dd>`).join("")}</dl></div></div>`
     ).join("") : empty(t("empty.settings"));
   } catch (e) {
     setConn("err");
@@ -627,9 +697,9 @@ function renderLogs() {
   view.innerHTML = head(t("page.logs"), t("page.logs.note")) +
     `<div class="stream">
       <div class="stream-bar">
-        <input id="log-filter" type="search" placeholder="${esc(t("lg.filter_ph"))}" aria-label="Filter logs">
-        <label><input type="checkbox" id="log-autoscroll" checked> ${t("lg.follow")}</label>
-        <button class="btn btn-ghost btn-sm" id="log-pause">${t("lg.pause")}</button>
+        <input id="log-filter" type="search" placeholder="${esc(t("lg.filter_ph"))}" aria-label="Filter logs" title="Case-insensitive substring filter over the visible buffer">
+        <label title="Auto-scroll to newest lines"><input type="checkbox" id="log-autoscroll" checked> ${t("lg.follow")}</label>
+        <button class="btn btn-ghost btn-sm" id="log-pause" title="Pause/resume rendering — stream keeps buffering">${t("lg.pause")}</button>
         <div class="stream-counts" id="log-counts"></div>
       </div>
       <div class="stream-body" id="log-body"><div class="faint" style="color:var(--text-3)">${t("lg.connecting")}</div></div>
