@@ -5,7 +5,7 @@ Nguyên tắc: không promote lên PLAN.md cho tới khi có A/B proof trên cor
 ## T1 — Corpus mở rộng — ✅ DONE (feat/corpus merged @ 85191b8)
 - [x] Corpus cũ bão hòa → đã build `evals/corpus/review_cases_hard.json`: 14 cases từ bugfix commits thật (codegrove/EC-book/News-X reversed) + seeded multi-file/UI/business-logic/auth/perf cases + adversarial clean FP-XSS-01. Generator: `evals/corpus/gen_hard_cases.py`.
 - [x] Baseline đo được: **P1 recall 3/5** — misses thật: CF-SIG-01 (cross-file signature break), EC-ROUTER-01 (class_exists + view-contract), DIM-UI-01 (PHP a11y). `evals/runner.py --corpus` flag wired.
-- [ ] Outdated Rate metric (ByteDance) — chưa implement.
+- [x] Outdated Rate metric (ByteDance) — implemented (585440c): `OUTDATED_RATE` log metric emitted mọi run; `outdated_rate_footer_enabled=false` opt-in footer; join findings↔post-merge commits còn thiếu (P1-7).
 
 ## T2 — Ensemble multi-pass (feat/re-ensemble merged @ e7d5a03)
 - [x] Fuzzy dedup fix DONE: `merge_review_chunks` opt-in `fuzzy_key_issues` collapses reworded duplicates (unit-verified); chỉ ảnh hưởng ensemble path.
@@ -35,8 +35,8 @@ Nguyên tắc: không promote lên PLAN.md cho tới khi có A/B proof trên cor
 ## T6 — Confidence threshold + tiers (feat/confidence merged @ 47d0b42)
 - [x] **Pre-existing tier PROVEN (directional)**: origin classification introduced/pre_existing/uncertain → `[Pre-existing]` header + P3 cap + loại khỏi blocking; opt-in `SHINO_PREEXISTING_TIER`/`preexisting_tier_enabled`, default off. 2 case mới PY-PREEXISTING-01/02.
 - [x] Rubric-anchored verifier confidence **REFUTED**: anchors collapse mọi verdict về đúng 0.90 — tệ hơn prompt cũ (spread 0.30-1.0). Khuyến nghị: giữ origin tier, KHÔNG dùng rubric anchors.
-- [ ] Confidence calibration trên corpus lớn hơn; per-category thresholds (Uber uReview).
-- [ ] `num_max_findings` thực tế = 3 (docs cũ ghi 6 — cần sync).
+- [ ] Confidence/severity calibration per-category (Uber uReview) — **UNBLOCKED**: corpus 24-case + `algo/severity.py` P0-P3 + verifier kept-set sẵn (AtoZ next-up, xem PLAN.md P6).
+- [ ] `num_max_findings` thực tế = 3 (README.md:223 vẫn ghi 6 — README ngoài scope file này, cần sync).
 
 ## T7 — Model sensitivity (feat/models)
 - [x] model_weak unset → verifier dùng primary deepseek + fallback chain (theo yêu cầu user: không hardcode model thứ hai). Trade-off: verifier cùng family với generator → blind spot tương quan; muốn verifier độc lập thì set model_weak về model khác family (opt-in).
@@ -64,11 +64,11 @@ Nguyên tắc: không promote lên PLAN.md cho tới khi có A/B proof trên cor
 
 ### P4 — Intent/business-flow gap (feat/p4-intent-gap, Draft PR#16)
 
-- [x] **P4.1 Business-logic second pass** (f2bfecf): `algo/business_logic_review.py` — opt-in pass săn UI/API contract mismatch, batch-vs-per-item semantics, state loss across pagination/refetch, existence-only frontend gates, stuck-UI error paths; merge trước verifier + dedup. **`business_logic_pass_enabled=false`** — live evidence: free-tier TimeoutError → fail-open (round-3 #271/#273 main-pass only). Pending: re-benchmark với model nhanh/trả phí.
-- [x] **P4.2 Repo learnings loop v1** (ce14439): `algo/repo_learnings.py` — capture human replies tới findings (review_comment + issue_comment webhooks) → per-repo JSONL + sentiment heuristic → inject TEAM FEEDBACK vào prompt. **`learnings_enabled=false`** — chờ prod data tích lũy.
+- [x] **P4.1 Business-logic second pass** (f2bfecf): `algo/business_logic_review.py` — opt-in pass săn UI/API contract mismatch, batch-vs-per-item semantics, state loss across pagination/refetch, existence-only frontend gates, stuck-UI error paths; merge trước verifier + dedup. **`business_logic_pass_enabled=false`** — live evidence: free-tier TimeoutError → fail-open (round-3 #271/#273 main-pass only); round-4 PROVEN non-viable kể cả chunk+diet (90870fd).
+- [x] **P4.2 Repo learnings loop v1** (ce14439): `algo/repo_learnings.py` — capture human replies tới findings (review_comment + issue_comment webhooks) → per-repo JSONL + sentiment heuristic → inject TEAM FEEDBACK vào prompt. **`learnings_enabled=true`** (bật ec2c37e) — đang inject; còn đo acceptance-rate trên prod data.
 - [x] **P5 Coalescing review scheduler** (92819e4): concurrent triggers per PR fold thành 1 pending rerun + queued-ack + retrigger failure notice — verified live ("Retrigger coalesced into pending rerun").
 - [x] **Token-budget repo-context shedding** (9cf6351): prompt vượt `max_model_tokens` → shed repo_context progressive (gitnexus → API route → callee → excerpts → project context → deterministic checks) rồi refit — verified live, fired 5× trên PR#271.
-- [ ] **Pending**: benchmark P4.1 với paid/faster model trước khi bật default; đo learnings acceptance-rate trên prod; Cubic vẫn dẫn ở semantic frontend/business-flow (pagination selection, per-item condition) — cần agentic pull-context hoặc micro-agent role split nếu P4.1 không đủ.
+- [ ] **Pending**: ~~benchmark P4.1~~ → round-4 PROVEN non-viable trên free tier (90870fd, kể cả chunk+diet 73b0086) — chỉ revisit với paid/faster model (P2-1); ~~đo learnings~~ → `learnings_enabled=true` live (ec2c37e), còn đo acceptance-rate trên prod; Cubic vẫn dẫn ở semantic frontend/business-flow → P2-2 agentic pull-context verifier là lever chính.
 
 ### Wave-1 execution results (feat/* branches, chờ merge quyết định)
 - [x] **Learnings loop PROVEN** → merged (feat/learnings @ e6415fd): cross-repo memory leak fix + review_commands upgrade wiring.
@@ -82,38 +82,38 @@ Nguyên tắc: không promote lên PLAN.md cho tới khi có A/B proof trên cor
 - [ ] TREX-style runtime validation (Baz sandbox, Greptile TREX): cài deps + chạy app + browser test — nặng nhất, ROI cao nhất cho UI bugs.
 - [ ] Recursive summarization / review memory across pushes (CodeRabbit) — cho large PRs.
 - [ ] Risk-tier routing trước deep review (Meta RADAR percentile gates; quickwins Q3 mechanism sẵn).
-- [ ] Per-finding confidence + severity tier "pre-existing issue" (Anthropic purple, Cubic confidence JSON, Baz verdicts Confirmed/Refuted/Insufficient).
+- [~] Per-finding confidence + severity tier "pre-existing issue" — partially DONE: `algo/severity.py` P0-P3 + Security badge live, pre-existing tier opt-in merged (T6); per-category calibration còn mở (UNBLOCKED).
 - [ ] Eval honesty upgrades: ReviewBench-style grounded-F1, label own PRs (Greptile protocol), dogfooding accept/reject flywheel (Graphite/Braintrust).
 - [ ] Diff restructuring: regroup edits by logic + dedup copy/move (Devin Review) — rẻ, giảm noise.
 - [ ] Ticket-aware validation: Jira/issue acceptance criteria → requirement traceability (Qodo).
 - [ ] "Pull don't push" agentic context retrieval (Cubic) vs pre-stuffed prompts.
 - [ ] MCP gateway cho intent context (Greptile step 4, Augment Context Engine MCP).
 - [ ] Thorough/Precise review styles (Augment P/R dial).
-- [ ] Risk-scored PR triage + auto-approve low-risk (LiveReview — modeled on Meta RADAR; closest to new paradigm).
-- [ ] Logic-gap detection: PR description/issue promises vs implemented code (Codacy); missing-test-for-critical-function detection.
+- [x] Risk-scored PR triage + auto-approve low-risk — implemented (a9699af): `auto_approve_enabled=false`, gates = zero P0/P1 + verifier-confirmed ≤ `auto_approve_max_severity` (P3) + not draft + repo allowlist + 1/repo/hr; risk fields vẫn conservative (`require_merge_recommendation=false`).
+- [x] Logic-gap detection: PR description/issue promises vs implemented code — implemented opt-in (`algo/business_logic_review.py`, P4.1) nhưng PROVEN non-viable trên free tier (round-4, 90870fd); revisit với paid model (P2-1). Missing-test-for-critical-function detection chưa có.
 - [ ] Steps-of-reproduction + exportable "prompt for AI agent" per finding (CodeAnt UX).
-- [ ] Follow-up reviews: re-check earlier findings on synchronize, verify fixes landed (GitLab Duo Flow, Copilot agentic).
+- [x] Follow-up reviews: re-check earlier findings on synchronize — implemented: `review_finding_state.py` reconcile RESOLVED/reopened + `delta_review_enabled` opt-in (971cd30) scope diff since last reviewed sha.
 - [ ] Symbolic-engine verification of suggested fixes before posting (Snyk hybrid) — hallucination filter on remediation.
-- [ ] Accept/reject learning loop (Kodus, Augment, Greptile review history, Semgrep Memories) — đã có `learned-invariants` hook, cần eval.
-- [ ] **Outdated Rate metric** (BitsAI-CR): đo suggestion được adopt trong commits sau — production eval signal tốt hơn LLM-judge cho flywheel. Rẻ để implement: join findings với git log sau merge.
+- [x] Accept/reject learning loop — `algo/repo_learnings.py` enabled (`learnings_enabled=true`, ec2c37e); còn đo acceptance-rate trên prod trước khi proven.
+- [x] **Outdated Rate metric** (BitsAI-CR) — implemented (585440c): `OUTDATED_RATE` metric + `outdated_rate_footer_enabled` flag; join findings với post-merge commits còn thiếu (P1-7 backlog).
 - [ ] **Deterministic rules + LLM hybrid** (Kuaishou 1,100+ rules + BadCase library; BitsAI RuleChecker): evidence hội tụ — pure-LLM review cap ~10% adoption ở scale công nghiệp. Ta đã có static_triage + severity.py — hướng này là mở rộng rules layer.
 - [ ] **Mixture-of-Prompts + routing** (Huawei iCodeReviewer): prompt experts per issue-type, route chỉ relevant experts → cắt FP hallucination. F1 63.98%, 84% acceptance production.
 - [ ] **Multi-role review** (Kuaishou Reviewer/Meta-Reviewer/Validator/Translator; Tencent multi-role CR agent): ablation shows validator helps CPI hurts KBI — cần study trước khi adopt.
 - [ ] **AST code slicing "Left Flow"** (Kuaishou ICML'25): context extraction bằng AST slice thay naive diff-window — validated ~10x baselines.
 - [ ] **Benchmark-as-reward-signal** (ContextCRBench → +61.98% self-evolving): closed-loop eval→improvement pipeline.
-- [ ] **AACR-Bench annotation recipe**: AI-assisted + human-expert-verified → 285% more latent-defect coverage vs raw PR comments — recipe tốt hơn scrape PR comments cho corpus T1.
+- [~] **AACR-Bench annotation recipe**: AI-assisted + human-expert-verified → 285% more latent-defect coverage vs raw PR comments — partial: corpus đã grow 14→24 cases (a9699af, JS/Go/TS/Py classes + clean traps); recipe đầy đủ + judge-vs-human agreement chưa làm (P1-5).
 - [ ] Review trong proprietary/internal Git hosts (Tencent 工蜂, JD Coding) — pattern webhook→review agent, applicable nếu repo không public.
 
 ### Bổ sung từ audit cross-check (các mechanism sót lại)
 
-- [ ] **Repo graph / codebase semantic index** (Greptile core moat: AST→docstrings→embeddings; Augment Context Engine): khác biệt lớn nhất vs diff-only review — heaviest lift, nhưng là thứ duy nhất giải thích "bugs invisible from diff". Lộ trình khả thi: bắt đầu bằng symbol index (tree-sitter) + embedding retrieval thay vì full graph.
+- [x] **Repo graph / codebase semantic index** — core DONE ở P3: `algo/repo_knowledge.py` + `existence_check.py` + callee depth-2 + API ROUTE CONTEXT + `.gitnexus` fallback chain (4/4 Cubic classes trên PR#270). Còn lại: full graph/embeddings cho semantic service bugs.
 - [ ] **Related/similar PR retrieval** (Graphite): gửi related PRs + related codebase sections vào review request — precedent-aware review.
 - [ ] **Cross-repository context** (Copilot, preview): search related public repos cho dependents/docs.
-- [ ] **Structured reasoning JSON per finding** (Cubic): emit `{"reasoning","finding","confidence"}` trước finding → tracing decision logic cắt FP 51% qua 3 arch revisions. Rẻ để thử — chỉ đổi output schema.
+- [x] **Structured reasoning JSON per finding** (Cubic) — REFUTED trên stack này (feat/reasoning @ 2a4d438): FP-CLEAN-01 false-positive 3/4 ON vs 0/4 OFF; P3.12 đã ship `**Why:**` + confidence per finding dưới dạng prose (không phải JSON schema).
 - [ ] **Dual-model trivial-vs-complex triage** (CodeRabbit): cheap model classify diff trivial (docs/renames) → skip ~50% cost. Khác model_routing (size-based) — đây là content-based.
 - [ ] **Semi-formal reasoning prompting** (arXiv 2603.01896): explicit premises + execution-path traces + formal conclusions — patch-equivalence 78%→88%.
 - [ ] **Output discipline** (Coval): constrained read-only agent, findings chỉ trên changed lines, MAX 3 findings, "usually silent" posture — chống noise bằng kỷ luật output thay vì filter sau.
-- [ ] **Incremental/delta review** (Bito): chỉ review changes kể từ lần review trước — giảm cost + noise trên push liên tiếp.
+- [x] **Incremental/delta review** (Bito) — implemented (971cd30): `delta_review_enabled=false` opt-in, watermark `repo_memory/delta_state.json`, scope diff since last reviewed sha, fail-open full review.
 - [ ] **Pre-PR fast check tier** (Devin SWE-check): purpose-trained/nhỏ model check local trước khi PR mở — two-tier fast→deep.
 - [ ] **Review depth tiers per repo** (Anthropic Quick/Standard/Deep; Greptile 1/3/10 credits): config per-repo độ sâu review — gắn với risk-tier routing.
 - [ ] **Checklist-based auditable coverage** (review-code.dev): fixed rule-category checklist, report categories đã check — auditability thay vì freeform.
@@ -130,3 +130,17 @@ Evidence: Cubic tìm 4 repo-context P0/P1 mà reviewer miss (missing `Reservatio
 - [x] **P3.5 Prod verify**: PR#270 run cuối (20:50) — **4/4 Cubic classes bắt được**: [P1] missing Reservation.php, [P1] column mismatch available_copies, [P1] array/object confusion Book::find, [P2] missing route registration. 10 findings total, injected dedup sạch (1/class/file), không FP mới.
 - [x] **P3.6 Repo-context checks** (a388f4f + cfec628 + 7417c0f): column/property vs model fillable, array-return finder shape, route registration — deterministic trong existence_check, settings-gated, 15 pytest pass.
 - [x] Fix phát sinh: repo_knowledge bỏ qua PR-added files (54ef888) + get_pr_file_paths trả objects (548e784) + dedup key nuốt injected findings (cfec628) + per-line dup collapse (7417c0f).
+
+### AtoZ overhaul rounds 1-7 (73299a2 → a9699af, 2026-12-04) — trạng thái
+
+- [x] **Infra P0**: run store `algo/review_run_store.py` (`repo_memory/review_runs.jsonl` + `failure_alerts.json`), log rotation (`pr_agent/log/__init__.py`), eval gate nightly cron + `--check-baseline`, repeated-failure alerts (≥3 → 1 throttled notice).
+- [x] **Product P0/P1**: delta review `delta_review_enabled=false`, thread resolve `resolve_fixed_review_threads=true`, repo instructions `repo_instructions_enabled=true`, settings write-path `POST /api/dashboard/settings` → `repo_memory/dashboard_overrides.toml`, PR inbox + `/api/dashboard/runs` + `/api/dashboard/analytics`, eval run button, auto-approve/status-check/outdated-footer/fix-commit fences (tất cả flag-gated, default off), corpus 15→24 + judge evidence-cap.
+- [ ] **Pending decisions**:
+  - [ ] **Baseline regen**: `evals/baseline.json` note yêu cầu `--update-baseline` sau reviewed real-pipeline run → sau đó quyết định nightly-eval gate trên hard corpus 24-case (hiện gate chạy `--dry-run` specs).
+  - [ ] **P1-6 severity/confidence calibration** — UNBLOCKED (corpus 24 + severity.py P0-P3 + verifier kept-set); sweep per-category thresholds, fixed FP budget, no recall loss.
+  - [ ] **P1-5 corpus/judge**: ≥25 cases + judge-vs-human agreement trên ≥10 labeled cases; arm metadata trong `evals/history`.
+  - [ ] **Learnings acceptance-rate** trên prod (`learnings_enabled=true` đang live).
+  - [ ] **Flag pilots**: `delta_review_enabled`, `auto_approve_enabled`, `review_status_check_enabled`, `outdated_rate_footer_enabled`, `fix_commit_enabled` — bật per-repo sau smoke; `static_triage_enabled` vẫn chờ bandit/ruff systemd smoke (T8).
+  - [ ] **P1-9 VI polish**: verify `response_language=vi` end-to-end + VI judge calibration.
+  - [ ] **README sync**: `num_max_findings` thực tế = 3, README.md:223 vẫn ghi 6 (file ngoài scope Todo này — cần owner khác sửa).
+- [ ] **P2 backlog** (chi tiết `research/atoz-feature-backlog.md`): P2-1 business pass re-enable (cần paid model), P2-2 agentic pull-context verifier, P2-5 marketplace listing, P2-6 global concurrency cap, P2-7 restart-resume, P2-10 ticket-aware validation; deferred: P2-3 TREX, P2-4 multi-role, P2-8 pre-PR tier, P2-9 cross-repo.

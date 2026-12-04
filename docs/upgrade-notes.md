@@ -71,3 +71,95 @@ implemented in code; file references are the source of truth.
   review` or `/retrigger` to force a fresh pass.
 - `SHINO_STATIC_TRIAGE` currently does nothing to published output — the
   module is standalone until it is wired into `pr_reviewer.py`.
+
+---
+
+# 2026-12 AtoZ overhaul
+
+Second wave: ops observability, webhook-side automation, and an eval
+regression gate. Everything below ships **default-off or safe-default-on**;
+no behavior changes unless you opt in. File references are the source of
+truth.
+
+## Ops dashboard (new)
+
+- Vanilla-JS SPA in `web/` served by FastAPI at `/dashboard`
+  (`pr_agent/servers/dashboard.py`, mounted in `github_app.py`). JSON API
+  under `/api/dashboard/*`: overview, activity, queue, circuits, models,
+  runs, analytics, eval (+`eval/run`, `eval/jobs`), benchmarks, settings
+  (+`settings/schema`). Live log stream via SSE at `/api/v1/logs/stream`.
+- nginx does **not** proxy `/dashboard` or `/api/dashboard` — the console is
+  host-local only (SSH tunnel / port forward). `/api/v1/logs/stream` is
+  proxied because it lives under `/api/v1/`.
+- UI: PR inbox grouped by repo+PR, review detail `#/reviews/<repo>/<pr>`,
+  ⌘K command palette, `?` shortcut sheet + `g`+letter/`1`–`6` section
+  jumps, EN/VI i18n (~290 keys), settings
+  editor, mtime+TTL read caches.
+- **Write path**: `POST /api/dashboard/settings` persists whitelisted
+  non-secret keys to `repo_memory/dashboard_overrides.toml` — a
+  last-precedence Dynaconf layer merged by
+  `pr_agent/config_loader.apply_dashboard_overrides`, re-applied live after
+  each write (no restart). Secret-shaped keys are rejected even if the file
+  is hand-edited.
+
+## New repo_memory artifacts
+
+| File | Writer | Contents |
+|---|---|---|
+| `review_runs.jsonl` | `pr_agent/algo/review_run_store.py` | One JSON record per completed/failed command run; bounded findings payload; capped at 2000 lines (oldest half dropped on overflow). |
+| `failure_alerts.json` | same | Per repo+PR consecutive review-failure streaks; aggregate "review keeps failing" notice at ≥3 failures, throttled to 1/6h per PR. Entries expire after 30d, capped at 500. |
+| `delta_state.json` | `pr_agent/algo/pr_processing.py` | Per-PR last-reviewed head SHA watermark for delta review. |
+| `dashboard_overrides.toml` | dashboard settings POST | Last-precedence non-secret settings overrides. |
+| `auto_approve_state.json` | auto-approve gate | Per-repo approval rate-limit timestamps (1 approval/repo/hour). |
+| `eval_jobs/` | dashboard eval endpoints | Async eval job records. |
+
+## Feature flags to review
+
+All in `pr_agent/settings/configuration.toml`; defaults shown.
+
+| Flag | Section | Default | Notes for upgraders |
+|---|---|---|---|
+| `delta_review_enabled` | `[github_app]` | `false` | File-scoped re-review on `synchronize` via compare API. Fail-open to full review. Enable only if you want cheaper push-triggered reviews; the watermark means the first run after enabling still does a full review. |
+| `repo_instructions_enabled` | `[pr_reviewer]` | `true` | **On by default.** Injects repo instruction files (`.shino-review.md`, `.github/shino-review.md`, `AGENTS.md`, `CLAUDE.md`, first match ~8KB) as untrusted `REPO INSTRUCTIONS`. Repos shipping these files will see changed prompts — audit before/after. |
+| `resolve_fixed_review_threads` | `[pr_reviewer]` | `true` | **On by default.** Auto-resolves threads carrying our inline comments for findings marked RESOLVED (cap `resolve_fixed_review_threads_max`=20/run). Best-effort GraphQL; failures never block review. |
+| `review_status_check_enabled` | `[pr_reviewer]` | `false` | Posts `ai-review/shino` commit status on head SHA. Required GitHub Checks `ai-review/shino` setups should enable this; otherwise required-check configs are unaffected. |
+| `outdated_rate_footer_enabled` | `[pr_reviewer]` | `false` | Adds resolved-fraction footer to published reviews. `OUTDATED_RATE` log line is emitted regardless. |
+| `fix_commit_enabled` | `[pr_reviewer]` | `false` | Preserves ` ```suggestion ` fences → GitHub native "Commit suggestion" UI. GitHub only; only activates on fences the model already emitted. |
+| `auto_approve_enabled` | `[github_app]` | `false` | Conservative: no P0/P1, every finding verifier-CONFIRMED ≤ `auto_approve_max_severity` (`P3`), not draft, allowlist `auto_approve_repos` (empty = all), 1 approval/repo/hour. Failed/skipped/incremental reviews never approve. |
+
+## Log rotation (migration note)
+
+`pr_agent/log/__init__.py` now runs an in-process copytruncate guard on
+`pr-agent.log`: 50MB threshold, 3 backups (`pr-agent.log.1`..`.3`), 60s check
+interval. If you previously relied on external logrotate for this file,
+**disable one of the two rotators** — both truncating the same file is safe
+(copytruncate semantics) but wasteful; keep the in-process guard and drop the
+logrotate stanza, or set `AI_REVIEW_LOG_MAX_BYTES=0`-style overrides
+(`AI_REVIEW_LOG_MAX_BYTES`, `AI_REVIEW_LOG_BACKUPS`,
+`AI_REVIEW_LOG_ROTATION_INTERVAL`, `AI_REVIEW_LOG_PATH`) to tune/disable.
+Existing `pr-agent.log.1` files from prior manual rotation are picked up as
+the newest backup slot.
+
+## Eval upgrades
+
+- `evals/runner.py --check-baseline` / `--update-baseline`: per-metric
+  min/max tolerances in `evals/baseline.json["metrics"]`; exit 1 on
+  regression beyond tolerance.
+- `.github/workflows/eval.yml` runs nightly (cron `17 2 * * *`) on the
+  self-hosted `ai-review` runner with `--dry-run --check-baseline` — a
+  regressed pipeline now fails the scheduled workflow. `workflow_dispatch`
+  supports `mode=no-llm` for parser-only validation that skips the gate.
+- Hard corpus: `evals/corpus/review_cases_hard.json` — 24 cases
+  (`--corpus` flag); `gen_hard_cases.py` regenerates it.
+- `evals/judge.py` evidence cap: a PASS citing no concrete diff evidence is
+  capped, tightening judge scores against hallucinated rationales.
+
+## Operational notes
+
+- Dashboard endpoints fail soft: unreadable/missing repo_memory files return
+  empty payloads, never 500s.
+- `review_runs.jsonl` is append-only with atomic temp-file rewrite on
+  truncation; safe to tail/grep while the service runs.
+- The settings POST whitelist means dashboard edits can only touch the
+  non-secret keys exposed by `settings/schema`; credentials still require
+  `.secrets.toml` + restart.

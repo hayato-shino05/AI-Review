@@ -1,6 +1,6 @@
 # PLAN.md — AI-Review Upgrade Plan (proof-gated)
 
-Branch: `research/review-upgrade-plan`
+Branch: `main` (toàn bộ proof branches + AtoZ overhaul rounds 1-7 đã merge, HEAD `a9699af`)
 Rule: chỉ items **PROVEN** bằng A/B trên eval corpus / real diff mới được ghi vào đây.
 INCONCLUSIVE/REFUTED → xem `Todo.md`.
 
@@ -163,13 +163,13 @@ Trong khi đó reviewer bắt tốt bug trong-diff (SQLi, race condition, IDOR, 
 
 Follow-up sau P3 — nhắm vào lớp cuối Cubic dẫn: functional UX/business-flow bugs cần workflow-intent reasoning (pagination mất selection, per-item vs batch semantics, state loss, existence-only frontend gates).
 
-### P4.1 — Business-logic second pass — ✅ IMPLEMENTED, disabled pending faster model
+### P4.1 — Business-logic second pass — ✅ IMPLEMENTED, disabled (non-viable free tier)
 - `algo/business_logic_review.py` (f2bfecf): opt-in second review pass săn UI/API contract mismatch, batch-vs-per-item semantics, state loss across pagination/refetch, existence-only frontend gates, stuck-UI error paths. Merge vào key_issues_to_review trước verifier; dedup vs primary findings.
-- Config `business_logic_pass_enabled=false` — **live evidence**: free-tier models TimeoutError → fail-open; round-3 benchmark (#271/#273) chạy main-pass only. Cần re-benchmark với model nhanh/trả phí trước khi quyết định default.
+- Config `business_logic_pass_enabled=false` — **live evidence**: free-tier models TimeoutError → fail-open; round-3 benchmark (#271/#273) chạy main-pass only. **Round-4 verdict (90870fd): non-viable trên free tier** — ~15k-token call timeout 300s kể cả sau chunk + diet prompt (73b0086). Chỉ revisit khi có paid/faster `business_logic_pass_model` → xem P2-1 trong `research/atoz-feature-backlog.md`.
 
-### P4.2 — Repo learnings loop — ✅ IMPLEMENTED, pending prod data
+### P4.2 — Repo learnings loop — ✅ IMPLEMENTED, enabled (acceptance-rate chưa đo)
 - `algo/repo_learnings.py` (ce14439, merged fa4d545): capture human replies tới findings của mình (pull_request_review_comment + issue_comment webhooks) → store per-repo JSONL với sentiment heuristic → inject `TEAM FEEDBACK` section vào review prompt.
-- `learnings_enabled=false` — chờ data tích lũy trên prod trước khi bật.
+- `learnings_enabled=true` (bật ở ec2c37e) — capture + inject TEAM FEEDBACK đang live; còn đo acceptance-rate trên prod data tích lũy.
 
 ### P5 — Review scheduler hardening — ✅ DONE, verified live
 - **Coalescing scheduler** (92819e4): concurrent review triggers per PR fold thành 1 pending rerun thay vì N duplicate queued reviews — log "Retrigger coalesced into pending rerun".
@@ -179,6 +179,37 @@ Follow-up sau P3 — nhắm vào lớp cuối Cubic dẫn: functional UX/busines
 - `fix(pr_reviewer)` (9cf6351): khi prompt vượt `max_model_tokens` clamp, shed repo-context sections progressive (gitnexus → API route → callee → excerpts → project context → deterministic checks cuối) rồi refit. Fired 5× trên PR#271 — review hoàn thành thay vì chết "packed review diff does not fit the token limit".
 
 **Benchmark**: round 3 (2026-12-04) trong `research/benchmark-p3-final.md` — full stack live trên 6 test PRs. Deterministic classes parity; semantic frontend/business-flow vẫn là gap còn lại (Cubic dẫn) → P4.1 là lever tiếp theo khi có model đủ nhanh.
+
+---
+
+## P6 — AtoZ product/ops overhaul (research/atoz-feature-backlog.md + atoz-ux-backlog.md)
+
+7 rounds trên `main` (73299a2 → a9699af, 2026-12-04). Dashboard rebuild thành Operate-mode SPA — tabs Now / Reviews (PR inbox) / Eval / Benchmark / Stream / Settings, VI/EN i18n, JSON API dưới `/api/dashboard/`.
+
+### Infra P0 — ✅ DONE
+- **Run store** `algo/review_run_store.py` (73299a2): `repo_memory/review_runs.jsonl` (cap 2000 lines, atomic append) + `repo_memory/failure_alerts.json` — nền dữ liệu cho inbox/analytics/findings, fail-open.
+- **Log rotation** (73299a2): copytruncate-style guard trong `pr_agent/log/__init__.py` — `pr-agent.log` từng 125MB unbounded.
+- **Eval regression gate** (971cd30): `eval.yml` nightly cron `17 2 * * *` + `workflow_dispatch`; `runner.py --check-baseline` so `evals/baseline.json` với per-metric tolerances.
+- **Repeated-failure alerts** (73299a2): streak ≥3 failures per repo#PR → 1 throttled notice (6h interval); counters trên dashboard overview.
+
+### Product P0/P1 — ✅ DONE (phần lớn sau flag, default off trừ ghi chú)
+- **Delta/incremental review** `delta_review_enabled=false` (971cd30): watermark `repo_memory/delta_state.json` per repo#PR → scope diff theo files changed since last reviewed sha; fail-open full review khi thiếu state/compare lỗi.
+- **Thread resolution** `resolve_fixed_review_threads=true`: finding RESOLVED → GraphQL `resolveReviewThread` batch (`github_provider.py:1463`), best-effort, cap 20/run.
+- **Repo instructions** `repo_instructions_enabled=true` (73299a2): `.shino-review.md` / `.github/shino-review.md` / `AGENTS.md` / `CLAUDE.md` từ PR base ref → inject `REPO INSTRUCTIONS` (untrusted, ~8KB cap).
+- **Settings write-path** (971cd30): `POST /api/dashboard/settings` whitelist non-secret keys → `repo_memory/dashboard_overrides.toml` last-precedence layer; `.secrets.toml` không bị ghi.
+- **PR inbox + findings detail + analytics**: `/api/dashboard/runs` (bounded findings payload: severity/verifier verdict), `/api/dashboard/analytics` rollups (reviews/day, findings by severity/repo, failure rate), inbox UI với severity donut + vim-nav shortcuts.
+- **Eval run button** (73299a2): `POST /api/dashboard/eval/run` — background subprocess, concurrent-run guard.
+- **Auto-approve** `auto_approve_enabled=false` (a9699af): gates = publish ok, zero P0/P1, mọi finding verifier-confirmed ≤ `auto_approve_max_severity` (P3), không draft, repo allowlist, rate-limit 1/repo/giờ (`repo_memory/auto_approve_state.json`).
+- **Commit status** `review_status_check_enabled=false` (585440c): post commit status `ai-review/shino` lên head SHA.
+- **Outdated-rate** (585440c): `OUTDATED_RATE` log metric luôn emit; footer flag `outdated_rate_footer_enabled=false`.
+- **Fix-commit fences** `fix_commit_enabled=false` (a9699af): giữ `suggestion` code fences trong inline comments → GitHub native "Commit suggestion" button; không fabricate fixes.
+- **Eval corpus 15→24** (a9699af): thêm JS/Go/TS/Py bug classes + clean traps; judge evidence-cap (overall ≥4.5 không có concrete diff evidence → cap 4.0). `baseline.json` re-seed — file note yêu cầu `--update-baseline` sau real-pipeline run tiếp theo.
+
+### Next-up (backlog P1/P2 remainders)
+- **P1-6 severity calibration — UNBLOCKED**: corpus 24 cases + `algo/severity.py` P0-P3 live + verifier kept-set sẵn → sweep per-category confidence/severity thresholds (Todo T6 còn mở; `num_max_findings=3` thực tế — README vẫn ghi 6, cần sync).
+- **Nightly-eval → hard-corpus decision — PENDING baseline regen**: gate hiện chạy `--dry-run` specs; `baseline.json` note yêu cầu regen (`--update-baseline`) sau reviewed real-pipeline run rồi mới quyết định gate trên hard corpus 24-case.
+- **Learnings acceptance-rate**: `learnings_enabled=true` đang live — đo accept/reject trên prod trước khi coi loop proven (T9).
+- **P2 (deps model-tier/infra)**: P2-1 business pass re-enable (cần paid/faster model); P2-2 agentic pull-context verifier (bounded file-read turn); P2-5 marketplace listing; P2-6 global concurrency cap; P2-7 restart-resume run store; P2-10 ticket-aware validation. **Deferred/infeasible**: P2-3 TREX (XL, infra), P2-4 multi-role (chờ A/B infra + model nhanh), P2-8 pre-PR tier (no local-CLI surface), P2-9 cross-repo retrieval (repo count thấp).
 
 ---
 
