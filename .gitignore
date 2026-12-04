@@ -38,3 +38,4 @@ repo_memory/failure_alerts.json
 repo_memory/delta_state.json
 repo_memory/eval_jobs/
 repo_memory/dashboard_overrides.toml
+pr-agent.log.*

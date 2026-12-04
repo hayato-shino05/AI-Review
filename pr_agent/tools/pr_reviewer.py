@@ -229,6 +229,53 @@ def _review_failure_comment(error: Exception) -> str:
     return f"Failed to review PR\n\n**Reason:** {reason}"
 
 
+# Commit-status context for the review outcome (P1-4); posted on the PR head
+# SHA through the provider's Statuses API when pr_reviewer.review_status_check_enabled.
+_REVIEW_STATUS_CONTEXT = "ai-review/shino"
+
+
+def _review_status_findings_summary(issues) -> tuple[int, int]:
+    """Return ``(total, p0_or_p1)`` counts for the status description."""
+    if not isinstance(issues, list):
+        return 0, 0
+    total = 0
+    blocking = 0
+    for issue in issues:
+        if not isinstance(issue, dict):
+            continue
+        total += 1
+        severity = classify_issue_severity(
+            str(issue.get("issue_header") or ""),
+            str(issue.get("issue_content") or issue.get("issue_body") or ""),
+        )
+        if severity.p_code in ("P0", "P1"):
+            blocking += 1
+    return total, blocking
+
+
+def _review_status_description(total: int, blocking: int) -> str:
+    if total == 0:
+        return "No findings"
+    if blocking:
+        return f"{total} findings ({blocking} P0/P1)"
+    return f"{total} findings"
+
+
+def compute_outdated_rate(state) -> tuple[float, int, int] | None:
+    """Fraction of tracked findings currently RESOLVED in the review state (P1-7).
+
+    Returns ``(rate, resolved, total)`` or None when there is no usable state.
+    """
+    findings = state.get("findings") if isinstance(state, dict) else None
+    if not isinstance(findings, list) or not findings:
+        return None
+    resolved = sum(
+        1 for finding in findings
+        if isinstance(finding, dict) and finding.get("state") == "RESOLVED"
+    )
+    return resolved / len(findings), resolved, len(findings)
+
+
 _STATE_BLOCK_INVALID_MARKER = "invalid_marker"
 _STATE_BLOCK_READ_ERROR = "read_error"
 _STATE_BLOCK_REVIEW_DATA = "review_data"
@@ -442,6 +489,7 @@ class PRReviewer:
         self._review_finding_previous_state = None
         self._review_state_preserved = False
         self._review_fingerprint = None
+        self._review_status_findings = None
         self._pending_sink_output = None
         self._shino_review_profile = get_settings().pr_reviewer.get("review_profile", "balanced")
         self._shino_suppressions = None
@@ -537,6 +585,7 @@ class PRReviewer:
         self._progress_response = None
         self._chunk_progress = None
         self._structured_review_data = None
+        self._review_status_findings = None
         try:
             if not self.git_provider.get_files():
                 get_logger().info(f"PR has no files: {self.pr_url}, skipping review")
@@ -769,6 +818,10 @@ class PRReviewer:
                     self.git_provider.publish_comment(_review_failure_comment(review_error))
                 except Exception as e:
                     get_logger().exception(f"Failed to publish review failure result, error: {e}")
+            # P1-4/P1-7 side effects: the commit status and the outdated-rate
+            # log line. Both are best-effort and must never affect the review.
+            self._publish_review_commit_status(review_failed=review_failed, review_error=review_error)
+            self._log_outdated_rate()
             if (partial_review_error is not None and not review_failed
                     and get_settings().config.get("propagate_tool_errors", False)):
                 raise partial_review_error
@@ -833,6 +886,61 @@ class PRReviewer:
                 artifact={"thread_ids": matched})
         except Exception as e:
             get_logger().warning(f"Fixed-finding thread resolution skipped: {type(e).__name__}: {e}")
+
+    def _publish_review_commit_status(self, *, review_failed: bool, review_error) -> None:
+        """Post the review outcome as a commit status on the PR head (P1-4).
+
+        Opt-in via ``pr_reviewer.review_status_check_enabled``. Best-effort:
+        every failure is logged and swallowed so the status write can never
+        break or mask the review itself. Runs that never produced a review
+        (skipped PRs, empty diffs) post nothing.
+        """
+        try:
+            if not _as_bool(get_settings().pr_reviewer.get("review_status_check_enabled", False)):
+                return
+            if not get_settings().config.publish_output:
+                return
+            if not getattr(self, "prediction", None):
+                return
+            publisher = getattr(self.git_provider, "publish_commit_status", None)
+            if not callable(publisher):
+                return
+            if review_failed:
+                error_name = type(review_error).__name__ if review_error is not None else "UnknownError"
+                state, description = "failure", f"Review failed ({error_name})"
+            else:
+                total, blocking = _review_status_findings_summary(
+                    getattr(self, "_review_status_findings", None))
+                state = "success"
+                description = _review_status_description(total, blocking)
+            if publisher(state=state, context=_REVIEW_STATUS_CONTEXT, description=description) is not True:
+                get_logger().warning(
+                    f"Commit status '{_REVIEW_STATUS_CONTEXT}' was not accepted "
+                    f"(state={state}, {description})")
+        except Exception as e:
+            get_logger().warning(f"Review commit status skipped: {type(e).__name__}: {e}")
+
+    def _log_outdated_rate(self) -> None:
+        """Emit the outdated-rate metric as a structured log line (P1-7).
+
+        Dashboard log-parsing picks up ``OUTDATED_RATE repo=.. pr=.. rate=..``;
+        the same metric can be appended to the review footer when
+        ``pr_reviewer.outdated_rate_footer_enabled`` is on. Best-effort.
+        """
+        try:
+            state_result = getattr(self, "_review_state_result", None)
+            metric = compute_outdated_rate(getattr(state_result, "state", None))
+            if metric is None:
+                return
+            rate, resolved, total = metric
+            provider = self.git_provider
+            repo = getattr(provider, "repo", "") or ""
+            pr_num = getattr(provider, "pr_num", "") or ""
+            get_logger().info(
+                f"OUTDATED_RATE repo={repo} pr={pr_num} "
+                f"rate={rate:.2f} resolved={resolved} total={total}")
+        except Exception as e:
+            get_logger().warning(f"Outdated-rate log skipped: {type(e).__name__}: {e}")
 
     def _review_finding_state_enabled(self) -> bool:
         settings = get_settings()
@@ -2423,6 +2531,9 @@ class PRReviewer:
             data['review']['key_issues_to_review'] = key_issues_to_review
 
         self._prepare_review_finding_state(data)
+        # Snapshot the verified finding list for the commit-status description
+        # (P1-4); later stages may shrink key_issues_to_review for inline posts.
+        self._review_status_findings = data["review"].get("key_issues_to_review")
 
         # Apply benchmark formatting and prepare review body for GitHub PR Review object
         try:
@@ -2496,6 +2607,18 @@ class PRReviewer:
         # Output the agent run details (model, tokens, time cost) if enabled
         if get_settings().get('config', {}).get('output_run_details', False):
             markdown_text += show_run_details(self.git_provider.is_supported("gfm_markdown"))
+
+        # P1-7: opt-in footer with the resolved-fraction metric; the same
+        # number is always emitted as an OUTDATED_RATE log line by run(). Kept
+        # ahead of the hidden state marker appended below.
+        if _as_bool(get_settings().pr_reviewer.get("outdated_rate_footer_enabled", False)):
+            metric = compute_outdated_rate(
+                getattr(getattr(self, "_review_state_result", None), "state", None))
+            if metric is not None:
+                rate, resolved, total = metric
+                markdown_text = (markdown_text or "") + (
+                    f"\n\n<sub>Outdated findings rate: {resolved}/{total} resolved "
+                    f"({rate * 100:.0f}%)</sub>")
 
         if self._review_state_result is not None:
             state_result = self._review_state_result

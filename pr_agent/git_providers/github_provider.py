@@ -931,6 +931,48 @@ class GithubProvider(GitProvider):
             return True
         return False
 
+    def publish_commit_status(self, state: str, context: str, description: str) -> bool:
+        """Create a commit status on the PR head SHA via the Statuses API (P1-4).
+
+        Unlike check runs, each call appends a new status under ``context``;
+        GitHub shows the latest one. Returns True when the status was
+        accepted; failures are logged and return False so a status write can
+        never break the review that triggered it.
+        """
+        if not self.repo:
+            get_logger().warning("Cannot publish commit status without a repository")
+            return False
+        head_sha = self.get_pr_head_sha()
+        if not head_sha:
+            last_commit = getattr(self, "last_commit_id", None)
+            head_sha = getattr(last_commit, "sha", "") or ""
+        if not head_sha:
+            get_logger().warning("Cannot publish commit status without a head SHA")
+            return False
+        body = {
+            "state": state,
+            "context": context,
+            # The Statuses API rejects descriptions longer than 140 characters.
+            "description": (description or "")[:140],
+        }
+        try:
+            target_url = self.get_pr_url()
+            if isinstance(target_url, str) and target_url:
+                body["target_url"] = target_url
+        except Exception:
+            pass
+        try:
+            self.pr._requester.requestJsonAndCheck(
+                "POST",
+                f"{self.base_url}/repos/{self.repo}/statuses/{head_sha}",
+                input=body,
+            )
+            return True
+        except (GithubException, RequestException) as e:
+            get_logger().warning(
+                f"Failed to publish commit status '{context}' on {head_sha}, error: {e}")
+            return False
+
     def _upsert_check_run(self, name: str, body: dict) -> bool:
         """Update the `PR Agent - {Name}` check run on the head commit, creating it if absent."""
         if not getattr(self, 'last_commit_id', None):

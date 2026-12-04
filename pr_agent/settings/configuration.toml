@@ -219,6 +219,14 @@ repo_instructions_enabled=true
 # file+header+lines heuristic fallback for older comments.
 resolve_fixed_review_threads=true
 resolve_fixed_review_threads_max=20 # cap on thread resolutions per run; 0 disables
+# Review result as a commit status (P1-4, default off): after a review run,
+# post a GitHub commit status (context "ai-review/shino") on the PR head SHA —
+# success with a findings summary, failure on review error. Best-effort; a
+# status-write failure never affects the review. GitHub only.
+review_status_check_enabled=false
+# Outdated-rate footer (P1-7, default off): append the resolved-fraction
+# metric to the published review. The OUTDATED_RATE log line is emitted either way.
+outdated_rate_footer_enabled=false
 extra_instructions = ""
 num_max_findings = 3
 final_update_message = true
