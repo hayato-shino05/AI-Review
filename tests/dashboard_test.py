@@ -2,6 +2,7 @@
 
 import json
 import time
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -336,20 +337,21 @@ def test_eval_jobs_empty(client, eval_jobs):
 
 
 # ---------------------------------------------------------------------------
-# /api/dashboard/settings/schema (P0-10 write-path deferred)
+# /api/dashboard/settings/schema + POST /api/dashboard/settings (P0-10)
 # ---------------------------------------------------------------------------
 
 def test_settings_schema_shape(client):
     r = client.get("/api/dashboard/settings/schema")
     assert r.status_code == 200
     body = r.json()
-    assert body["writable"] is False
-    assert body["write_deferred_reason"]
+    assert body["writable"] is True
+    assert "write_deferred_reason" not in body
     sections = {g["section"] for g in body["groups"]}
     assert {"model", "github", "openai", "review", "skills"} <= sections
     for g in body["groups"]:
         for f in g["fields"]:
-            assert set(f) >= {"key", "type", "hint"}
+            assert set(f) >= {"key", "type", "hint", "writable"}
+            assert f["writable"] is True
             assert f["type"] in ("boolean", "number", "string", "list",
                                  "object", "unknown")
     keys = {f["key"] for g in body["groups"] for f in g["fields"]}
@@ -358,3 +360,84 @@ def test_settings_schema_shape(client):
     blob = json.dumps(body)
     for bad in ("private_key", "webhook_secret", "user_token", "api_key"):
         assert bad not in blob
+
+
+@pytest.fixture()
+def settings_repo(client, tmp_path, monkeypatch):
+    """Point the override file at the fixture's temp repo_memory."""
+    repo = dashboard._REPO_ROOT
+    monkeypatch.setenv("AI_REVIEW_REPO_MEMORY", str(repo / "repo_memory"))
+    return repo
+
+
+def test_settings_post_persists_and_applies(client, settings_repo):
+    from pr_agent.config_loader import get_settings
+    s = get_settings(use_context=False)
+    before_config = dict(s.get("config") or {})
+    before_review = dict(s.get("pr_reviewer") or {})
+    try:
+        r = client.post("/api/dashboard/settings", json={
+            "settings": {"ai_timeout": "45", "num_max_findings": 9}})
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["applied"]["ai_timeout"] == 45  # coerced str -> int
+        assert body["applied"]["num_max_findings"] == 9
+        path = settings_repo / "repo_memory" / "dashboard_overrides.toml"
+        assert path.is_file()
+        data = tomllib.loads(path.read_text())
+        assert data["config"]["ai_timeout"] == 45
+        assert data["pr_reviewer"]["num_max_findings"] == 9
+        # Live-applied to the running (global) settings.
+        assert s.get("config.ai_timeout") == 45
+        assert s.get("pr_reviewer.num_max_findings") == 9
+        # GET reflects the effective value + overridden marker.
+        view = client.get("/api/dashboard/settings").json()
+        fields = {f["key"]: f for g in view["groups"] for f in g["fields"]}
+        assert fields["ai_timeout"]["value"] == 45
+        assert fields["ai_timeout"]["overridden"] is True
+        assert fields["model"]["overridden"] is False
+    finally:
+        s.set("config", before_config)
+        s.set("pr_reviewer", before_review)
+
+
+def test_settings_post_flat_body(client, settings_repo):
+    from pr_agent.config_loader import get_settings
+    s = get_settings(use_context=False)
+    before = dict(s.get("config") or {})
+    try:
+        r = client.post("/api/dashboard/settings",
+                        json={"log_level": "WARNING"})
+        assert r.status_code == 200, r.text
+        assert r.json()["applied"] == {"log_level": "WARNING"}
+    finally:
+        s.set("config", before)
+
+
+def test_settings_post_rejects_unknown_and_secret(client, settings_repo):
+    r = client.post("/api/dashboard/settings",
+                    json={"settings": {"not_a_key": 1}})
+    assert r.status_code == 400
+    assert "not_a_key" in r.json()["unknown_keys"]
+
+    for bad in ("openai.key", "api_key", "user_token", "private_key"):
+        r = client.post("/api/dashboard/settings", json={bad: "x"})
+        assert r.status_code == 400, bad
+    # Nothing was persisted for rejected writes.
+    path = settings_repo / "repo_memory" / "dashboard_overrides.toml"
+    assert not path.exists()
+
+
+def test_settings_post_rejects_bad_type(client, settings_repo):
+    r = client.post("/api/dashboard/settings",
+                    json={"settings": {"ai_timeout": "not-a-number"}})
+    assert r.status_code == 400
+    assert "ai_timeout" in r.json()["error"]
+
+
+def test_settings_post_bad_envelope(client, settings_repo):
+    assert client.post("/api/dashboard/settings",
+                       json={"settings": "nope"}).status_code == 400
+    assert client.post("/api/dashboard/settings", json={}).status_code == 400
+    assert client.post("/api/dashboard/settings",
+                       content="not json").status_code == 400

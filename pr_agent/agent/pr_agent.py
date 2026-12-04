@@ -386,7 +386,9 @@ def _record_review_run(action: str, pr_url: str, tool, outcome: str,
     """Append the finished run to the structured store; never raises."""
     try:
         repo, pr = review_run_store.parse_repo_pr(pr_url)
-        findings = review_run_store.summarize_findings(_tool_review_issues(tool))
+        issues = _tool_review_issues(tool)
+        findings = review_run_store.summarize_findings(issues)
+        finding_details = review_run_store.summarize_finding_details(issues)
         trigger = "auto" if get_settings().get("config.is_auto_command", False) else "command"
         try:
             level = str(get_settings().pr_reviewer.get("review_profile", "balanced") or "balanced")
@@ -410,6 +412,7 @@ def _record_review_run(action: str, pr_url: str, tool, outcome: str,
             trigger=trigger,
             outcome=outcome,
             findings=findings,
+            finding_details=finding_details,
             duration_s=details.duration_seconds if details is not None else 0.0,
             model=model,
             error=error,

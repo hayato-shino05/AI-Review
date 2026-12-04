@@ -1,19 +1,43 @@
 name: Eval
 
-# Manual-only eval harness. Runs on the self-hosted runner because the judge
-# talks to the local 9Router gateway (127.0.0.1:20128) and the real-pipeline
-# specs need the production checkout + LLM fallback chain.
+# Eval harness. Runs on the self-hosted runner because the judge talks to the
+# local 9Router gateway (127.0.0.1:20128) and the real-pipeline mode needs the
+# production checkout + LLM fallback chain.
 # Requires a self-hosted runner labeled `ai-review` on the deploy host.
+#
+# Triggers:
+#   - schedule: nightly real-pipeline gate (--check-baseline vs baseline.json)
+#   - workflow_dispatch: manual; `mode` input selects real-pipeline (gated) or
+#     no-llm (parser-only validation, zero external calls, gate skipped)
 on:
+  schedule:
+    - cron: '17 2 * * *'
   workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Eval mode'
+        type: choice
+        options:
+          - real-pipeline
+          - no-llm
+        default: real-pipeline
 
 jobs:
   eval:
     runs-on: [self-hosted, ai-review]
     steps:
       - uses: actions/checkout@v4
-      - name: Run eval runner (no GitHub issue creation)
-        run: python evals/runner.py --dry-run
+      - name: Run eval runner
+        env:
+          EVAL_MODE: ${{ inputs.mode || 'real-pipeline' }}
+        run: |
+          if [ "$EVAL_MODE" = "no-llm" ]; then
+            python evals/runner.py --no-llm
+          else
+            # --dry-run: never create GitHub issues from CI.
+            # --check-baseline: exit 1 on metric regression vs evals/baseline.json.
+            python evals/runner.py --dry-run --check-baseline
+          fi
       - name: Upload eval history
         if: always()
         uses: actions/upload-artifact@v4

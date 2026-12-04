@@ -1,10 +1,16 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import os
+import tempfile
+import threading
 import traceback
 from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
+from pathlib import Path
 
 import openai
 
@@ -18,6 +24,7 @@ from pr_agent.algo.git_patch_processing import (
 )
 from pr_agent.algo.language_handler import AUTO_GENERATED_FILES_EXACT, sort_files_by_main_languages
 from pr_agent.algo.model_routing import route_primary_model
+from pr_agent.algo.repo_memory import repo_memory_root
 from pr_agent.algo.run_details import record_model_used
 
 try:
@@ -52,6 +59,198 @@ MAX_FILTERED_FILES_TO_PROMPT = 50
 OUTPUT_BUFFER_TOKENS_SOFT_THRESHOLD = 1500
 OUTPUT_BUFFER_TOKENS_HARD_THRESHOLD = 1000
 MAX_EXTRA_LINES = 10
+
+# --- Delta (incremental) review -------------------------------------------
+#
+# On a `synchronize` retrigger the server may mark the request as a delta
+# review: only files changed since the last successfully published review's
+# head SHA are diffed, instead of the whole PR. The feature is opt-in via
+# `github_app.delta_review_enabled` (default off) and fail-open: a missing
+# SHA, a compare failure, or an empty scoped file set all fall back to the
+# full PR diff, so delta mode can never silently shrink coverage.
+#
+# The watermark lives in ``repo_memory/delta_state.json`` as
+# ``{"<owner>/<repo>#<pr>": {"head_sha": ..., "ts": ...}}`` and is written by
+# the caller only after a review publishes successfully.
+
+DELTA_STATE_FILENAME = "delta_state.json"
+MAX_DELTA_STATE_ENTRIES = 500
+_delta_state_lock = threading.Lock()
+
+# Request-scoped delta request: {"since_sha": str, "resolved": bool, "scope": DeltaReviewScope|None}.
+# Set by the webhook layer around a single command; never set for manual commands.
+_delta_review_ctx: ContextVar[dict | None] = ContextVar("pr_agent_delta_review", default=None)
+
+
+@dataclass(frozen=True)
+class DeltaReviewScope:
+    """Resolved delta scope: the reviewed-base SHA and the changed file set."""
+
+    since_sha: str
+    file_names: frozenset
+
+
+def delta_state_path(root: Path | None = None) -> Path:
+    return (root or repo_memory_root()) / DELTA_STATE_FILENAME
+
+
+def _load_delta_state(root: Path | None = None) -> dict:
+    try:
+        path = delta_state_path(root)
+        if not path.is_file():
+            return {}
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception as e:
+        get_logger().warning(f"Delta state read failed: {type(e).__name__}: {e}")
+        return {}
+
+
+def _write_delta_state(state: dict, root: Path | None = None) -> None:
+    root = root or repo_memory_root()
+    root.mkdir(parents=True, exist_ok=True)
+    path = delta_state_path(root)
+    fd, tmp_name = tempfile.mkstemp(prefix="delta_state.", suffix=".tmp", dir=root)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(state, handle, ensure_ascii=False, sort_keys=True)
+        os.replace(tmp_name, path)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
+def record_reviewed_head(repo: str, pr: int, head_sha: str, root: Path | None = None) -> bool:
+    """Persist ``head_sha`` as the last reviewed head for ``repo#pr``.
+
+    Fail-open: returns False on any error so a state-write problem can never
+    break a published review.
+    """
+    if not repo or not isinstance(pr, int) or pr <= 0 or not head_sha:
+        return False
+    try:
+        with _delta_state_lock:
+            state = _load_delta_state(root)
+            key = f"{repo}#{pr}"
+            state[key] = {"head_sha": head_sha, "ts": _utc_now_iso()}
+            if len(state) > MAX_DELTA_STATE_ENTRIES:
+                # Drop the oldest entries by timestamp; ties keep insertion order.
+                ordered = sorted(state.items(), key=lambda kv: str(kv[1].get("ts") or ""))
+                state = dict(ordered[-MAX_DELTA_STATE_ENTRIES:])
+            _write_delta_state(state, root)
+        return True
+    except Exception as e:
+        get_logger().warning(f"Delta state write failed for {repo}#{pr}: {type(e).__name__}: {e}")
+        return False
+
+
+def get_last_reviewed_head(repo: str, pr: int, root: Path | None = None) -> str:
+    """Return the last successfully reviewed head SHA for ``repo#pr``, or ""."""
+    if not repo or not isinstance(pr, int) or pr <= 0:
+        return ""
+    entry = _load_delta_state(root).get(f"{repo}#{pr}")
+    if not isinstance(entry, dict):
+        return ""
+    sha = entry.get("head_sha")
+    return sha if isinstance(sha, str) else ""
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
+
+
+def set_delta_review_since(sha: str | None) -> None:
+    """Mark the current request context as a delta review against ``sha``.
+
+    Pass a falsy value to clear. The scope itself is resolved lazily on the
+    first diff build so non-diff commands never pay for the compare call.
+    """
+    if sha:
+        _delta_review_ctx.set({"since_sha": str(sha), "resolved": False, "scope": None})
+    else:
+        _delta_review_ctx.set(None)
+
+
+def _resolve_delta_scope(git_provider: GitProvider) -> DeltaReviewScope | None:
+    """Resolve the request's delta scope once, caching the outcome per request."""
+    state = _delta_review_ctx.get()
+    if not state:
+        return None
+    if state.get("resolved"):
+        scope = state.get("scope")
+        return scope if isinstance(scope, DeltaReviewScope) else None
+    state["resolved"] = True
+    since_sha = str(state.get("since_sha") or "")
+    scope = None
+    try:
+        head_sha = ""
+        head_getter = getattr(git_provider, "get_pr_head_sha", None)
+        if callable(head_getter):
+            head_sha = head_getter() or ""
+        compare_files = getattr(git_provider, "get_files_changed_since", None)
+        if since_sha and head_sha and head_sha != since_sha and callable(compare_files):
+            names = compare_files(since_sha)
+            if names:
+                scope = DeltaReviewScope(since_sha=since_sha, file_names=frozenset(names))
+                get_logger().info(
+                    f"Delta review: scoping to {len(names)} file(s) changed since {since_sha[:12]}")
+            else:
+                get_logger().info("Delta review: compare returned no changed files; using full diff")
+        else:
+            get_logger().info("Delta review: missing SHA or provider support; using full diff")
+    except Exception as e:
+        get_logger().warning(f"Delta review scoping failed ({type(e).__name__}: {e}); using full diff")
+        scope = None
+    state["scope"] = scope
+    return scope
+
+
+def scope_diff_files_for_delta(diff_files: list, git_provider: GitProvider):
+    """Filter ``diff_files`` to the delta file set when a delta scope is active.
+
+    Returns ``(files, scope)``. Any failure — no delta request, missing
+    provider capability, compare error, or a scoped set matching no diff file —
+    returns the input unchanged with ``scope=None`` so the caller reviews the
+    full PR diff.
+    """
+    scope = _resolve_delta_scope(git_provider)
+    if scope is None:
+        return diff_files, None
+    names = scope.file_names
+    filtered = [
+        file for file in diff_files
+        if file.filename in names or (getattr(file, "old_filename", None) or "") in names
+    ]
+    if not filtered:
+        get_logger().info("Delta review matched no diff files; using full diff")
+        # Record the fallback so later header lookups in this request do not
+        # advertise a delta review that is not actually scoped.
+        state = _delta_review_ctx.get()
+        if state is not None:
+            state["scope"] = None
+        return diff_files, None
+    get_logger().info(f"Delta review: {len(filtered)}/{len(diff_files)} diff file(s) in scope")
+    return filtered, scope
+
+
+def _delta_preamble(scope: DeltaReviewScope | None) -> str:
+    """Short prompt section telling the model this is a delta review."""
+    if scope is None:
+        return ""
+    return (
+        "## Delta review\n\n"
+        "This is an incremental review: the diff below contains only files changed since "
+        f"the last reviewed commit (`{scope.since_sha}`). Files not shown here were already "
+        "reviewed and are omitted on purpose — do not report their pre-existing issues as "
+        "new findings."
+    )
+
+
+def _with_delta_header(text: str, header: str) -> str:
+    return f"{header}\n{text}" if header and text else text
 
 
 _effective_fallback_chain: ContextVar[tuple[tuple[str, str | None], ...] | None] = ContextVar(
@@ -267,6 +466,8 @@ def get_pr_diff(git_provider: GitProvider, token_handler: TokenHandler,
         PATCH_EXTRA_LINES_AFTER = cap_and_log_extra_lines(PATCH_EXTRA_LINES_AFTER, "after")
 
     diff_files = git_provider.get_diff_files()
+    diff_files, delta_scope = scope_diff_files_for_delta(diff_files, git_provider)
+    delta_header = _delta_preamble(delta_scope)
     filtered_files = getattr(git_provider, "get_filtered_diff_file_names", lambda: [])()
     if not isinstance(filtered_files, (list, tuple)):
         filtered_files = []
@@ -297,7 +498,7 @@ def get_pr_diff(git_provider: GitProvider, token_handler: TokenHandler,
     if total_tokens - token_handler.prompt_tokens < soft_token_budget:
         get_logger().info(f"Tokens: {total_tokens}, total tokens under limit: {budget.context_window}, "
                           f"returning full diff.")
-        full_diff = "\n".join(patches_extended)
+        full_diff = _with_delta_header("\n".join(patches_extended), delta_header)
         full_diff_is_usable = True
         if filtered_files:
             full_diff_with_metadata, _, included_section = _append_metadata_section(
@@ -352,7 +553,7 @@ def get_pr_diff(git_provider: GitProvider, token_handler: TokenHandler,
 
     # Insert additional information about added, modified, and deleted files if there is enough space
     max_tokens = token_handler.prompt_tokens + hard_token_budget
-    final_diff = "\n".join(patches_compressed)
+    final_diff = _with_delta_header("\n".join(patches_compressed), delta_header)
     curr_token = token_handler.prompt_tokens + token_handler.count_tokens(final_diff)
     delta_tokens = 10
     added_list_str = modified_list_str = deleted_list_str = ""
@@ -431,6 +632,8 @@ def get_pr_diff_multiple_patchs(git_provider: GitProvider, token_handler: TokenH
     )
     token_handler = budget.token_handler
     diff_files = git_provider.get_diff_files()
+    diff_files, delta_scope = scope_diff_files_for_delta(diff_files, git_provider)
+    delta_header = _delta_preamble(delta_scope)
 
     # get pr languages
     pr_languages = sort_files_by_main_languages(git_provider.get_languages(), diff_files)
@@ -455,6 +658,14 @@ def get_pr_diff_multiple_patchs(git_provider: GitProvider, token_handler: TokenH
             add_line_numbers_to_hunks,
             large_pr_handling=True,
         )
+
+    if delta_header:
+        # Each chunk is an independent model call, so every one needs the delta context.
+        # Chunk elements are lists of patch strings in this legacy path.
+        patches_compressed_list = [
+            [delta_header, *chunk] if isinstance(chunk, list) else _with_delta_header(chunk, delta_header)
+            for chunk in patches_compressed_list
+        ]
 
     return (
         patches_compressed_list, total_tokens_list, deleted_files_list,
@@ -1129,17 +1340,33 @@ def get_pr_multi_diffs(git_provider: GitProvider,
             return replace(result, chunks=chunks)
         return (chunks, remaining) if return_remaining_files else chunks
 
+    # The delta header is resolved lazily at return time so it reflects the
+    # effective scope: the prepared-diff reuse path inherits the filtering
+    # get_pr_diff already applied to the same request context, and the fresh
+    # path below filters its own diff_files before packing.
+    def with_delta_header(result):
+        header = _delta_preamble(_resolve_delta_scope(git_provider))
+        if not header:
+            return result
+        if return_coverage:
+            return replace(result, chunks=[_with_delta_header(c, header) for c in result.chunks])
+        if return_remaining_files:
+            chunks, remaining = result
+            return [_with_delta_header(c, header) for c in chunks], remaining
+        return [_with_delta_header(c, header) for c in result]
+
     if can_reuse_prepared:
-        return include_filtered_files(_get_pr_multi_diffs_from_prepared(
+        return with_delta_header(include_filtered_files(_get_pr_multi_diffs_from_prepared(
             prepared_diff,
             token_handler,
             max_calls,
             return_remaining_files,
             soft_token_budget,
             return_coverage=return_coverage,
-        ))
+        )))
 
     diff_files = git_provider.get_diff_files()
+    diff_files, _delta_scope = scope_diff_files_for_delta(diff_files, git_provider)
 
     # Sort files by main language
     pr_languages = sort_files_by_main_languages(git_provider.get_languages(), diff_files)
@@ -1166,7 +1393,7 @@ def get_pr_multi_diffs(git_provider: GitProvider,
             result = PackedPRDiffs(full_diff_list, [], [])
         else:
             result = (full_diff_list, []) if return_remaining_files else full_diff_list
-        return include_filtered_files(result)
+        return with_delta_header(include_filtered_files(result))
 
     # Release the discarded full diff before constructing chunked patches.
     del patches_extended
@@ -1229,14 +1456,14 @@ def get_pr_multi_diffs(git_provider: GitProvider,
             'edit_type': file.edit_type,
         }
 
-    return include_filtered_files(_pack_pr_multi_diffs(
+    return with_delta_header(include_filtered_files(_pack_pr_multi_diffs(
         file_dict,
         token_handler,
         max_calls,
         return_remaining_files,
         soft_token_budget,
         return_coverage=return_coverage,
-    ))
+    )))
 
 
 def add_ai_metadata_to_diff_files(git_provider, pr_description_files):

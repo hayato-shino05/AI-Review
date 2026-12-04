@@ -46,6 +46,7 @@ BASE_DIR = Path(__file__).resolve().parent
 REPO_ROOT = BASE_DIR.parent
 DEFAULT_CORPUS_PATH = BASE_DIR / "corpus" / "review_cases.json"
 HISTORY_DIR = BASE_DIR / "history"
+BASELINE_PATH = BASE_DIR / "baseline.json"
 PR_AGENT_CLI = REPO_ROOT / "pr_agent" / "cli.py"
 
 # Một case = 1 lần review thật (1+ LLM call). Timeout đủ rộng cho fallback chain
@@ -57,6 +58,18 @@ CASE_TIMEOUT_SECONDS = int(os.environ.get("EVAL_CASE_TIMEOUT_SECONDS", "480"))
 RECALL_THRESHOLD = 0.90
 FP_THRESHOLD = 0
 SCORE_THRESHOLD = 3.8
+
+# --- Baseline regression gate (--check-baseline / --update-baseline) ---
+# metric -> (direction, default tolerance). "min" metrics must not drop below
+# baseline - tolerance; "max" metrics must not rise above baseline + tolerance.
+# Values/tolerances live in baseline.json["metrics"]; tolerances there override
+# these defaults. Metrics absent or None in a run (e.g. --no-llm) are skipped.
+GATE_METRICS = {
+    "recall_rate": ("min", 0.05),          # P1 recall; drop > 0.05 fails
+    "average_judge_score": ("min", 0.30),  # mean judge overall; drop > 0.3 fails
+    "false_positives": ("max", 0),         # clean-case false alarms; any increase fails
+    "total_p1": ("min", 0),                # corpus P1 coverage must not shrink
+}
 
 # Loguru ghi log ra stdout cùng stdout review; strip ANSI + dòng log
 # "YYYY-MM-DD HH:MM:SS.mmm | LEVEL | module:func:line - msg" để còn markdown.
@@ -411,6 +424,82 @@ def run_all(
     return summary
 
 
+def _load_baseline() -> dict | None:
+    """Đọc baseline.json; trả về section "metrics" hoặc None nếu thiếu/hỏng."""
+    try:
+        data = json.loads(BASELINE_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    metrics = data.get("metrics")
+    return metrics if isinstance(metrics, dict) else None
+
+
+def _check_baseline(summary: dict) -> list[str]:
+    """So sánh summary của run vừa xong với baseline.json["metrics"].
+
+    Trả về list mô tả regression (rỗng = pass). Exit-code quyết định ở main().
+    """
+    baseline = _load_baseline()
+    if baseline is None:
+        return ["baseline.json thiếu section 'metrics' — chạy --update-baseline để tạo"]
+
+    values = baseline.get("values") or {}
+    overrides = baseline.get("tolerances") or {}
+    failures = []
+    for name, (direction, default_tol) in GATE_METRICS.items():
+        base_val = values.get(name)
+        cur_val = summary.get(name)
+        if base_val is None or cur_val is None:
+            continue
+        try:
+            tol = float(overrides.get(name, default_tol))
+        except (TypeError, ValueError):
+            tol = default_tol
+        base_f, cur_f = float(base_val), float(cur_val)
+        if direction == "max":
+            if cur_f > base_f + tol:
+                failures.append(
+                    f"{name}: {cur_f} > baseline {base_f} + tolerance {tol}"
+                )
+        elif cur_f < base_f - tol:
+            failures.append(
+                f"{name}: {cur_f} < baseline {base_f} - tolerance {tol}"
+            )
+    return failures
+
+
+def _update_baseline(summary: dict) -> None:
+    """Ghi đè baseline.json["metrics"] từ summary của run mới nhất.
+
+    Giữ nguyên các section khác của baseline.json (spec hashes cho Node engine).
+    """
+    try:
+        data = json.loads(BASELINE_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    values = {}
+    for name in GATE_METRICS:
+        val = summary.get(name)
+        if val is not None:
+            values[name] = val
+    if not values:
+        raise RuntimeError("run summary không có metric nào để ghi baseline (no-llm?)")
+    metrics = data.get("metrics") if isinstance(data.get("metrics"), dict) else {}
+    metrics["updatedAt"] = summary.get("run_at") or datetime.now(timezone.utc).isoformat()
+    metrics["source"] = "latest runner.py run"
+    metrics["values"] = values
+    metrics.setdefault(
+        "tolerances",
+        {name: tol for name, (_dir, tol) in GATE_METRICS.items()},
+    )
+    data["metrics"] = metrics
+    BASELINE_PATH.write_text(
+        json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Chạy Daily Eval AI-Review")
     parser.add_argument("--dry-run", action="store_true", help="Chạy không tạo issue GitHub")
@@ -426,13 +515,46 @@ def main() -> None:
         help="Chỉ chạy case theo id (có thể lặp lại), ví dụ: --case PY-TIMEOUT-01",
     )
     parser.add_argument(
+        "--check-baseline",
+        action="store_true",
+        help="Sau khi chạy, so metrics với evals/baseline.json; exit 1 nếu regress quá tolerance",
+    )
+    parser.add_argument(
+        "--update-baseline",
+        action="store_true",
+        help="Ghi đè baseline.json[\"metrics\"] từ run vừa xong (cho intentional upgrade)",
+    )
+    parser.add_argument(
         "--corpus",
         type=Path,
         default=DEFAULT_CORPUS_PATH,
         help="Đường dẫn file corpus JSON (mặc định evals/corpus/review_cases.json)",
     )
     args = parser.parse_args()
-    run_all(dry_run=args.dry_run, no_llm=args.no_llm, only_cases=args.cases, corpus_path=args.corpus)
+    summary = run_all(
+        dry_run=args.dry_run, no_llm=args.no_llm, only_cases=args.cases, corpus_path=args.corpus
+    )
+
+    gate_failures: list[str] = []
+    if args.check_baseline:
+        gate_failures = _check_baseline(summary)
+        if gate_failures:
+            print("[eval-gate] BASELINE REGRESSION:", file=sys.stderr)
+            for f in gate_failures:
+                print(f"  - {f}", file=sys.stderr)
+        else:
+            print("[eval-gate] baseline OK", file=sys.stderr)
+
+    if args.update_baseline:
+        try:
+            _update_baseline(summary)
+            print(f"[eval-gate] baseline.json updated từ run {summary.get('run_at')}", file=sys.stderr)
+        except RuntimeError as exc:
+            print(f"[eval-gate] --update-baseline failed: {exc}", file=sys.stderr)
+            gate_failures.append(str(exc))
+
+    if gate_failures:
+        sys.exit(1)
 
 
 if __name__ == "__main__":

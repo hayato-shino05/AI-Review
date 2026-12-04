@@ -663,6 +663,29 @@ class GithubProvider(GitProvider):
         head_sha = getattr(head, "sha", None)
         return head_sha if isinstance(head_sha, str) else ""
 
+    def get_files_changed_since(self, since_sha: str) -> set[str]:
+        """Return the file names changed between ``since_sha`` and the PR head.
+
+        Backs delta review: the caller scopes the review diff to this set
+        instead of the whole PR diff. Renames contribute both the new and the
+        previous filename so either side of the move stays in scope. Any API
+        failure propagates — callers must treat it as "no delta" and fall back
+        to the full diff.
+        """
+        head_sha = self.get_pr_head_sha()
+        if not since_sha or not head_sha:
+            raise ValueError("delta review requires both a base and a head SHA")
+        compare = self._get_repo().compare(since_sha, head_sha)
+        names = set()
+        for changed_file in compare.files:
+            filename = getattr(changed_file, "filename", None)
+            if filename:
+                names.add(filename)
+            previous = getattr(changed_file, "previous_filename", None)
+            if previous:
+                names.add(previous)
+        return names
+
     def get_comment_url(self, comment) -> str:
         return comment.html_url
 

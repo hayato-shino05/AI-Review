@@ -1,0 +1,78 @@
+# AI-Review Eval Harness
+
+Proof mechanism for the review pipeline (see PLAN.md "proof-gated" rule).
+Two complementary harnesses live here:
+
+- `runner.py` — **real-pipeline eval**: runs each corpus case through the actual
+  production review path (`pr_agent/cli.py review` via the plain-diff provider,
+  real prompt assembly, token budget, LLM call through the 9Router gateway) and
+  scores the output with an LLM judge (`judge.py`). Writes one JSON summary per
+  run to `history/eval-<timestamp>.json`.
+- `case_runner.py` + `harness_eval.js` + `specs/` — **spec/case engine**: runs
+  named specs whose assertions are judged by the local gateway; artifacts land
+  in `runs/<timestamp>/` (`summary.json`, `metrics.json`, `gate.json`).
+
+## runner.py modes
+
+| Flags | Behavior |
+| --- | --- |
+| *(none)* | Full real-pipeline run; prints summary JSON; non-zero violations create a GitHub issue via `alert.py`. |
+| `--dry-run` | Same, but never creates the GitHub issue. |
+| `--no-llm` | Validates corpus diffs against the real unidiff parser only — zero LLM calls, no history write. |
+| `--case ID` | Run a subset of cases (repeatable). |
+| `--corpus PATH` | Alternate corpus JSON (default `corpus/review_cases.json`; hard corpus is `corpus/review_cases_hard.json`). |
+| `--check-baseline` | After the run, compare summary metrics vs `baseline.json["metrics"]`; exit 1 on regression. |
+| `--update-baseline` | Rewrite `baseline.json["metrics"]` from the run just completed (intentional upgrades). |
+
+Requires the 9Router gateway reachable at `127.0.0.1:20128` (see `judge.py`)
+for real-pipeline and judge calls. Per-case timeout: `EVAL_CASE_TIMEOUT_SECONDS`
+(default 480s).
+
+## baseline.json — regression gate
+
+`baseline.json` has two independent sections:
+
+- `suites` / `specs` / `cases` — spec-hash snapshot consumed by the external
+  Node eval engine (`--diff` gate); **do not hand-edit**, regenerate via that
+  engine.
+- `metrics` — the regression baseline for `runner.py --check-baseline`.
+
+`metrics.values` is seeded from the best/latest passing real-pipeline history
+run. Currently gated metrics and tolerances:
+
+| Metric | Direction | Tolerance | Meaning |
+| --- | --- | --- | --- |
+| `recall_rate` | min | 0.05 | P1 recall must not drop > 0.05 |
+| `average_judge_score` | min | 0.30 | mean judge `overall` must not drop > 0.3 |
+| `false_positives` | max | 0 | any increase in clean-case false alarms fails |
+| `total_p1` | min | 0 | P1 corpus coverage must not shrink |
+
+A run **fails the gate** (exit 1) when any metric regresses beyond its
+tolerance. `tolerances` in `baseline.json` override the runner defaults
+(`GATE_METRICS` in `runner.py`). Metrics that are `None` in a run (e.g.
+`--no-llm`) are skipped.
+
+### Updating the baseline
+
+Only after an intentional, reviewed quality change:
+
+```sh
+python evals/runner.py --dry-run --update-baseline
+```
+
+This rewrites `metrics.values`/`updatedAt` from the latest run and preserves
+everything else in the file. Commit the updated `baseline.json` with the change
+that justified it.
+
+## CI
+
+`.github/workflows/eval.yml` runs on the self-hosted `ai-review` runner:
+
+- **Nightly** (`17 2 * * *` UTC): real-pipeline run with `--check-baseline`.
+  A regression fails the workflow; history is uploaded as an artifact either way.
+- **Manual** (`workflow_dispatch`): `mode` input = `real-pipeline` (gated, same
+  as nightly) or `no-llm` (parser-only smoke, no external calls).
+
+Note: `runner.py` exit code reflects only the baseline gate. The absolute
+thresholds (`RECALL_THRESHOLD`/`FP_THRESHOLD`/`SCORE_THRESHOLD` → `violations`)
+still drive the GitHub-issue alert path and are suppressed under `--dry-run`.

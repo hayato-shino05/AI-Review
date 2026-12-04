@@ -21,14 +21,17 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import tempfile
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Iterator
 
+from pr_agent.algo.inline_comment_dedup import key_issue_fingerprint
 from pr_agent.algo.repo_memory import repo_memory_root
 from pr_agent.algo.severity import classify_issue_severity
+from pr_agent.algo.utils import _as_line
 from pr_agent.log import get_logger
 
 RUNS_FILENAME = "review_runs.jsonl"
@@ -44,6 +47,16 @@ FAILURE_ALERT_INTERVAL_S = 6 * 3600
 # commands (ask/describe/config/...) still get a run record but must not
 # trigger a "review keeps failing" notice.
 REVIEW_ACTIONS = frozenset({"review", "review_pr", "auto_review", "answer"})
+
+# Bounds for the per-run findings payload: enough for a detail view to show
+# WHAT was flagged without letting one JSONL line grow unbounded.
+MAX_FINDING_ITEMS = 20
+MAX_FINDING_TITLE_CHARS = 140
+MAX_RUN_LINE_BYTES = 32 * 1024
+_MAX_TEXT_FIELD_CHARS = 200
+
+_WS_RE = re.compile(r"\s+")
+_BOLD_LINE_RE = re.compile(r"^\*\*(?P<title>[^*\n]+)\*\*\s*$")
 
 _lock = threading.Lock()
 
@@ -78,6 +91,107 @@ def parse_repo_pr(pr_url: str) -> tuple[str, int | None]:
         return repo, None
 
 
+def _issue_header_content(issue: dict) -> tuple[str, str]:
+    """Pull (header, content) out of a structured issue or state finding.
+
+    Structured ``key_issues_to_review`` entries carry ``issue_header`` /
+    ``issue_content``; persisted finding-state records carry ``body`` (which
+    embeds the ``**Header**`` lead) instead.
+    """
+    header = str(
+        issue.get("issue_header")
+        or issue.get("header")
+        or issue.get("title")
+        or ""
+    )
+    content = str(
+        issue.get("issue_content")
+        or issue.get("body")
+        or issue.get("description")
+        or issue.get("content")
+        or ""
+    )
+    return header, content
+
+
+def _issue_path(issue: dict) -> str:
+    return str(issue.get("relevant_file") or issue.get("path") or "").strip()
+
+
+def _issue_start_line(issue: dict) -> int | None:
+    return _as_line(
+        issue.get("start_line")
+        or issue.get("line_start")
+        or issue.get("relevant_lines_start")
+    )
+
+
+def _finding_title(header: str, content: str) -> str:
+    """Display title: the explicit header, else the body's bold lead line."""
+    title = header.strip()
+    if not title:
+        for line in content.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            match = _BOLD_LINE_RE.match(line)
+            title = match.group("title") if match else line.lstrip("#").strip()
+            break
+    title = _WS_RE.sub(" ", title).strip(" *_#`")
+    return title[:MAX_FINDING_TITLE_CHARS]
+
+
+def _finding_id(issue: dict, header: str, content: str, path: str) -> str:
+    """Stable id matching review_finding_state when one is already persisted."""
+    existing = str(issue.get("finding_id") or "").strip()
+    if existing:
+        return existing
+    if not path:
+        return ""
+    # Rebuild the ``**Header**\n\ncontent`` body pr_reviewer persists so the
+    # fingerprint agrees with the lifecycle state's id for the same finding.
+    body = f"**{header}**\n\n{content}" if header else content
+    return str(key_issue_fingerprint(path, _WS_RE.sub(" ", body).lower()))
+
+
+def summarize_finding_details(
+    issues: Iterable[Any] | None,
+    max_items: int = MAX_FINDING_ITEMS,
+) -> list[dict]:
+    """Compact per-finding payload for the run record (severity/file/line/title/id).
+
+    Same issue sources as :func:`summarize_findings`; capped at ``max_items``
+    and title-truncated so a run line stays small. Best-effort: malformed
+    entries are skipped, never raised.
+    """
+    details: list[dict] = []
+    for issue in issues or []:
+        if len(details) >= max_items:
+            break
+        if not isinstance(issue, dict):
+            continue
+        try:
+            header, content = _issue_header_content(issue)
+            if not header and not content:
+                continue
+            path = _issue_path(issue)
+            try:
+                severity = classify_issue_severity(header, content).p_code
+            except Exception:
+                severity = "P2"
+            item = {
+                "severity": severity,
+                "file": path,
+                "line": _issue_start_line(issue),
+                "title": _finding_title(header, content),
+                "finding_id": _finding_id(issue, header, content, path),
+            }
+            details.append({k: v for k, v in item.items() if v not in (None, "")})
+        except Exception:
+            continue
+    return details
+
+
 def summarize_findings(issues: Iterable[Any] | None) -> dict[str, int]:
     """Count findings and bucket them by classified severity (P0-P3)."""
     counts = {
@@ -90,19 +204,7 @@ def summarize_findings(issues: Iterable[Any] | None) -> dict[str, int]:
     for issue in issues or []:
         if not isinstance(issue, dict):
             continue
-        header = str(
-            issue.get("issue_header")
-            or issue.get("header")
-            or issue.get("title")
-            or ""
-        )
-        content = str(
-            issue.get("issue_content")
-            or issue.get("body")
-            or issue.get("description")
-            or issue.get("content")
-            or ""
-        )
+        header, content = _issue_header_content(issue)
         if not header and not content:
             continue
         counts["findings_count"] += 1
@@ -288,6 +390,37 @@ def mark_alert_posted(repo: str, pr, path: Path | None = None) -> None:
     _save_alerts(state, path)
 
 
+def _coerce_finding_details(finding_details: Any) -> list[dict]:
+    """Keep only well-formed detail dicts, capped at MAX_FINDING_ITEMS."""
+    if not isinstance(finding_details, list):
+        return []
+    return [
+        item for item in finding_details[:MAX_FINDING_ITEMS]
+        if isinstance(item, dict)
+    ]
+
+
+def _record_line_size(record: dict) -> int:
+    return len(json.dumps(record, ensure_ascii=False).encode("utf-8"))
+
+
+def _bound_record_size(record: dict) -> None:
+    """Shedding order: findings tail first, then long text fields.
+
+    The JSONL line must stay under MAX_RUN_LINE_BYTES so a single pathological
+    finding set cannot bloat the file the dashboard tails.
+    """
+    findings = record.get("findings")
+    while isinstance(findings, list) and findings and _record_line_size(record) > MAX_RUN_LINE_BYTES:
+        findings.pop()
+    for key in ("model", "head_sha", "repo", "command", "level", "trigger"):
+        if _record_line_size(record) <= MAX_RUN_LINE_BYTES:
+            break
+        record[key] = str(record.get(key) or "")[:_MAX_TEXT_FIELD_CHARS]
+    if _record_line_size(record) > MAX_RUN_LINE_BYTES and isinstance(record.get("pr"), str):
+        record["pr"] = record["pr"][:_MAX_TEXT_FIELD_CHARS]
+
+
 def record_review_run(
     repo: str,
     pr,
@@ -297,6 +430,7 @@ def record_review_run(
     trigger: str = "command",
     outcome: str,
     findings: dict | None = None,
+    finding_details: list | None = None,
     duration_s: float = 0.0,
     model: str = "",
     error: str | None = None,
@@ -306,8 +440,10 @@ def record_review_run(
     """Append one run record and update the failure streak; never raises.
 
     ``findings`` is the dict returned by :func:`summarize_findings` (missing
-    keys default to zero). ``path`` overrides the runs file location (tests).
-    Returns the recorded dict, or None when the write failed.
+    keys default to zero). ``finding_details`` is the compact list returned by
+    :func:`summarize_finding_details`, stored under ``findings``; pass an empty
+    list or None for non-review commands. ``path`` overrides the runs file
+    location (tests). Returns the recorded dict, or None when the write failed.
     """
     try:
         findings = findings or {}
@@ -328,7 +464,9 @@ def record_review_run(
             "model": model or "",
             "error": (error or None) and str(error)[:200] or None,
             "head_sha": head_sha or "",
+            "findings": _coerce_finding_details(finding_details),
         }
+        _bound_record_size(record)
         target = path or runs_path()
         with _lock:
             _append_run_line(target, record)

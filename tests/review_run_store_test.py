@@ -130,6 +130,120 @@ def test_summarize_findings_counts_severity(memory_dir):
     assert counts["p3_count"] == 1
 
 
+# --- findings detail payload -------------------------------------------------
+
+
+def test_finding_details_serialized_and_round_tripped(memory_dir):
+    issues = [
+        {"issue_header": "[P1] race condition in cache",
+         "issue_content": "two writers can interleave",
+         "relevant_file": "src/cache.py", "start_line": 42, "end_line": 45},
+        {"issue_header": "style nit", "issue_content": "typo in comment",
+         "relevant_file": "src/ui.py", "start_line": 7},
+    ]
+    details = rrs.summarize_finding_details(issues)
+    assert len(details) == 2
+    first = details[0]
+    assert first["severity"] == "P1"
+    assert first["file"] == "src/cache.py"
+    assert first["line"] == 42
+    assert first["title"] == "[P1] race condition in cache"
+    assert first["finding_id"]
+
+    rrs.record_review_run(
+        "o/r", 3, command="review", outcome="success",
+        findings=rrs.summarize_findings(issues),
+        finding_details=details,
+    )
+    run = _records(memory_dir)[0]
+    assert run["findings"] == details
+    assert run["findings_count"] == 2
+
+
+def test_finding_details_state_finding_shape(memory_dir):
+    # Persisted finding-state records carry body/path/line_start/finding_id.
+    issues = [{
+        "finding_id": "abc123def456",
+        "path": "src/auth.py",
+        "body": "**[P0] data loss on truncate**\n\ndrops the users table",
+        "line_start": 10, "line_end": 12,
+    }]
+    details = rrs.summarize_finding_details(issues)
+    assert details == [{
+        "severity": "P0",
+        "file": "src/auth.py",
+        "line": 10,
+        "title": "[P0] data loss on truncate",
+        "finding_id": "abc123def456",
+    }]
+
+
+def test_finding_details_capped_and_tolerates_malformed():
+    issues = [
+        {"issue_header": f"[P2] issue {i}", "issue_content": "body",
+         "relevant_file": f"f{i}.py"}
+        for i in range(30)
+    ]
+    issues += ["not-a-dict", {"unrelated": "x"}, None]
+    details = rrs.summarize_finding_details(issues)
+    assert len(details) == rrs.MAX_FINDING_ITEMS == 20
+    assert details[0]["title"] == "[P2] issue 0"
+    # Titles are truncated to the documented bound.
+    long_issue = [{"issue_header": "x" * 500, "issue_content": "y",
+                   "relevant_file": "big.py"}]
+    assert len(rrs.summarize_finding_details(long_issue)[0]["title"]) <= 140
+
+
+def test_record_finding_details_coerced_and_capped(memory_dir, monkeypatch):
+    monkeypatch.setattr(rrs, "MAX_FINDING_ITEMS", 3)
+    details = ([{"severity": "P2", "title": "t0"}, "junk"]
+               + [{"severity": "P2", "title": f"t{i}"} for i in range(1, 10)])
+    record = rrs.record_review_run(
+        "o/r", 1, command="review", outcome="success", finding_details=details,
+    )
+    # The cap slices before filtering, so the in-cap "junk" entry is dropped
+    # and only the two well-formed dicts survive.
+    assert [f["title"] for f in record["findings"]] == ["t0", "t1"]
+    run = _records(memory_dir)[0]
+    assert [f["title"] for f in run["findings"]] == ["t0", "t1"]
+
+
+def test_non_review_run_has_empty_findings(memory_dir):
+    rrs.record_review_run("o/r", 5, command="ask", outcome="success")
+    run = _records(memory_dir)[0]
+    assert run["findings"] == []
+    assert run["findings_count"] == 0
+
+
+def test_run_line_size_bound_sheds_findings(memory_dir, monkeypatch):
+    monkeypatch.setattr(rrs, "MAX_RUN_LINE_BYTES", 2048)
+    big = [{"severity": "P1", "file": "f.py", "line": 1,
+            "title": "t" * 500, "finding_id": "x" * 100} for _ in range(20)]
+    record = rrs.record_review_run(
+        "o/r", 1, command="review", outcome="success", finding_details=big,
+    )
+    assert record is not None
+    assert rrs._record_line_size(record) <= 2048
+    run = _records(memory_dir)[0]
+    raw = (memory_dir / rrs.RUNS_FILENAME).read_text(encoding="utf-8").strip()
+    assert len(raw.encode("utf-8")) <= 2048
+    # Some findings may survive; the record itself is never dropped.
+    assert isinstance(run["findings"], list)
+
+
+def test_run_line_size_bound_with_empty_findings(memory_dir, monkeypatch):
+    monkeypatch.setattr(rrs, "MAX_RUN_LINE_BYTES", 1024)
+    record = rrs.record_review_run(
+        "o/r", 1, command="review", outcome="success",
+        model="m" * 5000, head_sha="s" * 5000,
+    )
+    assert record is not None
+    assert rrs._record_line_size(record) <= 1024
+    run = _records(memory_dir)[0]
+    assert len(run["model"]) <= 200
+    assert len(run["head_sha"]) <= 200
+
+
 # --- P0-6 alert state -------------------------------------------------------
 
 

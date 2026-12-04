@@ -1,5 +1,22 @@
 {
   "savedAt": "2026-11-30T16:31:48.935Z",
+  "metrics": {
+    "updatedAt": "2026-12-04T09:11:18.132346+00:00",
+    "source": "evals/history/eval-20261204-091118.json",
+    "note": "Gate baseline for `evals/runner.py --check-baseline`. Seeded from the latest passing real-pipeline history run. `tolerances` may override the runner defaults; a metric regresses when recall_rate/average_judge_score/total_p1 drop below baseline - tolerance, or false_positives rises above baseline + tolerance.",
+    "values": {
+      "recall_rate": 1.0,
+      "false_positives": 0,
+      "average_judge_score": 4.9,
+      "total_p1": 3
+    },
+    "tolerances": {
+      "recall_rate": 0.05,
+      "false_positives": 0,
+      "average_judge_score": 0.3,
+      "total_p1": 0
+    }
+  },
   "suites": {
     "ai-review-structure": {
       "passed": 8,

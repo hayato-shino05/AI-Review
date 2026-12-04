@@ -20,7 +20,7 @@ from starlette_context.middleware import RawContextMiddleware
 
 from pr_agent.agent.pr_agent import PRAgent, prepare_command
 from pr_agent.agent.request_policy import RequestOutcome
-from pr_agent.algo import review_run_store
+from pr_agent.algo import pr_processing, review_run_store
 from pr_agent.algo.run_details import command_failed, init_run_details
 from pr_agent.algo.setting_utils import normalize_setting_list
 from pr_agent.config_loader import get_settings, global_settings
@@ -383,6 +383,10 @@ async def handle_comments_on_pr(body: dict[str, Any],
                 # aggregate notice (3+ consecutive review failures) earns a
                 # comment here, so manual retriggers cannot spam the thread.
                 _route_failure_notice(api_url, provider, None)
+            elif succeeded and _is_review_publish_command(comment_body):
+                # Manual /review publishes advance the delta watermark too, so a
+                # later synchronize only diffs commits pushed after this head.
+                _record_reviewed_head_sha(api_url, provider)
             return succeeded
         else:
             get_logger().info(f"User {sender=} is not eligible to process comment on PR {api_url=}")
@@ -731,6 +735,72 @@ def _repo_pr_from_api_url(api_url: str) -> tuple[str, int | None]:
     return match.group(1), int(match.group(2))
 
 
+# Commands that publish a code review (and therefore advance the delta-review
+# watermark). "answer" reuses PRReviewer but does not re-review the diff, so it
+# must not mark the head as reviewed.
+_REVIEW_PUBLISH_ACTIONS = frozenset({"review", "review_pr", "auto_review"})
+
+
+def _command_action(command) -> str:
+    """First token of a command (list argv or text), normalized like ``/review``."""
+    tokens = command if isinstance(command, list) else str(command).split()
+    if not tokens:
+        return ""
+    return str(tokens[0]).lstrip("/").lower()
+
+
+def _is_review_publish_command(command) -> bool:
+    return _command_action(command) in _REVIEW_PUBLISH_ACTIONS
+
+
+def _record_reviewed_head_sha(api_url: str, provider=None) -> None:
+    """Persist the PR head SHA after a review publishes (delta watermark).
+
+    Called only on the success path; every failure is swallowed because the
+    watermark is an optimization and must never affect a published review.
+    """
+    try:
+        repo, pr = _repo_pr_from_api_url(api_url)
+        if not repo or pr is None:
+            return
+        if provider is None:
+            provider = get_git_provider_with_context(pr_url=api_url)
+        head_getter = getattr(provider, "get_pr_head_sha", None)
+        head_sha = head_getter() if callable(head_getter) else ""
+        if not head_sha:
+            return
+        pr_processing.record_reviewed_head(repo, pr, head_sha)
+    except Exception as e:
+        get_logger().warning(
+            f"Failed to record reviewed head SHA for {api_url=}: {type(e).__name__}: {e}")
+
+
+def _delta_review_base_sha(api_url: str, provider) -> str:
+    """Last reviewed head SHA to delta-scope a push retrigger against, or "".
+
+    Returns "" — meaning "review the full diff" — when the feature flag is
+    off, no watermark exists, the head is unresolvable, or the stored SHA is
+    already the current head.
+    """
+    try:
+        if not get_settings().get("github_app.delta_review_enabled", False):
+            return ""
+        repo, pr = _repo_pr_from_api_url(api_url)
+        if not repo or pr is None:
+            return ""
+        since_sha = pr_processing.get_last_reviewed_head(repo, pr)
+        if not since_sha:
+            return ""
+        head_getter = getattr(provider, "get_pr_head_sha", None)
+        head_sha = head_getter() if callable(head_getter) else ""
+        if not head_sha or head_sha == since_sha:
+            return ""
+        return since_sha
+    except Exception as e:
+        get_logger().warning(f"Delta review base lookup failed for {api_url=}: {type(e).__name__}: {e}")
+        return ""
+
+
 def _route_failure_notice(api_url: str, provider, regular_body: str | None,
                           repo: str = "", pr: int | None = None) -> bool:
     """Publish a review-failure notice, throttling repeats across failures.
@@ -869,10 +939,15 @@ async def _perform_auto_commands_github(commands_conf: str, agent: PRAgent, body
         command_provider = None
     succeeded = True
     unreported_failures = []
+    # Delta review (opt-in): on a push retrigger, scope /review to files changed
+    # since the last published review's head SHA. "" keeps the full-diff path.
+    delta_base_sha = (_delta_review_base_sha(api_url, command_provider)
+                      if commands_conf == "push_commands" else "")
     try:
         for command in commands:
             check_run = None
             command_succeeded = True
+            is_review_publish = _is_review_publish_command(command)
             try:
                 reset_diff_cache = getattr(command_provider, "reset_diff_cache_for_command", None)
                 if callable(reset_diff_cache):
@@ -885,7 +960,15 @@ async def _perform_auto_commands_github(commands_conf: str, agent: PRAgent, body
                 # Install a fresh collector so `command_failed()` below cannot read a verdict left
                 # behind by the previous command; the tool replaces it with its own on entry.
                 init_run_details()
-                result = await agent.handle_request(api_url, new_command, notify=notify_start)
+                # The delta scope is request- and command-scoped: only review commands
+                # consume it, and it is cleared immediately afterwards so it cannot leak
+                # into a later manual command handled by this process.
+                pr_processing.set_delta_review_since(
+                    delta_base_sha if (delta_base_sha and is_review_publish) else None)
+                try:
+                    result = await agent.handle_request(api_url, new_command, notify=notify_start)
+                finally:
+                    pr_processing.set_delta_review_since(None)
                 if result is RequestOutcome.SKIPPED:
                     return RequestOutcome.SKIPPED
                 if result is False:
@@ -900,6 +983,9 @@ async def _perform_auto_commands_github(commands_conf: str, agent: PRAgent, body
                 command_succeeded = False
                 get_logger().error(f"Failed to perform command {command}: {e}")
             _finish_auto_command_check_run(provider, check_run, command, command_succeeded)
+            if command_succeeded and is_review_publish:
+                # Advance the delta watermark only after the review published.
+                _record_reviewed_head_sha(api_url, command_provider)
             # A command that failed before its check run opened (or while check
             # runs are disabled) leaves no PR-visible signal; collect those so a
             # single failure comment can cover them after the loop.
@@ -997,6 +1083,8 @@ async def retrigger_review(background_tasks: BackgroundTasks, repo: str = "", pr
                     # double-comment the PR.
                     if not command_failed():
                         _publish_retrigger_failure(api_url, repo, pr)
+                elif result is not RequestOutcome.SKIPPED and result:
+                    _record_reviewed_head_sha(api_url)
             except Exception as e:
                 get_logger().error(f"Error in retrigger task: {e}")
                 try:

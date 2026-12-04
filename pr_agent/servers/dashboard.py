@@ -18,7 +18,7 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 router = APIRouter()
@@ -292,15 +292,25 @@ async def settings_view():
     from pr_agent.config_loader import get_settings
 
     s = get_settings(use_context=False)
+    try:
+        from pr_agent import config_utils
+        overrides = config_utils.load_override_file(config_utils.overrides_path())
+    except Exception:
+        overrides = {}
     groups = []
     for section, prefix, keys in _SETTINGS_GROUPS:
         fields = []
+        section_overrides = overrides.get(prefix.lower()) or {}
         for key in keys:
             try:
                 value = s.get(f"{prefix}.{key.upper()}")
             except Exception:
                 value = None
-            fields.append({"key": key, "value": _safe_setting_value(value)})
+            fields.append({
+                "key": key,
+                "value": _safe_setting_value(value),
+                "overridden": key in section_overrides,
+            })
         groups.append({"section": section, "fields": fields})
     return JSONResponse({"groups": groups, "time": time.time()})
 
@@ -593,17 +603,25 @@ async def eval_jobs():
 
 
 # ---------------------------------------------------------------------------
-# Settings write-path (P0-10) — DEFERRED.
+# Settings write-path (P0-10).
 #
-# Dynaconf here is built with ``core_loaders: []`` and a fixed ``settings_files``
-# list consumed by pr_agent/custom_merge_loader.py, plus the env loader. There
-# is no ``.local.toml`` auto-discovery and nothing reads
-# ``repo_memory/dashboard_overrides.toml`` — a TOML written there would never
-# take effect, so persisting overrides would be a lie. Until config_loader
-# gains a real override layer (and the settings_prod/.secrets.toml ordering
-# issue from Todo T3 is resolved), only the schema endpoint is exposed so the
-# frontend can render a proper editor later.
+# ``POST /api/dashboard/settings`` persists whitelisted, non-secret keys to
+# ``repo_memory/dashboard_overrides.toml`` — a last-precedence layer that
+# ``pr_agent.config_loader.apply_dashboard_overrides`` merges into Dynaconf
+# at startup and the endpoint re-applies live via
+# ``config_utils.merge_override_into_settings``. Because each request cycle
+# deep-copies ``global_settings`` into the starlette context, writes take
+# effect for NEW requests immediately; in-flight requests and module-level
+# constants captured at import time (e.g. ``github_app._WEBHOOK_DELIVERY_TTL``)
+# keep their old values until restart.
 # ---------------------------------------------------------------------------
+
+# Whitelist lookup: lowercase key -> (dynaconf prefix, canonical key, section).
+_SETTINGS_KEY_MAP = {
+    key.lower(): (prefix, key)
+    for _label, prefix, keys in _SETTINGS_GROUPS
+    for key in keys
+}
 
 _SETTING_TYPE_NAMES = {
     bool: "boolean",
@@ -646,13 +664,69 @@ def _setting_value_type(v) -> str:
     return "string"
 
 
+_SCALAR_TYPES = (str, int, float, bool)
+
+
+def _coerce_setting_value(key: str, raw, expected_type: str):
+    """Coerce ``raw`` to the schema type of ``key``.
+
+    Returns ``(value, None)`` on success or ``(None, reason)`` on failure.
+    """
+    if expected_type == "boolean":
+        if isinstance(raw, bool):
+            return raw, None
+        if isinstance(raw, str):
+            lowered = raw.strip().lower()
+            if lowered in ("true", "1", "yes", "on"):
+                return True, None
+            if lowered in ("false", "0", "no", "off"):
+                return False, None
+        if isinstance(raw, (int, float)) and raw in (0, 1):
+            return bool(raw), None
+        return None, "expected a boolean"
+    if expected_type == "number":
+        if isinstance(raw, bool):
+            return None, "expected a number"
+        if isinstance(raw, (int, float)):
+            return raw, None
+        if isinstance(raw, str):
+            text = raw.strip()
+            try:
+                return int(text), None
+            except ValueError:
+                pass
+            try:
+                return float(text), None
+            except ValueError:
+                pass
+        return None, "expected a number"
+    if expected_type == "string":
+        if isinstance(raw, str):
+            return raw, None
+        if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+            return str(raw), None
+        return None, "expected a string"
+    if expected_type == "list":
+        if isinstance(raw, (list, tuple)):
+            items = list(raw)
+            if all(isinstance(v, _SCALAR_TYPES) for v in items):
+                return items, None
+            return None, "list items must be scalars"
+        if isinstance(raw, str):
+            return [p.strip() for p in raw.split(",") if p.strip()], None
+        return None, "expected a list"
+    # "unknown"/"object": accept JSON scalars and flat scalar lists as-is.
+    if isinstance(raw, _SCALAR_TYPES):
+        return raw, None
+    if (isinstance(raw, list)
+            and all(isinstance(v, _SCALAR_TYPES) for v in raw)):
+        return raw, None
+    return None, f"type '{expected_type}' is not writable"
+
+
 @router.get("/api/dashboard/settings/schema")
 async def settings_schema():
-    """Expose the writable-key whitelist with types/hints for a future editor.
-
-    ``POST /api/dashboard/settings`` is intentionally absent: see the comment
-    block above — no override file is currently read by Dynaconf.
-    """
+    """Expose the writable-key whitelist with types/hints for the editor."""
     values = {}
     try:
         from pr_agent.config_loader import get_settings
@@ -672,15 +746,102 @@ async def settings_schema():
             "key": key,
             "type": _setting_value_type(values.get(key)),
             "hint": _SETTING_HINTS.get(key, ""),
+            "writable": True,
         } for key in keys]
         groups.append({"section": section, "fields": fields})
     return JSONResponse({
         "groups": groups,
-        "writable": False,
-        "write_deferred_reason": (
-            "Dynaconf loads only the fixed settings_files list plus env vars; "
-            "no local override file is read, so a persisted write would not "
-            "take effect. POST /api/dashboard/settings is deferred until "
-            "config_loader supports a real override layer."),
+        "writable": True,
+        "override_file": "repo_memory/dashboard_overrides.toml",
+        "time": time.time(),
+    })
+
+
+@router.post("/api/dashboard/settings")
+async def settings_write(request: Request):
+    """Persist whitelisted settings to dashboard_overrides.toml and apply live.
+
+    Accepts ``{"key": value, ...}`` or ``{"settings": {"key": value, ...}}``.
+    Only keys in ``_SETTINGS_GROUPS`` are writable; secret-shaped names are
+    rejected even if they somehow appear in the whitelist (defense in depth —
+    ``config_utils.is_secret_field_name`` is the same check the loader merge
+    applies). Writes are atomic with 0600 permissions.
+    """
+    from pr_agent import config_utils
+    from pr_agent.config_loader import get_settings
+
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "request body must be valid JSON"},
+                            status_code=400)
+    if not isinstance(body, dict):
+        return JSONResponse({"error": "request body must be a JSON object"},
+                            status_code=400)
+
+    if "settings" in body:
+        if not isinstance(body["settings"], dict):
+            return JSONResponse({"error": "'settings' must be an object"},
+                                status_code=400)
+        payload = body["settings"]
+    else:
+        payload = body
+    if not payload:
+        return JSONResponse({"error": "no settings supplied"}, status_code=400)
+
+    s = get_settings(use_context=False)
+    unknown, rejected, coerced = [], [], {}
+    for raw_key, raw_value in payload.items():
+        if not isinstance(raw_key, str):
+            unknown.append(str(raw_key))
+            continue
+        entry = _SETTINGS_KEY_MAP.get(raw_key.strip().lower())
+        if entry is None:
+            unknown.append(raw_key)
+            continue
+        prefix, canonical = entry
+        field_name = canonical.lower()
+        if config_utils.is_secret_field_name(field_name):
+            rejected.append(raw_key)
+            continue
+        try:
+            current = s.get(f"{prefix}.{canonical.upper()}")
+        except Exception:
+            current = None
+        expected = _setting_value_type(current)
+        value, reason = _coerce_setting_value(canonical, raw_value, expected)
+        if reason is not None:
+            return JSONResponse(
+                {"error": f"invalid value for '{canonical}': {reason}"},
+                status_code=400)
+        section = prefix.lower()
+        coerced.setdefault(section, {})[field_name] = value
+
+    if unknown or rejected:
+        return JSONResponse({
+            "error": "rejected settings",
+            "unknown_keys": unknown,
+            "secret_keys": rejected,
+        }, status_code=400)
+
+    try:
+        path = config_utils.overrides_path()
+        existing = config_utils.load_override_file(path)
+        for section, fields in coerced.items():
+            existing.setdefault(section, {}).update(fields)
+        written = config_utils.write_override_file(existing, path)
+        # Live-apply to the running config: new request cycles deep-copy
+        # global_settings, so this takes effect without a restart.
+        config_utils.merge_override_into_settings(s, existing)
+    except OSError as e:
+        return JSONResponse({"error": f"failed to persist overrides: {e}"},
+                            status_code=500)
+
+    applied = {k: v for fields in coerced.values() for k, v in fields.items()}
+    return JSONResponse({
+        "applied": applied,
+        "override_file": str(written),
+        "hot_reload": ("applies to new requests immediately; in-flight "
+                       "requests and import-time cached constants need restart"),
         "time": time.time(),
     })

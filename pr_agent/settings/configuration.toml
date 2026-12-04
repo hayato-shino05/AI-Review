@@ -503,6 +503,11 @@ push_trigger_ignore_bot_commits = true
 push_trigger_ignore_merge_commits = true
 push_trigger_pending_tasks_backlog = true
 push_trigger_pending_tasks_ttl = 300
+# Delta/incremental review on synchronize: when repo_memory/delta_state.json has a
+# last-reviewed head SHA for the PR, scope /review to files changed since then
+# instead of the full PR diff. Fail-open: missing state, compare errors, or an
+# empty scoped file set all fall back to a full review. Default off.
+delta_review_enabled = false
 push_commands = [
     "/describe",
     "/review",

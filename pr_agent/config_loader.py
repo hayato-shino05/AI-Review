@@ -158,3 +158,43 @@ def apply_secrets_to_config(secrets: dict):
                 if current_value is None or current_value == "":
                     get_settings().set(f"{section_upper}.{setting_upper}", value)
                     get_logger().debug(f"Set {section}.{setting} from AWS Secrets Manager")
+
+
+def apply_dashboard_overrides(settings_obj=None):
+    """Apply ``repo_memory/dashboard_overrides.toml`` as the last-precedence layer.
+
+    The file is written by ``POST /api/dashboard/settings`` and contains only
+    whitelisted, non-secret keys; ``config_utils.merge_override_into_settings``
+    additionally drops any secret-shaped field name so the file can never
+    override ``.secrets.toml`` values even if hand-edited. Missing or
+    malformed files are tolerated (treated as no overrides). Re-applied live
+    by the dashboard after each write, so changes take effect for new request
+    cycles without a restart.
+    """
+    try:
+        from pr_agent.config_utils import (
+            load_override_file,
+            merge_override_into_settings,
+            overrides_path,
+        )
+        overrides = load_override_file(overrides_path())
+        if not overrides:
+            return
+        target = settings_obj if settings_obj is not None else global_settings
+        rejected = merge_override_into_settings(target, overrides)
+        if rejected:
+            from pr_agent.log import get_logger
+            get_logger().warning(
+                f"dashboard_overrides.toml: rejected secret-shaped keys: {rejected}")
+    except Exception as e:
+        try:
+            from pr_agent.log import get_logger
+            get_logger().warning(f"dashboard overrides not applied: {e}")
+        except Exception:
+            pass
+
+
+# Merge dashboard overrides after every other loader (settings files, env
+# vars, secrets provider) so they win — except for secret-shaped keys,
+# which the merge layer refuses outright.
+apply_dashboard_overrides()
