@@ -203,7 +203,7 @@ inline_key_issues=false # Publish each review finding as an inline comment where
 # webhook server, then injected back into the review prompt as a bounded,
 # explicitly-untrusted TEAM FEEDBACK section so recurring rejected patterns and
 # team quotes can temper future reviews. Capture and injection both fail open.
-learnings_enabled=false
+learnings_enabled=true
 learnings_max_chars=1500 # char budget for the injected TEAM FEEDBACK block; 0 disables injection
 extra_instructions = ""
 num_max_findings = 3

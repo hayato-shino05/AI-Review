@@ -438,9 +438,13 @@ def _start_auto_command_check_run(provider, command) -> str | None:
     if provider is None or name is None:
         return None
     try:
-        provider.start_check_run(name, f"PR-Agent is running {action}")
+        if not provider.start_check_run(name, f"PR-Agent is running {action}"):
+            return None
     except Exception as e:
         get_logger().warning(f"Failed to open the {name} check run: {e}")
+        # Report no check run so the caller does not treat the command as
+        # signalled — a later failure then still gets a visible notice.
+        return None
     return name
 
 
@@ -730,6 +734,24 @@ def _publish_retrigger_failure(api_url: str, repo: str, pr: int) -> None:
         get_logger().warning(f"Retrigger failure notice failed: {type(e).__name__}: {e}")
 
 
+def _publish_auto_command_failure(provider, failed_commands) -> None:
+    """Post one visible notice when auto commands fail without a check-run signal.
+
+    Auto commands have no triggering comment to react to, and with
+    ``github.publish_as_check_run`` off a failed command otherwise leaves the
+    PR looking untouched — indistinguishable from "nothing was configured".
+    """
+    if provider is None or not get_settings().config.publish_output:
+        return
+    actions = ", ".join(_auto_command_check_run(command)[0] for command in failed_commands)
+    try:
+        provider.publish_comment(
+            f"⚠️ PR-Agent auto commands failed to run: {actions}. "
+            "Check the server logs or retrigger the review.")
+    except Exception as e:
+        get_logger().warning(f"Auto-command failure notice failed: {type(e).__name__}: {e}")
+
+
 def _check_pull_request_event(action: str, body: dict, log_context: dict) -> tuple[dict[str, Any], str]:
     invalid_result = {}, ""
     pull_request = body.get("pull_request")
@@ -784,6 +806,7 @@ async def _perform_auto_commands_github(commands_conf: str, agent: PRAgent, body
         get_logger().warning(f"Cannot access the GitHub provider for cache reset, {api_url=}: {e}")
         command_provider = None
     succeeded = True
+    unreported_failures = []
     try:
         for command in commands:
             check_run = None
@@ -815,7 +838,14 @@ async def _perform_auto_commands_github(commands_conf: str, agent: PRAgent, body
                 command_succeeded = False
                 get_logger().error(f"Failed to perform command {command}: {e}")
             _finish_auto_command_check_run(provider, check_run, command, command_succeeded)
+            # A command that failed before its check run opened (or while check
+            # runs are disabled) leaves no PR-visible signal; collect those so a
+            # single failure comment can cover them after the loop.
+            if not command_succeeded and check_run is None:
+                unreported_failures.append(command)
             succeeded = succeeded and command_succeeded
+        if unreported_failures:
+            _publish_auto_command_failure(command_provider, unreported_failures)
         return succeeded
     finally:
         get_settings().set("config.is_auto_command", previous_is_auto_command)
@@ -890,13 +920,21 @@ async def retrigger_review(background_tasks: BackgroundTasks, repo: str = "", pr
                 # webhook-driven review of the same PR; concurrent retriggers
                 # coalesce into a single rerun of the newest request.
                 async def _invoke():
+                    # Fresh collector so `command_failed()` below cannot read a
+                    # verdict left behind by an earlier command in this process.
+                    init_run_details()
                     return await PRAgent().handle_request(api_url, "/review")
 
                 result = await _dispatch_coalesced(f"{repo}|{api_url}", _invoke)
                 if result is _QUEUED:
                     get_logger().info(f"Retrigger coalesced into pending rerun: {api_url}")
                 elif result is False:
-                    _publish_retrigger_failure(api_url, repo, pr)
+                    # A tool that already surfaced its failure (failure comment,
+                    # incomplete-files notice) records command_failed before the
+                    # error propagates; posting the generic notice too would
+                    # double-comment the PR.
+                    if not command_failed():
+                        _publish_retrigger_failure(api_url, repo, pr)
             except Exception as e:
                 get_logger().error(f"Error in retrigger task: {e}")
                 try:
