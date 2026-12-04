@@ -139,3 +139,21 @@ shedding (`9cf6351`). All 6 PRs re-reviewed after free-model quota recovery.
   — second LLM pass is too slow for the free tier; #271/#273 results above
   are main-pass only. Re-benchmark with paid/faster models before deciding
   `business_logic_pass_enabled` default.
+
+## Round 4 — business-pass viability test (2026-12-04 ~09:30 UTC)
+
+P6.1 chunked+diet pass implemented (`73b0086`): repo_context capped at 4k
+chars, diff split into ≤2 calls sized to half the model window. Live retest
+on #271/#273 with `business_logic_pass_enabled=true`: **still timed out** —
+"all 1 chunk call(s) failed (APITimeoutError 300s)". Even a ~15k-token
+single call cannot complete on the free tier → bottleneck is provider
+queue/throughput, not prompt size (trivial prompts answer in ~3s, a ~15k
+synthetic prompt times out at 300s).
+
+**Decision**: pass remains `enabled=false` default. Code is ready — re-enable
+when a paid/faster model is configured (`business_logic_pass_model`). Every
+review with the pass on wastes up to ~13min in timeouts otherwise.
+
+Eval harness fixed same commit: `case_runner.py` CORPUS_PATH bug; structural
+suites 9/9 PASS (50/50 checks); real-pipeline eval 4/4 PASS, recall 1.0,
+avg judge 4.9 (consistent with prior runs).
