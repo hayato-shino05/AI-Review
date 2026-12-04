@@ -227,6 +227,13 @@ review_status_check_enabled=false
 # Outdated-rate footer (P1-7, default off): append the resolved-fraction
 # metric to the published review. The OUTDATED_RATE log line is emitted either way.
 outdated_rate_footer_enabled=false
+# Suggested fixes → one-click fix (P1-8, default off, GitHub only): when a
+# review finding's issue_content already contains a well-formed ```suggestion
+# block, keep the fence in the inline review comment instead of downgrading it
+# to ```text, so GitHub renders its native "Commit suggestion" button.
+# Findings carry no structured replacement code, so this only activates on
+# fences the model emitted; it never fabricates fixes.
+fix_commit_enabled=false
 extra_instructions = ""
 num_max_findings = 3
 final_update_message = true
@@ -520,6 +527,19 @@ push_commands = [
     "/describe",
     "/review",
 ]
+# Conservative auto-approve (P1-3): after a review completes and publishes
+# successfully, approve the PR via the provider review API only when every
+# gate holds - publish_output on, no P0/P1 findings, every remaining finding
+# verifier-CONFIRMED at or below auto_approve_max_severity, not a draft PR,
+# repo allowlist (empty = all repos) and the per-repo rate limit
+# (1 approval / repo / hour, persisted in repo_memory/auto_approve_state.json).
+# Reviews that fail, time out, are skipped, incremental, or have incomplete
+# file coverage never approve. Default OFF.
+auto_approve_enabled = false
+# Highest finding severity allowed for auto-approve; P0/P1 always block.
+auto_approve_max_severity = "P3"
+# Optional "owner/repo" allowlist; empty approves in every repo when enabled.
+auto_approve_repos = []
 
 [gitlab]
 url = "https://gitlab.com"

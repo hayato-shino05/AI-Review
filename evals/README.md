@@ -20,7 +20,7 @@ Two complementary harnesses live here:
 | `--dry-run` | Same, but never creates the GitHub issue. |
 | `--no-llm` | Validates corpus diffs against the real unidiff parser only — zero LLM calls, no history write. |
 | `--case ID` | Run a subset of cases (repeatable). |
-| `--corpus PATH` | Alternate corpus JSON (default `corpus/review_cases.json`; hard corpus is `corpus/review_cases_hard.json`). |
+| `--corpus PATH` | Alternate corpus JSON (default `corpus/review_cases.json`; hard corpus is `corpus/review_cases_hard.json`, 24 cases). |
 | `--check-baseline` | After the run, compare summary metrics vs `baseline.json["metrics"]`; exit 1 on regression. |
 | `--update-baseline` | Rewrite `baseline.json["metrics"]` from the run just completed (intentional upgrades). |
 
@@ -51,6 +51,22 @@ A run **fails the gate** (exit 1) when any metric regresses beyond its
 tolerance. `tolerances` in `baseline.json` override the runner defaults
 (`GATE_METRICS` in `runner.py`). Metrics that are `None` in a run (e.g.
 `--no-llm`) are skipped.
+
+### Judge calibration & corpus notes (2026-12)
+
+- `judge.py` gained an anti-ceiling guard: rubric rules 5–6 require the judge's
+  `reason` to cite concrete diff evidence (file/function/line), and
+  `apply_evidence_cap()` deterministically caps `overall` at 4.0 for PASS
+  verdicts scoring ≥ 4.5 with no evidence in `reason` (clean-control ground
+  truths exempt). This intentionally lowers `average_judge_score` vs the old
+  all-5.0 runs — **regenerate the baseline** (`--dry-run --update-baseline`)
+  after the next real-pipeline run before treating score deltas as regressions.
+- `false_positives` now counts every case with `severity: "none"` (previously
+  only the literal id `CLEAN-CODE-01`), so the hard corpus's clean traps
+  (FP-XSS-01, CLEAN-GO-01, CLEAN-PY-01) are measured too.
+- `corpus/review_cases_hard.json` grew 15 → 24 cases: JS async lost-update,
+  SQLi via ORDER BY interpolation, IDOR/authz bypass, Go `sql.Rows` leak,
+  ReDoS, TS off-by-one, Go nil-deref, plus 2 clean FP-trap cases.
 
 ### Updating the baseline
 

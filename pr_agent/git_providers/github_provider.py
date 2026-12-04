@@ -223,6 +223,10 @@ class GithubProvider(GitProvider):
     def supports_issue_url_tickets(self) -> bool:
         return True
 
+    def supports_commit_suggestion_fences(self) -> bool:
+        """GitHub renders ```suggestion blocks in PR review comments as one-click commits."""
+        return True
+
     def _get_owner_and_repo_path(self, given_url: str) -> str:
         try:
             repo_path = None
@@ -2634,6 +2638,34 @@ class GithubProvider(GitProvider):
         except (GithubException, RequestException, AttributeError) as e:
             get_logger().exception(f"Failed to auto-approve, error: {e}")
             return False
+
+    def approve_pull_request(self, body: str = "") -> bool:
+        """Approve via POST /repos/{owner}/{repo}/pulls/{n}/reviews (event=APPROVE).
+
+        ``body`` becomes the approval review's comment, which is how the
+        auto-approve policy explains itself on the PR. Returns False on any
+        API failure - including GitHub rejecting an approval on a PR the App
+        itself authored.
+        """
+        try:
+            kwargs = {"event": "APPROVE"}
+            if body:
+                kwargs["body"] = body
+            res = self.pr.create_review(**kwargs)
+            return getattr(res, "state", None) == "APPROVED"
+        except (GithubException, RequestException, AttributeError) as e:
+            get_logger().exception(f"Failed to approve pull request, error: {e}")
+            return False
+
+    def is_pr_draft(self) -> bool | None:
+        try:
+            if self.pr is None:
+                return None
+            draft = getattr(self.pr, "draft", None)
+            return bool(draft) if draft is not None else None
+        except (GithubException, RequestException, AttributeError, KeyError, TypeError) as e:
+            get_logger().warning(f"Could not read PR draft status, error: {e}")
+            return None
 
     def calc_pr_statistics(self, pull_request_data: dict):
             return {}

@@ -129,6 +129,7 @@ button { font: inherit; color: inherit; }
 .findings-list li:last-child { border-bottom: none; }
 .fnd-title { flex: 1; min-width: 0; }
 .fnd-loc { font-family: var(--mono); font-size: 11px; color: var(--text-3); white-space: nowrap; }
+.fnd-act { padding: 1px 7px; font-size: 11px; flex: none; align-self: center; }
 .sev {
   font-family: var(--mono); font-size: 10.5px; font-weight: 700;
   padding: 1px 5px; border-radius: 4px; white-space: nowrap;
@@ -244,6 +245,12 @@ button { font: inherit; color: inherit; }
   padding: 7px 12px; border-radius: var(--radius-sm); min-width: 240px; height: 34px;
 }
 .toolbar input:focus { outline: none; border-color: var(--focus); }
+.toolbar select.fchip-sel {
+  font: inherit; font-family: var(--mono); font-size: 12px;
+  background: var(--bg-sunken); border: 1px solid var(--line-strong); color: var(--text-2);
+  padding: 6px 10px; border-radius: var(--radius-sm); height: 34px; cursor: pointer;
+}
+.toolbar select.fchip-sel:focus { outline: none; border-color: var(--focus); }
 .toolbar .t-meta { font-size: 12px; color: var(--text-3); font-family: var(--mono); margin-left: auto; }
 
 /* eval bars — thin ink columns, accent only on latest */
@@ -261,7 +268,9 @@ button { font: inherit; color: inherit; }
 .skel .sk-row:nth-child(2) { width: 82%; } .sk-row:nth-child(3) { width: 64%; }
 @keyframes shimmer { to { background-position: -200% 0; } }
 .empty { padding: 34px 16px; text-align: center; color: var(--text-3); font-size: 13px; }
-.empty .e-action { display: block; margin-top: 10px; }
+.empty .e-action { display: block; margin-top: 10px; color: var(--info); text-decoration: none; }
+.empty .e-action:hover { text-decoration: underline; }
+.empty .e-hint { margin-top: 8px; font-size: 12px; color: var(--text-3); }
 .err-box { padding: 18px 16px; color: var(--err); font-size: 13px; }
 .err-box .e-action { color: var(--info); }
 
@@ -346,6 +355,30 @@ button { font: inherit; color: inherit; }
   padding: 7px 16px; border-top: 1px solid var(--line);
   font-size: 11px; color: var(--text-3); font-family: var(--mono);
 }
+
+/* severity donut (analytics) — conic-gradient segments, token colors only */
+.sev-donut { position: relative; width: 88px; height: 88px; border-radius: 50%; flex: none; }
+.sev-donut::after {
+  content: ""; position: absolute; inset: 24px;
+  background: var(--bg-raise); border-radius: 50%;
+}
+.sev-donut .donut-num {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  font-family: var(--mono); font-size: 14px; font-weight: 600;
+}
+.sev-leg-list { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-2); }
+.sev-leg { display: flex; align-items: center; gap: 7px; }
+.sev-leg i { width: 8px; height: 8px; border-radius: 2px; display: inline-block; flex: none; }
+
+/* keyboard-shortcuts help overlay — reuses .pal-wrap/.pal chrome */
+.kbd-head {
+  padding: 12px 16px; font-size: 13px; font-weight: 600;
+  border-bottom: 1px solid var(--line);
+}
+.kbd-list { padding: 6px 0; max-height: 60vh; overflow-y: auto; }
+.kbd-row { display: flex; gap: 16px; align-items: baseline; padding: 6px 16px; font-size: 13px; }
+.kbd-keys { min-width: 110px; color: var(--accent); font-size: 12px; }
+.kbd-label { color: var(--text-2); }
 
 /* collapsed raw event feed on Reviews */
 .raw-feed {

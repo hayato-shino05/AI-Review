@@ -233,6 +233,9 @@ def _judge_tolerant(ground_truth: str, review_output: str) -> dict:
             result["actionability"] = float(result.get("actionability", 0))
             result["hallucination_penalty"] = float(result.get("hallucination_penalty", 0))
             result["verdict"] = str(result.get("verdict", "FAIL")).upper()
+            # Same anti-ceiling guard as judge.judge() (kept in sync manually;
+            # this fallback duplicates judge.py's transport, not its logic).
+            jm.apply_evidence_cap(result, ground_truth)
             result["_judge_transport"] = "tolerant-fallback"
             return result
         except Exception as exc:  # noqa: BLE001
@@ -345,7 +348,11 @@ def run_all(
                     overall = 0.0
 
             is_p1 = case.get("severity") == "P1"
-            is_clean = case.get("id") == "CLEAN-CODE-01"
+            # Clean cases are marked severity "none" (CLEAN-CODE-01, FP-XSS-01,
+            # CLEAN-GO-01, CLEAN-PY-01, ...). Previously only the literal id
+            # CLEAN-CODE-01 counted, so clean cases in the hard corpus were
+            # invisible to the false-positive metric.
+            is_clean = str(case.get("severity") or "").strip().lower() in ("", "none")
             if is_p1:
                 total_p1 += 1
                 if verdict == "PASS":

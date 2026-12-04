@@ -51,6 +51,7 @@ const I18N = {
     "ev.recall_judge": "Recall & judge score", "ev.recall_judge.note": "real-pipeline runs, last 24",
     "ev.recall_lbl": "Recall rate", "ev.judge_lbl": "Judge score / 5",
     "empty.no_runs": "No pipeline runs yet.", "empty.no_judge": "No judge scores yet.",
+    "empty.eval_runs.hint": "Start one with “Run evals” above.",
     "ev.ledger": "Run ledger", "ev.ledger.note": "{n} recorded",
     "th.run_at": "Run at", "th.mode": "Mode", "th.cases": "Cases", "th.recall": "Recall",
     "th.p1": "P1", "th.fp": "FP", "th.judge": "Judge", "th.duration": "Duration",
@@ -69,6 +70,7 @@ const I18N = {
     "bm.comparison": "Run comparison", "bm.comparison.note": "delta vs previous run",
     "bm.best": "best recall",
     "empty.benchmark": "No eval runs recorded yet.",
+    "empty.benchmark.hint": "Runs appear here after the first eval completes.",
     "bm.research": "Research notes", "bm.research.note": "titles from research/benchmark*.md",
     "th.title": "Title", "th.size": "Size",
     "empty.bench_files": "No research benchmark notes found.",
@@ -92,6 +94,11 @@ const I18N = {
     "rv.inbox": "PR inbox", "rv.inbox.note": "one row per PR — events and run history merged",
     "rv.raw": "Raw event feed", "rv.raw.note": "{n} events",
     "empty.inbox": "No reviews yet — inbox rows appear once the service logs PR activity.",
+    "empty.inbox_filter": "No inbox rows match the current filters.",
+    "empty.open_stream": "Open live Stream",
+    "rv.outcome": "Outcome", "rv.outcome.all": "All outcomes",
+    "rv.outcome.success": "Success", "rv.outcome.failure": "Failures",
+    "rv.repo.all": "All repos", "rv.repo.filter": "Filter by repository",
     "th.last": "Last seen", "th.findings": "Findings",
     "st.reviewing": "reviewing", "st.done": "done", "st.failed": "failed",
     "rv.open_gh": "Open on GitHub", "rv.back": "All reviews",
@@ -99,7 +106,11 @@ const I18N = {
     "rv.runs": "Run history", "rv.timeline": "Event timeline",
     "rv.summary": "{runs} runs · {events} events",
     "empty.runs": "No recorded runs for this PR.",
+    "empty.runs.hint": "Run records are appended after each /review finishes.",
     "empty.pr_events": "No events recorded for this PR.",
+    "empty.pr_events.hint": "Events appear here once the service logs activity for this PR.",
+    "fnd.copy": "Copy file:line + title", "fnd.copied": "Finding copied to clipboard",
+    "fnd.copy_fail": "Copy failed — clipboard unavailable", "fnd.open_file": "Open this file on GitHub",
     "tip.pr_num": "Pull request number parsed from the webhook api_url",
     "tip.run_outcome": "Latest recorded outcome for this run",
     "tip.run_findings": "Findings emitted, split by severity",
@@ -116,10 +127,17 @@ const I18N = {
     "act.lang": "Toggle language (EN ⇄ VI)",
     "act.retrigger_all": "Retrigger every PR in the inbox",
     "act.goto": "Go to",
+    "kbd.title": "Keyboard shortcuts", "kbd.help": "Keyboard shortcuts",
+    "kbd.help_toggle": "Show / hide this help",
+    "kbd.filter_focus": "Focus the filter box on this page",
+    "kbd.tabs": "Jump to a section (1–6)",
+    "kbd.go": "Go to a section — press G then the letter (o r e b l s)",
+    "kbd.close": "Close the topmost overlay",
 
     "an.title": "Review analytics", "an.note": "aggregated review runs",
     "an.reviews": "Reviews", "an.success": "Success rate", "an.avg_dur": "Avg duration",
     "an.findings": "Findings by severity", "an.per_day": "Reviews per day",
+    "an.findings_none": "No findings recorded yet.",
     "an.top_repos": "Top repositories", "an.models": "Model usage",
 
     "ev.run": "Run evals", "ev.running": "Running…",
@@ -254,6 +272,7 @@ const I18N = {
     "ev.recall_judge": "Recall & điểm judge", "ev.recall_judge.note": "các lần chạy pipeline thật, 24 gần nhất",
     "ev.recall_lbl": "Tỷ lệ recall", "ev.judge_lbl": "Điểm judge / 5",
     "empty.no_runs": "Chưa có lần chạy pipeline nào.", "empty.no_judge": "Chưa có điểm judge nào.",
+    "empty.eval_runs.hint": "Bắt đầu bằng nút “Chạy eval” ở trên.",
     "ev.ledger": "Sổ cái các lần chạy", "ev.ledger.note": "{n} bản ghi",
     "th.run_at": "Thời điểm", "th.mode": "Chế độ", "th.cases": "Cases", "th.recall": "Recall",
     "th.p1": "P1", "th.fp": "FP", "th.judge": "Judge", "th.duration": "Thời lượng",
@@ -272,6 +291,7 @@ const I18N = {
     "bm.comparison": "So sánh các lần chạy", "bm.comparison.note": "delta so với lần chạy trước",
     "bm.best": "recall cao nhất",
     "empty.benchmark": "Chưa có lần chạy eval nào.",
+    "empty.benchmark.hint": "Các lần chạy xuất hiện sau khi eval đầu tiên hoàn tất.",
     "bm.research": "Ghi chú nghiên cứu", "bm.research.note": "tiêu đề từ research/benchmark*.md",
     "th.title": "Tiêu đề", "th.size": "Kích thước",
     "empty.bench_files": "Không tìm thấy ghi chú benchmark nào.",
@@ -295,6 +315,11 @@ const I18N = {
     "rv.inbox": "Hộp thư PR", "rv.inbox.note": "mỗi PR một dòng — gộp sự kiện và lịch sử chạy",
     "rv.raw": "Luồng sự kiện thô", "rv.raw.note": "{n} sự kiện",
     "empty.inbox": "Chưa có review nào — dòng hộp thư xuất hiện khi dịch vụ ghi nhận hoạt động PR.",
+    "empty.inbox_filter": "Không có dòng hộp thư nào khớp bộ lọc hiện tại.",
+    "empty.open_stream": "Mở Luồng log trực tiếp",
+    "rv.outcome": "Kết quả", "rv.outcome.all": "Tất cả kết quả",
+    "rv.outcome.success": "Thành công", "rv.outcome.failure": "Thất bại",
+    "rv.repo.all": "Tất cả repo", "rv.repo.filter": "Lọc theo repository",
     "th.last": "Gần nhất", "th.findings": "Findings",
     "st.reviewing": "đang review", "st.done": "xong", "st.failed": "lỗi",
     "rv.open_gh": "Mở trên GitHub", "rv.back": "Tất cả review",
@@ -302,7 +327,11 @@ const I18N = {
     "rv.runs": "Lịch sử chạy", "rv.timeline": "Timeline sự kiện",
     "rv.summary": "{runs} lần chạy · {events} sự kiện",
     "empty.runs": "Chưa có lần chạy nào được ghi cho PR này.",
+    "empty.runs.hint": "Bản ghi run được thêm sau mỗi lần /review hoàn tất.",
     "empty.pr_events": "Chưa có sự kiện nào cho PR này.",
+    "empty.pr_events.hint": "Sự kiện xuất hiện khi dịch vụ ghi nhận hoạt động của PR này.",
+    "fnd.copy": "Sao chép file:dòng + tiêu đề", "fnd.copied": "Đã sao chép finding",
+    "fnd.copy_fail": "Sao chép thất bại — clipboard không khả dụng", "fnd.open_file": "Mở file này trên GitHub",
     "tip.pr_num": "Số pull request đọc từ api_url của webhook",
     "tip.run_outcome": "Kết quả gần nhất được ghi cho lần chạy này",
     "tip.run_findings": "Findings phát ra, chia theo mức độ",
@@ -319,10 +348,17 @@ const I18N = {
     "act.lang": "Đổi ngôn ngữ (EN ⇄ VI)",
     "act.retrigger_all": "Chạy lại tất cả PR trong hộp thư",
     "act.goto": "Đi tới",
+    "kbd.title": "Phím tắt", "kbd.help": "Phím tắt",
+    "kbd.help_toggle": "Hiện / ẩn trợ giúp này",
+    "kbd.filter_focus": "Đưa con trỏ vào ô lọc của trang này",
+    "kbd.tabs": "Nhảy tới một mục (1–6)",
+    "kbd.go": "Đi tới mục — nhấn G rồi phím chữ (o r e b l s)",
+    "kbd.close": "Đóng lớp phủ trên cùng",
 
     "an.title": "Phân tích review", "an.note": "tổng hợp các lần chạy review",
     "an.reviews": "Review", "an.success": "Tỷ lệ thành công", "an.avg_dur": "TB thời lượng",
     "an.findings": "Findings theo mức", "an.per_day": "Review mỗi ngày",
+    "an.findings_none": "Chưa có finding nào được ghi.",
     "an.top_repos": "Repo nhiều nhất", "an.models": "Model đã dùng",
 
     "ev.run": "Chạy eval", "ev.running": "Đang chạy…",
@@ -620,7 +656,8 @@ function renderStats(ov, q, c, a) {
 function renderQueue(q) {
   const el = $("#ov-queue"); if (!el) return;
   el.dataset.loaded = "1";
-  if (!q.items.length) { el.innerHTML = empty(t("empty.queue")); return; }
+  if (!q.items.length) { el.innerHTML = empty(t("empty.queue"),
+    `<a class="e-action" href="#/logs">${esc(t("empty.open_stream"))}</a>`); return; }
   const now = Date.now() / 1000;
   el.innerHTML = `<table class="tbl"><thead><tr>
       <th>${t("th.repo")}</th><th>${t("th.pr")}</th><th>${t("th.state")}</th><th>${t("th.elapsed")}</th><th>${t("th.rerun")}</th>
@@ -671,7 +708,8 @@ function renderEvents(a) {
   const el = $("#ov-events"); if (!el) return;
   el.dataset.loaded = "1";
   const rows = (a.events || []).filter(e => e.level !== "DEBUG").slice(0, 10);
-  el.innerHTML = !rows.length ? empty(t("empty.events"))
+  el.innerHTML = !rows.length ? empty(t("empty.events"),
+    `<a class="e-action" href="#/logs">${esc(t("empty.open_stream"))}</a>`)
     : `<table class="tbl"><thead><tr><th>${t("th.when")}</th><th>${t("th.level")}</th><th>${t("th.event")}</th></tr></thead><tbody>${
       rows.map(e => `<tr>
         <td class="nowrap faint mono" style="font-size:11px">${esc(fmtClock(e.ts) || e.time.slice(11))}</td>
@@ -757,6 +795,44 @@ function findingsCell(f, evCount) {
   return n == null ? '<span class="faint">—</span>' : `<span class="mono">${fmtNum(n)}</span>`;
 }
 
+let _rvRepoOptions = [];  // all repos seen in the inbox, for the filter select
+let _rvInboxAll = [];     // unfiltered inbox rows (retrigger-all safety)
+
+function rvFilterOpts() {
+  return {
+    outcome: ($("#rv-outcome") || {}).value || "all",
+    repo: ($("#rv-repo") || {}).value || "",
+  };
+}
+function rvHash(q, outcome, repo) {
+  const p = new URLSearchParams();
+  if (q) p.set("q", q);
+  if (outcome && outcome !== "all") p.set("outcome", outcome);
+  if (repo) p.set("repo", repo);
+  const s = p.toString();
+  return "#/reviews" + (s ? "?" + s : "");
+}
+function rvSyncHash() {
+  const q = ($("#rv-filter") || {}).value || "";
+  const { outcome, repo } = rvFilterOpts();
+  history.replaceState(null, "", rvHash(q, outcome, repo));
+}
+/* Status used for outcome filtering — same resolution as renderInbox rows. */
+function inboxGroupStatus(g) {
+  const latestRun = (g.runs || []).slice().sort((a, b) => runTs(b) - runTs(a))[0] || null;
+  return latestRun ? runStatus(latestRun) : statusFromEvents(g.events).st;
+}
+function syncRepoSelect() {
+  const sel = $("#rv-repo"); if (!sel) return;
+  const cur = sel.value;
+  const opts = (_rvRepoOptions || []).slice();
+  if (cur && !opts.includes(cur)) opts.unshift(cur);
+  const html = `<option value="">${esc(t("rv.repo.all"))}</option>` +
+    opts.slice(0, 60).map(r =>
+      `<option value="${esc(r)}"${r === cur ? " selected" : ""}>${esc(r)}</option>`).join("");
+  if (sel.innerHTML !== html) sel.innerHTML = html;  // skip no-op rebuilds (20s poll)
+}
+
 function buildInbox(q) {
   const groups = new Map();
   for (const e of _rvEvents) {
@@ -783,10 +859,18 @@ function buildInbox(q) {
     if (ts > g.lastTs) g.lastTs = ts;
   }
   const needle = (q || "").toLowerCase();
-  const rows = [...groups.values()].filter(g =>
-    !needle || (g.repo + " " + g.pr + " " +
-      g.events.map(e => e.message).join(" ")).toLowerCase().includes(needle));
-  rows.sort((a, b) => b.lastTs - a.lastTs);
+  const { outcome, repo } = rvFilterOpts();
+  const all = [...groups.values()];
+  _rvRepoOptions = [...new Set(all.map(g => g.repo).filter(Boolean))].sort();
+  all.sort((a, b) => b.lastTs - a.lastTs);
+  _rvInboxAll = all;   // unfiltered — retrigger-all must not miss hidden rows
+  const rows = all.filter(g => {
+    if (repo && !sameRepo(g.repo, repo)) return false;
+    if (outcome === "success" && inboxGroupStatus(g) !== "done") return false;
+    if (outcome === "failure" && inboxGroupStatus(g) !== "failed") return false;
+    return !needle || (g.repo + " " + g.pr + " " +
+      g.events.map(e => e.message).join(" ")).toLowerCase().includes(needle);
+  });
   return rows;
 }
 
@@ -795,7 +879,9 @@ function renderInbox(rows) {
   el.dataset.loaded = "1";
   const note = $("#rv-inbox-note");
   if (note) note.textContent = t("rv.inbox.note");
-  if (!rows.length) { el.innerHTML = empty(t("empty.inbox")); _rvInbox = []; return; }
+  const filtered = rvFilterOpts().outcome !== "all" || !!rvFilterOpts().repo || !!($("#rv-filter") || {}).value;
+  if (!rows.length) { el.innerHTML = empty(filtered ? t("empty.inbox_filter") : t("empty.inbox"),
+    `<a class="e-action" href="#/logs">${esc(t("empty.open_stream"))}</a>`); _rvInbox = []; return; }
   _rvInbox = rows;
   el.innerHTML = `<table class="tbl"><thead><tr>
       <th>${t("th.repo")}</th><th>${t("th.pr")}</th><th>${t("th.state")}</th>
@@ -823,9 +909,19 @@ function renderInbox(rows) {
 
 async function renderReviews(params) {
   const q = params.get("q") || "";
+  const outcome = params.get("outcome") || "all";
+  const repo = params.get("repo") || "";
   view.innerHTML = head(t("page.reviews"), t("page.reviews.note")) +
     `<div class="toolbar">
       <input id="rv-filter" type="search" placeholder="${esc(t("rv.filter_ph"))}" value="${esc(q)}" aria-label="${esc(t("rv.filter_aria"))}">
+      <select id="rv-outcome" class="fchip-sel" aria-label="${esc(t("rv.outcome"))}" title="${esc(t("rv.outcome"))}">
+        ${["all", "success", "failure"].map(o =>
+          `<option value="${o}"${o === outcome ? " selected" : ""}>${esc(t("rv.outcome." + o))}</option>`).join("")}
+      </select>
+      <select id="rv-repo" class="fchip-sel" aria-label="${esc(t("rv.repo.filter"))}" title="${esc(t("rv.repo.filter"))}">
+        <option value="">${esc(t("rv.repo.all"))}</option>
+        ${repo ? `<option value="${esc(repo)}" selected>${esc(repo)}</option>` : ""}
+      </select>
       <span class="t-meta" id="rv-counts"></span>
       <button class="btn btn-ghost btn-sm" id="rv-refresh">${t("btn.reload")}</button>
     </div>
@@ -839,10 +935,18 @@ async function renderReviews(params) {
     </summary><div id="rv-table">${skel(4)}</div></details>`;
   $("#rv-refresh").onclick = loadReviews;
   $("#rv-filter").oninput = () => {
-    const v = $("#rv-filter").value;
-    history.replaceState(null, "", `#/reviews${v ? "?q=" + encodeURIComponent(v) : ""}`);
+    rvSyncHash();
     applyRvFilter();
-    renderInbox(buildInbox(v));
+    renderInbox(buildInbox($("#rv-filter").value));
+  };
+  $("#rv-outcome").onchange = () => {
+    rvSyncHash();
+    renderInbox(buildInbox($("#rv-filter").value));
+  };
+  $("#rv-repo").onchange = () => {
+    rvSyncHash();
+    renderInbox(buildInbox($("#rv-filter").value));
+    applyRvFilter();
   };
   pollTimer = pollEvery(loadReviews, 20000);
   loadReviews();
@@ -859,6 +963,7 @@ async function loadReviews() {
     if (Array.isArray(runs)) {
       // activity log unreachable but run history works — inbox still renders
       renderInbox(buildInbox(($("#rv-filter") || {}).value || ""));
+      syncRepoSelect();
       const tel = $("#rv-table");
       if (tel && !tel.dataset.loaded) tel.innerHTML = errBox(t("err.api"));
     } else {
@@ -873,6 +978,7 @@ async function loadReviews() {
   _rvRuns = runs;
   setConn("ok");
   renderInbox(buildInbox(($("#rv-filter") || {}).value || ""));
+  syncRepoSelect();
   applyRvFilter();
 }
 
@@ -891,8 +997,10 @@ function rvEventRow(e) {
 
 function applyRvFilter() {
   const q = ($("#rv-filter")?.value || "").toLowerCase();
+  const repo = rvFilterOpts().repo;
   const rows = _rvEvents.filter(e =>
-    !q || (e.repo + " " + e.pr + " " + e.message).toLowerCase().includes(q));
+    (!q || (e.repo + " " + e.pr + " " + e.message).toLowerCase().includes(q)) &&
+    (!repo || sameRepo(e.repo, repo)));
   const el = $("#rv-table"); if (!el) return;
   el.dataset.loaded = "1";
   const note = $("#rv-raw-note");
@@ -901,7 +1009,7 @@ function applyRvFilter() {
   const warns = _rvEvents.filter(e => e.level === "WARNING").length;
   const meta = $("#rv-counts");
   if (meta) meta.textContent = t("rv.counts", { shown: rows.length, errs, warns });
-  if (!rows.length) { el.innerHTML = empty(q ? t("empty.rv_filter") : t("empty.rv_none")); return; }
+  if (!rows.length) { el.innerHTML = empty(q || repo ? t("empty.rv_filter") : t("empty.rv_none")); return; }
   el.innerHTML = `<table class="tbl"><thead><tr>
       <th>${t("th.when")}</th><th>${t("th.level")}</th><th>${t("th.repo")}</th><th>${t("th.pr")}</th><th>${t("th.command")}</th><th>${t("th.event")}</th><th></th>
     </tr></thead><tbody>${rows.slice(0, 80).map(rvEventRow).join("")}</tbody></table>`;
@@ -917,6 +1025,33 @@ function sevBadge(sev) {
   return `<span class="sev ${cls}">${esc(s || "?")}</span>`;
 }
 
+/* GitHub URL for a finding: blob at the reviewed head_sha when known,
+   else the PR files page, else the repo tree. */
+function ghFindingUrl(run, f) {
+  const repo = run.repo;
+  if (!repo) return "";
+  const file = String(f.file || "").replace(/^\/+/, "");
+  const path = file ? file.split("/").map(encodeURIComponent).join("/") : "";
+  const sha = String(run.head_sha || "").trim();
+  if (path && sha)
+    return `https://github.com/${encodeURIComponent(repo)}/blob/${encodeURIComponent(sha)}/${path}${f.line ? "#L" + encodeURIComponent(f.line) : ""}`;
+  const pr = prNum(run.pr ?? run.pull_request ?? run.api_url ?? run.pr_number);
+  if (pr) return `https://github.com/${encodeURIComponent(repo)}/pull/${encodeURIComponent(pr)}/files`;
+  return path ? `https://github.com/${encodeURIComponent(repo)}/tree/HEAD/${path}` : "";
+}
+
+async function copyFinding(text) {
+  try { await navigator.clipboard.writeText(text); toast(t("fnd.copied")); return; }
+  catch (e) { /* non-secure context — fall through to execCommand */ }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text; ta.style.cssText = "position:fixed;opacity:0";
+    document.body.appendChild(ta); ta.select();
+    document.execCommand("copy"); ta.remove();
+    toast(t("fnd.copied"));
+  } catch (e2) { toast(t("fnd.copy_fail"), "err"); }
+}
+
 function findingsDetailRow(r) {
   if (!Array.isArray(r.findings)) return "";
   const items = r.findings;
@@ -927,7 +1062,9 @@ function findingsDetailRow(r) {
   const body = items.length
     ? `<ul class="findings-list">${items.map(f => {
         const loc = [f.file, f.line].filter(x => x != null && x !== "").join(":");
-        return `<li>${sevBadge(f.severity)}<span class="fnd-title" title="${esc(f.title || "")}">${esc(f.title || "—")}</span>${loc ? `<span class="fnd-loc">${esc(loc)}</span>` : ""}</li>`;
+        const copyText = [loc, f.title].filter(Boolean).join(" ").trim();
+        const ghUrl = ghFindingUrl(r, f);
+        return `<li>${sevBadge(f.severity)}<span class="fnd-title" title="${esc(f.title || "")}">${esc(f.title || "—")}</span>${loc ? `<span class="fnd-loc">${esc(loc)}</span>` : ""}${copyText ? `<button class="btn btn-ghost btn-sm fnd-act" data-copy-finding="${esc(copyText)}" title="${esc(t("fnd.copy"))}" aria-label="${esc(t("fnd.copy"))}">⧉</button>` : ""}${ghUrl ? `<a class="btn btn-ghost btn-sm fnd-act" href="${esc(ghUrl)}" target="_blank" rel="noopener" title="${esc(t("fnd.open_file"))}" aria-label="${esc(t("fnd.open_file"))}">↗</a>` : ""}</li>`;
       }).join("")}</ul>`
     : `<div class="faint" style="padding:6px 0">${esc(t("rv.fnd.none"))}</div>`;
   return `<tr class="fnd-row"><td colspan="7"><details class="fnd" data-key="${esc(key)}">
@@ -981,7 +1118,8 @@ async function loadReviewDetail(repo, pr) {
   runEl.dataset.loaded = "1";
   const runNote = $("#rvd-run-note");
   if (runs === null) {
-    runEl.innerHTML = empty(t("empty.runs"));
+    runEl.innerHTML = empty(t("empty.runs"),
+      `<div class="e-hint">${esc(t("empty.runs.hint"))}</div>`);
     if (runNote) runNote.textContent = "";
   } else {
     const sorted = runs.slice().sort((x, y) => runTs(y) - runTs(x));
@@ -989,7 +1127,8 @@ async function loadReviewDetail(repo, pr) {
     runEl.innerHTML = sorted.length ? `<table class="tbl"><thead><tr>
         <th>${t("th.when")}</th><th>${t("th.outcome")}</th><th title="${esc(t("tip.run_findings"))}">${t("th.sev")}</th>
         <th>${t("th.duration")}</th><th>${t("th.model")}</th><th>${t("th.trigger")}</th><th>${t("th.error")}</th>
-      </tr></thead><tbody>${sorted.map(renderRunRow).join("")}</tbody></table>` : empty(t("empty.runs"));
+      </tr></thead><tbody>${sorted.map(renderRunRow).join("")}</tbody></table>`
+      : empty(t("empty.runs"), `<div class="e-hint">${esc(t("empty.runs.hint"))}</div>`);
     runEl.querySelectorAll("details.fnd").forEach(d => {
       const key = d.dataset.key;
       if (_openFindings.has(key)) d.open = true;
@@ -997,6 +1136,8 @@ async function loadReviewDetail(repo, pr) {
         if (d.open) _openFindings.add(key); else _openFindings.delete(key);
       });
     });
+    runEl.querySelectorAll("[data-copy-finding]").forEach(b =>
+      b.onclick = () => copyFinding(b.dataset.copyFinding));
   }
   // timeline from log events
   const wantPr = prNum(pr);
@@ -1016,7 +1157,8 @@ async function loadReviewDetail(repo, pr) {
         <td class="dim" style="max-width:480px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(e.message)}">${esc(e.message)}</td>
         <td class="nowrap">${e.repo && e.pr ? `<button class="btn btn-ghost btn-sm" data-repo="${esc(e.repo)}" data-pr="${esc(e.pr)}">${t("btn.retrigger")}</button>` : ""}</td>
       </tr>`;
-    }).join("")}</tbody></table>` : empty(t("empty.pr_events"));
+    }).join("")}</tbody></table>` : empty(t("empty.pr_events"),
+      `<div class="e-hint">${esc(t("empty.pr_events.hint"))}</div>`);
   evEl.querySelectorAll("[data-repo]").forEach(b => b.onclick = () => retrigger(b.dataset.repo, b.dataset.pr, b));
   if (a) { _rvEvents = a.events.filter(e => e.repo || e.pr); setConn("ok"); }
 }
@@ -1031,7 +1173,7 @@ async function retrigger(repo, pr, btn) {
   if (btn) { btn.disabled = false; btn.textContent = t("btn.retrigger"); }
 }
 function retriggerAllInbox() {
-  const rows = _rvInbox.slice(0, 10);
+  const rows = (_rvInboxAll.length ? _rvInboxAll : _rvInbox).slice(0, 10);
   if (!rows.length) { toast(t("empty.inbox"), "err"); return; }
   rows.forEach(g => retrigger(g.repo, g.pr, null));
 }
@@ -1125,6 +1267,27 @@ async function loadAnalytics() {
 
 function renderAnalytics(d) {
   const sev = d.findings_by_severity || {};
+  const SEV_KEYS = ["p0", "p1", "p2", "p3"];
+  const SEV_COLORS = { p0: "var(--err)", p1: "var(--err)", p2: "var(--warn)", p3: "var(--text-3)" };
+  const sevTotal = SEV_KEYS.reduce((n, k) => n + (Number(sev[k]) || 0), 0);
+  let acc = 0;
+  const stops = [];
+  for (const k of SEV_KEYS) {
+    const v = Number(sev[k]) || 0;
+    if (!v || !sevTotal) continue;
+    const from = (acc / sevTotal) * 100, to = ((acc + v) / sevTotal) * 100;
+    stops.push(`${SEV_COLORS[k]} ${from.toFixed(2)}% ${to.toFixed(2)}%`);
+    acc += v;
+  }
+  const sevDonut = sevTotal
+    ? `<div class="sev-donut" style="background:conic-gradient(${stops.join(",")})" role="img"
+        aria-label="${esc(t("an.findings"))}: ${SEV_KEYS.filter(k => sev[k]).map(k => "P" + k[1].toUpperCase() + " " + fmtNum(sev[k])).join(", ")}">
+        <span class="donut-num">${fmtNum(sevTotal)}</span></div>`
+    : `<span class="faint">${esc(t("an.findings_none"))}</span>`;
+  const sevLegend = sevTotal
+    ? `<div class="sev-leg-list">${SEV_KEYS.filter(k => Number(sev[k]) > 0).map(k =>
+        `<div class="sev-leg"><i style="background:${SEV_COLORS[k]}"></i>P${k[1].toUpperCase()} <b class="mono">${fmtNum(sev[k])}</b></div>`).join("")}</div>`
+    : "";
   const days = (d.reviews_per_day || []).slice(-30);
   const maxDay = Math.max(...days.map(x => x.count || 0), 1);
   const step = Math.ceil(days.length / 10) || 1;
@@ -1146,7 +1309,7 @@ function renderAnalytics(d) {
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:0 24px">
       <div style="padding:10px 0;border-bottom:1px solid var(--line)">
         <div class="faint" style="font-size:12px;margin-bottom:6px">${t("an.findings")}</div>
-        <div class="mono" style="font-size:13px">P1 <b>${fmtNum(sev.p1)}</b> &nbsp; P2 <b>${fmtNum(sev.p2)}</b> &nbsp; P3 <b>${fmtNum(sev.p3)}</b></div>
+        <div style="display:flex;gap:18px;align-items:center">${sevDonut}${sevLegend}</div>
       </div>
       <div style="padding:10px 0;border-bottom:1px solid var(--line)">
         <div class="faint" style="font-size:12px;margin-bottom:6px">${t("an.per_day")}</div>
@@ -1197,7 +1360,8 @@ function renderEvalData(d) {
       <td class="num">${fmtNum(r.false_positives)}</td>
       <td class="num">${r.judge_score == null ? "—" : r.judge_score.toFixed(2)}</td>
       <td class="dim nowrap">${fmtDur(r.duration_seconds)}</td>
-    </tr>`).join("")}</tbody></table>` : empty(t("empty.eval_runs")));
+    </tr>`).join("")}</tbody></table>` : empty(t("empty.eval_runs"),
+      `<div class="e-hint">${esc(t("empty.eval_runs.hint"))}</div>`));
 
   const cases = d.case_files || [];
   $("#ev-cases").innerHTML = panel(t("ev.verdicts"), t("ev.verdicts.note"),
@@ -1255,7 +1419,8 @@ function renderBenchmarkData(d, b) {
            ? `<span class="st ${latest.false_positives <= prev.false_positives ? "st-run" : "st-err"}">${latest.false_positives - prev.false_positives >= 0 ? "+" : ""}${latest.false_positives - prev.false_positives}</span>` : ""),
     stat(t("bm.duration"), fmtDur(latest.duration_seconds),
          esc((latest.run_at || "").slice(0, 19).replace("T", " "))),
-  ].join("") : empty(t("empty.benchmark"));
+  ].join("") : empty(t("empty.benchmark"),
+    `<div class="e-hint">${esc(t("empty.benchmark.hint"))}</div>`);
 
   // comparison table — newest first, delta vs the run before it
   const rows = [...runs].reverse().slice(0, 30);
@@ -1282,7 +1447,8 @@ function renderBenchmarkData(d, b) {
         <td class="num">${fmtNum(r.false_positives)}</td>
         <td class="dim nowrap">${fmtDur(r.duration_seconds)}</td>
       </tr>`;
-    }).join("")}</tbody></table>` : empty(t("empty.benchmark")));
+    }).join("")}</tbody></table>` : empty(t("empty.benchmark"),
+      `<div class="e-hint">${esc(t("empty.benchmark.hint"))}</div>`));
 
   const files = (b && b.files) || [];
   $("#bm-research").innerHTML = panel(t("bm.research"), t("bm.research.note"),
@@ -1496,6 +1662,7 @@ function paletteItems() {
   items.push({ label: t("act.lang"), hint: lang.toUpperCase(),
     run: () => { const s = $("#lang"); s.value = lang === "en" ? "vi" : "en"; s.dispatchEvent(new Event("change")); } });
   items.push({ label: t("act.retrigger_all"), hint: "", run: retriggerAllInbox });
+  items.push({ label: t("kbd.help"), hint: "?", run: toggleKbd });
   for (const g of _rvInbox.slice(0, 30))
     items.push({ label: `${g.repo} #${g.pr}`, hint: "PR", run: () => { location.hash = rvHref(g.repo, g.pr); } });
   return items;
@@ -1567,6 +1734,54 @@ function onPalKey(e) {
 }
 $("#palette-btn")?.addEventListener("click", openPalette);
 
+/* ---------- keyboard shortcuts ---------- */
+const SECTION_KEYS = { "1": "overview", "2": "reviews", "3": "eval",
+                       "4": "benchmark", "5": "logs", "6": "settings" };
+const G_KEYS = { o: "overview", r: "reviews", e: "eval",
+                 b: "benchmark", l: "logs", s: "settings" };
+let _gPending = false, _gTimer = null;
+
+function goSection(name) {
+  if (titles[name]) location.hash = "#/" + name;
+}
+
+let _kbd = null;
+function ensureKbd() {
+  if (_kbd) return _kbd;
+  const wrap = document.createElement("div");
+  wrap.className = "pal-wrap kbd-wrap"; wrap.hidden = true;
+  wrap.innerHTML = `<div class="pal kbd" role="dialog" aria-modal="true">
+    <div class="kbd-head"></div>
+    <div class="kbd-list"></div></div>`;
+  document.body.appendChild(wrap);
+  wrap.addEventListener("mousedown", (e) => { if (e.target === wrap) closeKbd(); });
+  _kbd = { wrap, head: wrap.querySelector(".kbd-head"), list: wrap.querySelector(".kbd-list") };
+  return _kbd;
+}
+function kbdRows() {
+  return [
+    ["⌘K / Ctrl K", t("pal.open")],
+    ["?", t("kbd.help_toggle")],
+    ["/", t("kbd.filter_focus")],
+    ["1 – 6", t("kbd.tabs")],
+    ["G + letter", t("kbd.go")],
+    ["R", t("act.refresh")],
+    ["Esc", t("kbd.close")],
+  ];
+}
+function openKbd() {
+  const k = ensureKbd();
+  k.head.textContent = t("kbd.title");
+  k.list.innerHTML = kbdRows().map(([keys, label]) =>
+    `<div class="kbd-row"><span class="kbd-keys mono">${esc(keys)}</span><span class="kbd-label">${esc(label)}</span></div>`).join("");
+  k.wrap.hidden = false;
+}
+function closeKbd() { if (_kbd) _kbd.wrap.hidden = true; }
+function toggleKbd() {
+  if (_kbd && !_kbd.wrap.hidden) closeKbd(); else openKbd();
+}
+$("#kbd-btn")?.addEventListener("click", toggleKbd);
+
 /* ---------- chrome ---------- */
 function tickClock() { const el = $("#clock"); if (el) el.textContent = new Date().toLocaleTimeString([], { hour12: false }); }
 $("#refresh").onclick = () => route();
@@ -1576,8 +1791,37 @@ document.addEventListener("keydown", (e) => {
     if (_pal && !_pal.wrap.hidden) closePalette(); else openPalette();
     return;
   }
-  if (e.key === "Escape" && _pal && !_pal.wrap.hidden) { closePalette(); return; }
-  if ((e.key === "r" || e.key === "R") && !/input|textarea|select/i.test(document.activeElement.tagName)) route();
+  const palOpen = _pal && !_pal.wrap.hidden;
+  const kbdOpen = _kbd && !_kbd.wrap.hidden;
+  if (e.key === "Escape") {
+    if (palOpen) closePalette();
+    else if (kbdOpen) closeKbd();
+    return;
+  }
+  if (palOpen) return;                       // palette owns the keyboard
+  if (kbdOpen) { if (e.key === "?") toggleKbd(); return; }
+  const tag = (document.activeElement && document.activeElement.tagName) || "";
+  const inField = /input|textarea|select/i.test(tag);
+  if (_gPending) {
+    _gPending = false; clearTimeout(_gTimer);
+    const dest = inField ? null : G_KEYS[String(e.key).toLowerCase()];
+    if (dest) { e.preventDefault(); goSection(dest); return; }
+  }
+  if (inField || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.key === "?") { e.preventDefault(); toggleKbd(); return; }
+  if (e.key === "/") {
+    const f = document.getElementById("rv-filter") || document.getElementById("log-filter");
+    if (f) { e.preventDefault(); f.focus(); f.select && f.select(); }
+    return;
+  }
+  if (SECTION_KEYS[e.key]) { e.preventDefault(); goSection(SECTION_KEYS[e.key]); return; }
+  if (e.key === "g" || e.key === "G") {
+    _gPending = true;
+    clearTimeout(_gTimer);
+    _gTimer = setTimeout(() => { _gPending = false; }, 900);
+    return;
+  }
+  if (e.key === "r" || e.key === "R") route();
 });
 tickClock(); clockTimer = setInterval(tickClock, 1000);
 route();

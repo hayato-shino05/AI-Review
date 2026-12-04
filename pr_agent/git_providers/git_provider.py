@@ -1297,6 +1297,20 @@ class GitProvider(ABC):
     def auto_approve(self) -> bool:
         return False
 
+    def approve_pull_request(self, body: str = "") -> bool:
+        """Approve the pull request through the provider's review API.
+
+        ``body`` is posted as the approval review's explanation so the
+        auto-approval policy stays visible on the PR. Returns True only when
+        the provider accepted the approval; providers that cannot approve
+        return False.
+        """
+        return False
+
+    def is_pr_draft(self) -> bool | None:
+        """Return the PR draft flag, or None when the provider cannot tell."""
+        return None
+
     def calc_pr_statistics(self, pull_request_data: dict):
         return {}
 

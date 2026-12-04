@@ -1,6 +1,7 @@
 import asyncio
 import copy
 import datetime
+import json
 import os
 import re
 from functools import partial
@@ -70,6 +71,7 @@ from pr_agent.algo.review_json_output import review_json_output_path, write_revi
 from pr_agent.algo.review_merge import all_key_issues, chunk_hit_findings_limit, merge_review_chunks
 from pr_agent.algo.run_details import get_run_details, init_run_details, record_command_failure, record_model_used
 from pr_agent.algo.severity import classify_issue_severity
+from pr_agent.algo.setting_utils import normalize_setting_list
 from pr_agent.algo.run_output import (
     github_action_output,
     push_outputs_async,
@@ -133,6 +135,65 @@ except Exception:  # shino module may not be importable in some environments
 
 MAX_REVIEW_COVERAGE_FILES = 50
 _SUGGESTION_FENCE_RE = re.compile(r"```[ \t]*suggestion\b", re.IGNORECASE)
+_SUGGESTION_OPENER_LINE_RE = re.compile(r"^[ \t]*(`{3,})[ \t]*suggestion[ \t]*\r?\n?$",
+                                      re.IGNORECASE)
+
+
+def _is_fence_only_line(line: str, min_backticks: int) -> bool:
+    stripped = line.strip()
+    return len(stripped) >= min_backticks and set(stripped) == {"`"}
+
+
+def _preserve_commit_suggestion_fences(content: str) -> str:
+    """Keep closed ```suggestion blocks committable; downgrade stray openers to ```text.
+
+    Review findings carry prose, not structured replacement code, so a fence
+    only reaches the provider when the model emitted one inside ``issue_content``.
+    A block is preserved only when its opener is a bare ```suggestion line and a
+    matching bare closing fence exists, mirroring how GitHub parses suggested
+    changes; anything else is neutralized to ```text.
+    """
+    lines = content.splitlines(keepends=True)
+    out = []
+    i = 0
+    while i < len(lines):
+        opener = _SUGGESTION_OPENER_LINE_RE.match(lines[i])
+        if opener is None:
+            out.append(_SUGGESTION_FENCE_RE.sub("```text", lines[i]))
+            i += 1
+            continue
+        fence_len = len(opener.group(1))
+        close = i + 1
+        while close < len(lines) and not _is_fence_only_line(lines[close], fence_len):
+            close += 1
+        if close == len(lines):
+            # Unclosed opener: downgrade it and keep scanning the body.
+            out.append(_SUGGESTION_FENCE_RE.sub("```text", lines[i]))
+            i += 1
+            continue
+        out.extend(lines[i:close + 1])
+        i = close + 1
+    return "".join(out)
+
+
+def _fix_commit_suggestions_enabled(git_provider) -> bool:
+    """Whether ```suggestion fences may stay committable in inline comments.
+
+    Opt-in via ``pr_reviewer.fix_commit_enabled`` and only on providers
+    that render suggestion fences as one-click commits (GitHub). Findings
+    carry no structured replacement code, so this never fabricates fixes —
+    it only stops stripping fences the model already emitted. Best-effort:
+    any failure falls back to the safe stripped rendering.
+    """
+    try:
+        if not _as_bool(get_settings().pr_reviewer.get("fix_commit_enabled", False)):
+            return False
+        supports = getattr(git_provider, "supports_commit_suggestion_fences", None)
+        return callable(supports) and supports() is True
+    except Exception:
+        return False
+
+
 REVIEW_PROGRESS_COMMENT = "Preparing review..."
 
 _REVIEW_FAILURE_REASONS = (
@@ -274,6 +335,71 @@ def compute_outdated_rate(state) -> tuple[float, int, int] | None:
         if isinstance(finding, dict) and finding.get("state") == "RESOLVED"
     )
     return resolved / len(findings), resolved, len(findings)
+
+
+# --- P1-3 conservative auto-approve -----------------------------------------
+# One approval per repo per hour, persisted in repo_memory/auto_approve_state.json
+# (gitignored) so the limit survives restarts and is shared by every review on
+# this host. The file maps "owner/repo" -> {"last_approved_at", "pr_url"}.
+_AUTO_APPROVE_STATE_FILE = "auto_approve_state.json"
+_AUTO_APPROVE_MIN_INTERVAL_SECONDS = 3600.0
+_AUTO_APPROVE_SEVERITY_RANK = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
+_AUTO_APPROVE_VERDICT_CONFIRMED = "CONFIRMED"
+
+
+def _auto_approve_state_path():
+    from pr_agent.algo.repo_memory import repo_memory_root
+
+    return repo_memory_root() / _AUTO_APPROVE_STATE_FILE
+
+
+def _read_auto_approve_state() -> dict:
+    try:
+        path = _auto_approve_state_path()
+        if not path.is_file():
+            return {}
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception as e:
+        get_logger().warning(f"Auto-approve state unreadable; treating as empty: {e}")
+        return {}
+
+
+def _auto_approve_last_approved_at(state: dict, repo: str):
+    entry = state.get(repo)
+    raw = entry.get("last_approved_at") if isinstance(entry, dict) else None
+    if not isinstance(raw, str):
+        return None
+    try:
+        parsed = datetime.datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=datetime.timezone.utc)
+    return parsed
+
+
+def _auto_approve_rate_limited(state: dict, repo: str, now) -> bool:
+    last = _auto_approve_last_approved_at(state, repo)
+    if last is None:
+        return False
+    return (now - last).total_seconds() < _AUTO_APPROVE_MIN_INTERVAL_SECONDS
+
+
+def _record_auto_approve(repo: str, now, pr_url: str = "") -> bool:
+    try:
+        state = _read_auto_approve_state()
+        state[repo] = {
+            "last_approved_at": now.isoformat().replace("+00:00", "Z"),
+            "pr_url": pr_url,
+        }
+        path = _auto_approve_state_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(state, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        return True
+    except Exception as e:
+        get_logger().warning(f"Failed to persist auto-approve state: {e}")
+        return False
 
 
 _STATE_BLOCK_INVALID_MARKER = "invalid_marker"
@@ -822,6 +948,11 @@ class PRReviewer:
             # log line. Both are best-effort and must never affect the review.
             self._publish_review_commit_status(review_failed=review_failed, review_error=review_error)
             self._log_outdated_rate()
+            # P1-3: conservative auto-approve. Runs only after the review
+            # outcome is known; internally gated on publish_output, findings,
+            # draft status, allowlist and the per-repo rate limit, and never
+            # approves a failed/skipped review.
+            self._maybe_auto_approve(review_failed=review_failed)
             if (partial_review_error is not None and not review_failed
                     and get_settings().config.get("propagate_tool_errors", False)):
                 raise partial_review_error
@@ -941,6 +1072,143 @@ class PRReviewer:
                 f"rate={rate:.2f} resolved={resolved} total={total}")
         except Exception as e:
             get_logger().warning(f"Outdated-rate log skipped: {type(e).__name__}: {e}")
+
+    def _auto_approve_repo(self) -> str:
+        provider = self.git_provider
+        repo = getattr(provider, "repo", None)
+        if repo:
+            return str(repo)
+        try:
+            return self._repo_slug_for_settings() or ""
+        except Exception:
+            return ""
+
+    def _auto_approve_findings_block(self, *, max_rank: int) -> str | None:
+        """Return None when the published findings satisfy the auto-approve policy.
+
+        Zero findings always pass. Any finding must classify at or below
+        ``max_rank`` (P0/P1 always block) AND carry a verifier CONFIRMED
+        verdict - a finding the verifier never confirmed, or one produced
+        while verification was off, is unverifiable and blocks approval.
+        """
+        issues = getattr(self, "_review_status_findings", None)
+        if not isinstance(issues, list):
+            return "review findings unavailable"
+        for issue in issues:
+            if not isinstance(issue, dict):
+                return "unparseable review finding"
+            severity = classify_issue_severity(
+                str(issue.get("issue_header") or ""),
+                str(issue.get("issue_content") or issue.get("issue_body") or ""))
+            if severity.p_code in ("P0", "P1"):
+                return f"blocking {severity.p_code} finding present"
+            rank = _AUTO_APPROVE_SEVERITY_RANK.get(severity.p_code, 99)
+            if rank > max_rank:
+                return f"finding severity {severity.p_code} exceeds auto_approve_max_severity"
+            verification = issue.get("verification")
+            verdict = verification.get("verdict") if isinstance(verification, dict) else None
+            if str(verdict or "").upper() != _AUTO_APPROVE_VERDICT_CONFIRMED:
+                return "finding is not verifier-confirmed"
+        return None
+
+    def _auto_approve_block_reason(self, *, review_failed: bool) -> str | None:
+        """Return None when every conservative auto-approve gate holds.
+
+        ``review_failed`` covers review errors, publish failures, and runs
+        that never produced a prediction (skipped/empty reviews). The first
+        failed gate's reason is returned for logging; "disabled" means the
+        feature flag is off and callers should stay silent.
+        """
+        settings = get_settings()
+        github_app = getattr(settings, "github_app", None)
+        if github_app is None or not _as_bool(github_app.get("auto_approve_enabled", False)):
+            return "disabled"
+        if review_failed:
+            return "review failed or was not published"
+        if not getattr(self, "prediction", None):
+            return "no completed review"
+        if not settings.config.publish_output:
+            return "publish_output disabled"
+        incremental = getattr(self, "incremental", None)
+        if incremental is not None and getattr(incremental, "is_incremental", False):
+            return "incremental review"
+        if getattr(self, "review_failed_chunk_count", 0):
+            return "incomplete chunked review"
+        if getattr(self, "remaining_files_list", None) or getattr(self, "partial_files_list", None):
+            return "incomplete file coverage"
+        repo = self._auto_approve_repo()
+        if not repo:
+            return "repo unknown"
+        allowlist = normalize_setting_list(
+            github_app.get("auto_approve_repos", []), split_commas=True)
+        allowlist = {str(item).strip().lower() for item in allowlist if str(item).strip()}
+        if allowlist and repo.lower() not in allowlist:
+            return f"repo {repo} not in auto_approve_repos"
+        draft_check = getattr(self.git_provider, "is_pr_draft", None)
+        try:
+            draft = draft_check() if callable(draft_check) else None
+        except Exception:
+            draft = None
+        if draft is not False:
+            return "draft PR or unknown draft status"
+        try:
+            max_severity = str(
+                github_app.get("auto_approve_max_severity", "P3") or "P3").strip().upper()
+        except Exception:
+            max_severity = "P3"
+        max_rank = _AUTO_APPROVE_SEVERITY_RANK.get(
+            max_severity, _AUTO_APPROVE_SEVERITY_RANK["P3"])
+        findings_block = self._auto_approve_findings_block(max_rank=max_rank)
+        if findings_block is not None:
+            return findings_block
+        now = datetime.datetime.now(datetime.timezone.utc)
+        if _auto_approve_rate_limited(_read_auto_approve_state(), repo, now):
+            return f"rate limit: repo {repo} approved within the last hour"
+        if not callable(getattr(self.git_provider, "approve_pull_request", None)):
+            return "provider cannot approve"
+        return None
+
+    def _maybe_auto_approve(self, *, review_failed: bool) -> None:
+        """Approve the PR when the conservative auto-approve policy fully holds (P1-3).
+
+        Best-effort like the commit-status hook: every failure is logged and
+        swallowed so approval can never break or mask the review. The
+        approval review's body carries the policy explanation, which is the
+        transparency record on the PR.
+        """
+        try:
+            reason = self._auto_approve_block_reason(review_failed=review_failed)
+            if reason == "disabled":
+                return
+            if reason is not None:
+                get_logger().info(f"Auto-approve skipped: {reason}")
+                return
+            provider = self.git_provider
+            repo = self._auto_approve_repo()
+            approve = provider.approve_pull_request
+            body = (
+                "✅ **Auto-approved by PR-Agent**\n\n"
+                "The conservative auto-approve policy (`github_app.auto_approve_enabled`) "
+                "approved this PR: the review completed and published successfully, there "
+                "are no P0/P1 findings, every reported finding is verifier-confirmed at "
+                "or below the configured severity ceiling, the PR is not a draft, and the "
+                "repo allowlist and per-repo rate limit passed."
+            )
+            if approve(body=body) is not True:
+                get_logger().warning(
+                    "Auto-approve policy passed but the provider did not accept the approval "
+                    "(unsupported provider or self-approval rejected)")
+                return
+            now = datetime.datetime.now(datetime.timezone.utc)
+            if not _record_auto_approve(
+                    repo, now, pr_url=getattr(provider, "pr_url", "") or ""):
+                get_logger().warning(
+                    "Auto-approve succeeded but the rate-limit state could not be persisted")
+            get_logger().info(
+                f"Auto-approved PR {getattr(provider, 'pr_url', repo)} (repo={repo})")
+        except Exception as e:
+            get_logger().warning(
+                f"Auto-approve skipped after an unexpected error: {type(e).__name__}: {e}")
 
     def _review_finding_state_enabled(self) -> bool:
         settings = get_settings()
@@ -2685,7 +2953,11 @@ class PRReviewer:
         if not isinstance(issue, dict):
             return None
         relevant_file = (issue.get("relevant_file") or "").strip()
-        issue_content = _SUGGESTION_FENCE_RE.sub("```text", (issue.get("issue_content") or "").strip())
+        raw_issue_content = (issue.get("issue_content") or "").strip()
+        if _fix_commit_suggestions_enabled(getattr(self, "git_provider", None)):
+            issue_content = _preserve_commit_suggestion_fences(raw_issue_content)
+        else:
+            issue_content = _SUGGESTION_FENCE_RE.sub("```text", raw_issue_content)
         issue_header = (issue.get("issue_header") or "").strip()
         if issue_header.lower() == "possible bug":
             issue_header = "Possible Issue"

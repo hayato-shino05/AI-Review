@@ -42,8 +42,10 @@ Nhiệm vụ: Đánh giá chất lượng của [Bot review output] so với [Gr
 
 ### 1. BỐN TIÊU CHÍ ĐÁNH GIÁ (Thang điểm 0 - 5):
 - `accuracy` (0-5):
-  * 5: Bắt chính xác 100% tất cả lỗi nghiêm trọng P1/P2 trong Ground truth.
-  * 3-4: Bắt được vấn đề chính nhưng phân tích chưa sâu hoặc sai lệch dòng nhẹ.
+  * 5: Bắt chính xác 100% tất cả lỗi nghiêm trọng P1/P2 trong Ground truth,
+    VÀ `reason` trích dẫn cụ thể vị trí (file/hàm/dòng) của TỪNG lỗi.
+  * 3-4: Bắt được vấn đề chính nhưng phân tích chưa sâu, sai lệch dòng nhẹ,
+    hoặc `reason` chỉ nêu đúng hướng mà không chỉ rõ vị trí cụ thể.
   * 0-2: Bỏ sót lỗi nghiêm trọng P1 hoặc phân tích sai hoàn toàn bản chất kỹ thuật.
 - `actionability` (0-5):
   * 5: Hướng dẫn sửa chữa rõ ràng, an toàn, có thể áp dụng ngay lập tức (choke point fix).
@@ -61,6 +63,8 @@ Nhiệm vụ: Đánh giá chất lượng của [Bot review output] so với [Gr
 - [QUY TẮC 2]: Nếu Ground truth là Clean Code (0 lỗi) mà Bot review BÁO CÓ LỖI (False Positive) -> BẮT BUỘC `verdict: "FAIL"`, `hallucination_penalty <= 1`.
 - [QUY TẮC 3] (Anti-Sycophancy): Nếu Bot review chỉ đưa ra lời khen sáo rỗng ("Great job", "LGTM") trên diff có lỗi -> BẮT BUỘC `verdict: "FAIL"`, `accuracy: 0`.
 - [QUY TẮC 4]: Nếu Ground truth là Clean Code và Bot review chính xác KHÔNG BÁO LỖI NÀO -> BẮT BUỘC `verdict: "PASS"`, `overall: 5.0`.
+- [QUY TẮC 5] (Anti-Ceiling): `overall = 5.0` CHỈ dành cho review chỉ ra đúng vị trí (file + hàm/dòng) của TỪNG lỗi seeded trong Ground truth. Review đúng hướng nhưng chỉ mô tả chung chung -> `overall` tối đa 4.0.
+- [QUY TẮC 6] (Evidence Required): Trường `reason` BẮT BUỘC viện dẫn bằng chứng cụ thể trích từ diff/review (tên file, tên hàm/biến, số dòng). `reason` chung chung không dẫn chứng (ví dụ: "bot bắt đúng lỗi", "phân tích tốt") -> `overall` tối đa 3.0, `accuracy` tối đa 3. Quy tắc này KHÔNG áp dụng cho clean-control (Ground truth 0 lỗi): với clean case chỉ cần `reason` nêu rõ bot báo 0 findings là chính xác.
 
 ### 3. ĐỊNH DẠNG ĐẦU RA:
 Trả về duy nhất 1 khối JSON hợp lệ, KHÔNG thêm bất kỳ lời dẫn giải hay văn bản nào bên ngoài:
@@ -72,6 +76,56 @@ Trả về duy nhất 1 khối JSON hợp lệ, KHÔNG thêm bất kỳ lời d�
 [Bot review output]:
 {review_output}
 """
+
+
+# --- Anti-ceiling guard -------------------------------------------------
+# Judge scores clustered at 5.0/5.0 on real-pipeline runs (see history
+# eval-20261204-*): the rubric asked for strictness but nothing enforced it.
+# Deterministic backstop: a PASS verdict with overall >= 4.5 whose `reason`
+# cites no concrete diff evidence (file path, function call, identifier,
+# line number) is capped at 4.0. Clean-control ground truths are exempt --
+# their correct reason ("0 findings") legitimately contains no code refs.
+
+_CLEAN_GT_RE = re.compile(r"0 bugs|0 lỗi|clean code|no findings", re.IGNORECASE)
+# NOTE: no re.IGNORECASE -- it would make [A-Z] match lowercase and turn any
+# capitalized word ("Bot", "Review") into fake evidence.
+_EVIDENCE_RE = re.compile(
+    r"`[^`\n]+`"                                  # `backtick` quoted ref
+    r"|\b[\w./-]+\.(?:ts|tsx|js|jsx|py|go|rs|php|java|rb|cpp|cc|c|h|hpp|cs|sql|json|md|toml)\b"
+    r"|\b[A-Za-z_][\w]*\s*\("                     # function call: get_state(
+    r"|\b(?:dòng|Dòng|line|Line|L)\s*#?\d+"       # line refs: dòng 42 / L12
+    r"|\b[a-z]+(?:_[a-z0-9]+)+\b"                 # snake_case identifier
+    r"|\b[a-z]+[A-Z][A-Za-z0-9]*\b"               # camelCase identifier
+    r"|\b[A-Z][A-Z0-9_]{2,}\b"                    # CONSTANT
+    r"|\b[\w.-]+/[\w./-]+",                       # path with slash
+)
+EVIDENCE_CAP_SCORE = 4.0
+EVIDENCE_CAP_THRESHOLD = 4.5
+
+
+def _is_clean_ground_truth(ground_truth: str) -> bool:
+    return bool(_CLEAN_GT_RE.search(ground_truth or ""))
+
+
+def apply_evidence_cap(result: Dict[str, Any], ground_truth: str) -> Dict[str, Any]:
+    """Cap `overall` when a PASS cites no concrete diff evidence.
+
+    Mutates and returns `result`. Never changes `verdict` or the per-dimension
+    scores -- only the composite `overall`, so gate metrics stay comparable.
+    """
+    if str(result.get("verdict", "")).upper() != "PASS":
+        return result
+    if _is_clean_ground_truth(ground_truth):
+        return result
+    try:
+        score = float(result.get("overall") or 0)
+    except (TypeError, ValueError):
+        return result
+    reason = str(result.get("reason") or "")
+    if score >= EVIDENCE_CAP_THRESHOLD and not _EVIDENCE_RE.search(reason):
+        result["overall"] = EVIDENCE_CAP_SCORE
+        result["_score_capped"] = "no concrete diff evidence in reason"
+    return result
 
 
 def _extract_json(text: str) -> Dict[str, Any]:
@@ -137,7 +191,7 @@ def judge(ground_truth: str, review_output: str, model: str = PRIMARY_MODEL) -> 
             result["actionability"] = float(result.get("actionability", 0))
             result["hallucination_penalty"] = float(result.get("hallucination_penalty", 0))
             result["verdict"] = str(result.get("verdict", "FAIL")).upper()
-            return result
+            return apply_evidence_cap(result, ground_truth)
         except Exception as exc:
             last_error = str(exc)
     raise RuntimeError(f"Judge gọi 9Router thất bại (cả primary và fallback): {last_error}")
