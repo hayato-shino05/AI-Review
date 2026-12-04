@@ -85,6 +85,127 @@ const I18N = {
     "set.note_restart": "read-only view — config changes require a service restart",
     "set.loading": "Loading settings…", "empty.settings": "No settings reported.",
     "err.settings": "Could not load settings",
+
+    "rv.inbox": "PR inbox", "rv.inbox.note": "one row per PR — events and run history merged",
+    "rv.raw": "Raw event feed", "rv.raw.note": "{n} events",
+    "empty.inbox": "No reviews yet — inbox rows appear once the service logs PR activity.",
+    "th.last": "Last seen", "th.findings": "Findings",
+    "st.reviewing": "reviewing", "st.done": "done", "st.failed": "failed",
+    "rv.open_gh": "Open on GitHub", "rv.back": "All reviews",
+    "rv.detail.note": "run history and event timeline",
+    "rv.runs": "Run history", "rv.timeline": "Event timeline",
+    "rv.summary": "{runs} runs · {events} events",
+    "empty.runs": "No recorded runs for this PR.",
+    "empty.pr_events": "No events recorded for this PR.",
+    "tip.pr_num": "Pull request number parsed from the webhook api_url",
+    "tip.run_outcome": "Latest recorded outcome for this run",
+    "tip.run_findings": "Findings emitted, split by severity",
+    "tip.run_model": "Model that produced the review",
+    "tip.run_error": "Error detail when the run failed",
+    "tip.retrigger": "Queue a fresh /review for this PR — coalesces if one is running",
+    "th.outcome": "Outcome", "th.trigger": "Trigger", "th.model": "Model", "th.error": "Error",
+    "th.sev": "P1/P2/P3",
+
+    "pal.open": "Command palette", "pal.ph": "Type a command or search…",
+    "pal.empty": "No matches.", "pal.hint": "↑↓ move · ↵ select · esc close",
+    "act.refresh": "Reload current view",
+    "act.lang": "Toggle language (EN ⇄ VI)",
+    "act.retrigger_all": "Retrigger every PR in the inbox",
+    "act.goto": "Go to",
+
+    "an.title": "Review analytics", "an.note": "aggregated review runs",
+    "an.reviews": "Reviews", "an.success": "Success rate", "an.avg_dur": "Avg duration",
+    "an.findings": "Findings by severity", "an.per_day": "Reviews per day",
+    "an.top_repos": "Top repositories", "an.models": "Model usage",
+
+    "ev.run": "Run evals", "ev.running": "Running…",
+    "ev.busy": "An eval run is already in progress",
+    "ev.job": "Eval job {id} — {status}",
+    "err.eval_run": "Could not start eval run",
+    "toast.eval_started": "Eval run started — job {id}",
+
+    "tip.uptime": "Wall-clock time since the service process started",
+    "tip.in_review": "Reviews in flight plus reruns queued in the dispatch queue",
+    "tip.breakers": "Models currently in circuit-open cooldown after failures",
+    "tip.errors": "ERROR/CRITICAL lines counted in the tail of the service log",
+    "tip.breaker_open": "Circuit open: model is in cooldown after failures; retries resume automatically",
+    "tip.breaker_closed": "Circuit closed: model is healthy",
+    "tip.breaker_kind": "server = provider 5xx/timeout, quota = rate-limit quota exhausted",
+    "tip.chain_primary": "Primary model — first choice for every LLM call",
+    "tip.chain_fallback": "Fallback {n} — used when earlier models fail",
+    "tip.recall_col": "Fraction of seeded true-positive bugs the reviewer caught",
+    "tip.p1_col": "Severity-P1 bugs caught / total seeded",
+    "tip.fp_col": "False-positive findings emitted",
+    "tip.judge_col": "LLM judge score out of 5",
+    "tip.duration_col": "Wall-clock duration of the eval run",
+    "tip.delta_col": "Change vs previous recorded run",
+    "tip.best": "Best recall across recorded runs",
+    "tip.spec_suite": "Eval spec suite — structured cases run by evals/runner.py",
+    "lvl.title.INFO": "Informational log",
+    "lvl.title.WARNING": "Something degraded but recovered or tolerated",
+    "lvl.title.ERROR": "Operation failed — check Stream tab",
+    "lvl.title.CRITICAL": "Critical failure — check Stream tab",
+    "set.hint.fallback": "Configuration value — changes require service restart",
+
+    "nav.tip.overview": "Service health, queue, breakers",
+    "nav.tip.reviews": "Review inbox, run history, raw events",
+    "nav.tip.eval": "Eval runner history & verifier stats",
+    "nav.tip.benchmark": "Benchmark runs vs previous",
+    "nav.tip.logs": "Live service log",
+    "nav.tip.settings": "Effective configuration (read-only)",
+    "conn.tip": "Green = API reachable, red = unreachable",
+    "clock.tip": "Local server time",
+    "aria.sections": "Sections", "aria.lang": "Language",
+    "rv.filter_aria": "Filter reviews", "lg.filter_aria": "Filter logs",
+    "tip.log_filter": "Case-insensitive substring filter over the visible buffer",
+    "tip.autoscroll": "Auto-scroll to newest lines",
+    "tip.log_pause": "Pause/resume rendering — stream keeps buffering",
+
+    "set.hint.model": "Primary LLM model used for review calls",
+    "set.hint.fallback_models": "Ordered fallback models tried when earlier ones fail",
+    "set.hint.model_weak": "Cheaper model used for lightweight tasks",
+    "set.hint.ai_timeout": "Per-call LLM timeout in seconds; free-tier models need ~300",
+    "set.hint.http_request_timeout": "HTTP timeout for outbound API requests",
+    "set.hint.num_retries": "Retries per failed LLM call before falling back",
+    "set.hint.retry_same_model_on_timeout": "Retry the same model after a timeout",
+    "set.hint.retry_same_model_on_length": "Retry the same model after a length error",
+    "set.hint.response_language": "Language used for review output",
+    "set.hint.log_level": "Minimum log level emitted by the service",
+    "set.hint.max_output_tokens": "Maximum tokens requested per LLM response",
+    "set.hint.deployment_type": "GitHub integration mode: app or actions",
+    "set.hint.app_id": "GitHub App ID used for webhook authentication",
+    "set.hint.installation_id": "GitHub App installation ID on the target account",
+    "set.hint.api_base": "Base URL of the OpenAI-compatible API endpoint",
+    "set.hint.enable_large_pr_chunking": "Split oversized PR diffs into chunks for review",
+    "set.hint.max_number_of_calls": "Maximum LLM calls allowed per review run",
+    "set.hint.semantic_chunking": "Group diff hunks semantically before review",
+    "set.hint.chunk_prior_findings_summary": "Summarize prior findings when chunking",
+    "set.hint.business_logic_pass_enabled": "Extra pass checking business-logic regressions",
+    "set.hint.business_logic_pass_model": "Model used for the business-logic pass",
+    "set.hint.business_logic_pass_timeout_seconds": "Timeout for the business-logic pass",
+    "set.hint.business_logic_pass_repo_context_max_chars": "Max repo context chars for the pass",
+    "set.hint.business_logic_pass_max_chunks": "Max chunks the business-logic pass reviews",
+    "set.hint.finding_verification_enabled": "Verify emitted findings before publishing",
+    "set.hint.finding_verification_batch_size": "Findings verified per batch",
+    "set.hint.finding_verification_timeout_seconds": "Timeout per verification batch",
+    "set.hint.finding_verification_total_timeout_seconds": "Total timeout for verification",
+    "set.hint.learnings_enabled": "Capture repo learnings and inject them into reviews",
+    "set.hint.learnings_max_chars": "Max characters of learnings injected per review",
+    "set.hint.inline_key_issues": "Post key issues as inline PR comments",
+    "set.hint.persistent_inline_comments": "Keep inline comments across review runs",
+    "set.hint.num_max_findings": "Maximum findings reported per review",
+    "set.hint.enable_review_skip": "Skip review when the diff is trivial",
+    "set.hint.final_update_message": "Message posted when the review finishes",
+    "set.hint.enable_intro_text": "Post an intro comment on the PR",
+    "set.hint.enable_help_text": "Post a help/usage comment on the PR",
+    "set.hint.enable_review_coverage_footer": "Append a coverage footer to the review",
+    "set.hint.require_risk_assessment": "Require a risk assessment in the review",
+    "set.hint.require_merge_recommendation": "Require a merge recommendation",
+    "set.hint.require_failure_modes": "Require listed failure modes in the review",
+    "set.hint.review_dimensions_enabled": "Enable per-dimension review checks",
+    "set.hint.enabled": "Enable this feature group",
+    "set.hint.paths": "Paths/globs this feature applies to",
+    "set.hint.max_skills_tokens": "Token budget for skills context",
   },
   vi: {
     "nav.overview": "Hiện tại", "nav.reviews": "Đánh giá", "nav.eval": "Eval",
@@ -163,6 +284,127 @@ const I18N = {
     "set.note_restart": "chế độ chỉ đọc — thay đổi cấu hình cần khởi động lại dịch vụ",
     "set.loading": "Đang tải cài đặt…", "empty.settings": "Không có cài đặt nào.",
     "err.settings": "Không tải được cài đặt",
+
+    "rv.inbox": "Hộp thư PR", "rv.inbox.note": "mỗi PR một dòng — gộp sự kiện và lịch sử chạy",
+    "rv.raw": "Luồng sự kiện thô", "rv.raw.note": "{n} sự kiện",
+    "empty.inbox": "Chưa có review nào — dòng hộp thư xuất hiện khi dịch vụ ghi nhận hoạt động PR.",
+    "th.last": "Gần nhất", "th.findings": "Findings",
+    "st.reviewing": "đang review", "st.done": "xong", "st.failed": "lỗi",
+    "rv.open_gh": "Mở trên GitHub", "rv.back": "Tất cả review",
+    "rv.detail.note": "lịch sử chạy và timeline sự kiện",
+    "rv.runs": "Lịch sử chạy", "rv.timeline": "Timeline sự kiện",
+    "rv.summary": "{runs} lần chạy · {events} sự kiện",
+    "empty.runs": "Chưa có lần chạy nào được ghi cho PR này.",
+    "empty.pr_events": "Chưa có sự kiện nào cho PR này.",
+    "tip.pr_num": "Số pull request đọc từ api_url của webhook",
+    "tip.run_outcome": "Kết quả gần nhất được ghi cho lần chạy này",
+    "tip.run_findings": "Findings phát ra, chia theo mức độ",
+    "tip.run_model": "Model đã tạo review",
+    "tip.run_error": "Chi tiết lỗi khi lần chạy thất bại",
+    "tip.retrigger": "Xếp một /review mới cho PR này — gộp nếu đang chạy",
+    "th.outcome": "Kết quả", "th.trigger": "Trigger", "th.model": "Model", "th.error": "Lỗi",
+    "th.sev": "P1/P2/P3",
+
+    "pal.open": "Bảng lệnh", "pal.ph": "Nhập lệnh hoặc tìm kiếm…",
+    "pal.empty": "Không có kết quả.", "pal.hint": "↑↓ di chuyển · ↵ chọn · esc đóng",
+    "act.refresh": "Tải lại trang hiện tại",
+    "act.lang": "Đổi ngôn ngữ (EN ⇄ VI)",
+    "act.retrigger_all": "Chạy lại tất cả PR trong hộp thư",
+    "act.goto": "Đi tới",
+
+    "an.title": "Phân tích review", "an.note": "tổng hợp các lần chạy review",
+    "an.reviews": "Review", "an.success": "Tỷ lệ thành công", "an.avg_dur": "TB thời lượng",
+    "an.findings": "Findings theo mức", "an.per_day": "Review mỗi ngày",
+    "an.top_repos": "Repo nhiều nhất", "an.models": "Model đã dùng",
+
+    "ev.run": "Chạy eval", "ev.running": "Đang chạy…",
+    "ev.busy": "Đang có một lần chạy eval",
+    "ev.job": "Job eval {id} — {status}",
+    "err.eval_run": "Không khởi động được eval",
+    "toast.eval_started": "Đã bắt đầu eval — job {id}",
+
+    "tip.uptime": "Thời gian chạy kể từ khi tiến trình dịch vụ khởi động",
+    "tip.in_review": "Các review đang chạy cộng thêm lượt chạy lại trong hàng đợi dispatch",
+    "tip.breakers": "Các model đang trong thời gian cooldown circuit-open sau lỗi",
+    "tip.errors": "Số dòng ERROR/CRITICAL trong phần cuối log dịch vụ",
+    "tip.breaker_open": "Circuit mở: model đang cooldown sau lỗi; tự thử lại sau",
+    "tip.breaker_closed": "Circuit đóng: model hoạt động bình thường",
+    "tip.breaker_kind": "server = lỗi 5xx/timeout của provider, quota = hết quota rate-limit",
+    "tip.chain_primary": "Model chính — lựa chọn đầu tiên cho mọi lời gọi LLM",
+    "tip.chain_fallback": "Fallback {n} — dùng khi các model trước đó lỗi",
+    "tip.recall_col": "Tỷ lệ bug true-positive đã gieo mà reviewer bắt được",
+    "tip.p1_col": "Bug P1 bắt được / tổng số đã gieo",
+    "tip.fp_col": "Findings false-positive phát ra",
+    "tip.judge_col": "Điểm judge LLM, thang 5",
+    "tip.duration_col": "Thời lượng chạy eval tính theo giờ đồng hồ",
+    "tip.delta_col": "Thay đổi so với lần chạy được ghi trước đó",
+    "tip.best": "Recall cao nhất trong các lần chạy đã ghi",
+    "tip.spec_suite": "Spec suite eval — các case có cấu trúc chạy bởi evals/runner.py",
+    "lvl.title.INFO": "Log thông tin",
+    "lvl.title.WARNING": "Có dấu hiệu suy giảm nhưng đã phục hồi hoặc được chấp nhận",
+    "lvl.title.ERROR": "Thao tác thất bại — xem tab Luồng log",
+    "lvl.title.CRITICAL": "Lỗi nghiêm trọng — xem tab Luồng log",
+    "set.hint.fallback": "Giá trị cấu hình — thay đổi cần khởi động lại dịch vụ",
+
+    "nav.tip.overview": "Sức khỏe dịch vụ, hàng đợi, circuit",
+    "nav.tip.reviews": "Hộp thư review, lịch sử chạy, sự kiện thô",
+    "nav.tip.eval": "Lịch sử eval & thống kê verifier",
+    "nav.tip.benchmark": "So sánh các lần chạy benchmark",
+    "nav.tip.logs": "Log dịch vụ trực tiếp",
+    "nav.tip.settings": "Cấu hình hiệu lực (chỉ đọc)",
+    "conn.tip": "Xanh = API truy cập được, đỏ = không truy cập được",
+    "clock.tip": "Giờ máy chủ cục bộ",
+    "aria.sections": "Các mục", "aria.lang": "Ngôn ngữ",
+    "rv.filter_aria": "Lọc review", "lg.filter_aria": "Lọc log",
+    "tip.log_filter": "Lọc chuỗi con không phân biệt hoa thường trên buffer hiển thị",
+    "tip.autoscroll": "Tự cuộn tới dòng mới nhất",
+    "tip.log_pause": "Tạm dừng/tiếp tục render — stream vẫn đệm tiếp",
+
+    "set.hint.model": "Model LLM chính dùng cho các lời gọi review",
+    "set.hint.fallback_models": "Danh sách model fallback theo thứ tự khi model trước lỗi",
+    "set.hint.model_weak": "Model rẻ hơn dùng cho các tác vụ nhẹ",
+    "set.hint.ai_timeout": "Timeout mỗi lời gọi LLM (giây); model free-tier cần ~300",
+    "set.hint.http_request_timeout": "Timeout HTTP cho các request API đi ra ngoài",
+    "set.hint.num_retries": "Số lần retry mỗi lời gọi LLM lỗi trước khi fallback",
+    "set.hint.retry_same_model_on_timeout": "Retry cùng model sau khi timeout",
+    "set.hint.retry_same_model_on_length": "Retry cùng model sau lỗi độ dài",
+    "set.hint.response_language": "Ngôn ngữ dùng cho output review",
+    "set.hint.log_level": "Mức log tối thiểu dịch vụ phát ra",
+    "set.hint.max_output_tokens": "Số token tối đa yêu cầu cho mỗi response LLM",
+    "set.hint.deployment_type": "Chế độ tích hợp GitHub: app hoặc actions",
+    "set.hint.app_id": "GitHub App ID dùng xác thực webhook",
+    "set.hint.installation_id": "GitHub App installation ID trên tài khoản đích",
+    "set.hint.api_base": "Base URL của endpoint tương thích OpenAI",
+    "set.hint.enable_large_pr_chunking": "Chia diff PR quá lớn thành nhiều chunk để review",
+    "set.hint.max_number_of_calls": "Số lời gọi LLM tối đa cho mỗi lần review",
+    "set.hint.semantic_chunking": "Gộp các hunk diff theo ngữ nghĩa trước khi review",
+    "set.hint.chunk_prior_findings_summary": "Tóm tắt findings trước đó khi chia chunk",
+    "set.hint.business_logic_pass_enabled": "Bật thêm pass kiểm tra hồi quy business-logic",
+    "set.hint.business_logic_pass_model": "Model dùng cho pass business-logic",
+    "set.hint.business_logic_pass_timeout_seconds": "Timeout cho pass business-logic",
+    "set.hint.business_logic_pass_repo_context_max_chars": "Số ký tự repo context tối đa cho pass",
+    "set.hint.business_logic_pass_max_chunks": "Số chunk tối đa pass business-logic review",
+    "set.hint.finding_verification_enabled": "Xác minh findings trước khi publish",
+    "set.hint.finding_verification_batch_size": "Số findings xác minh mỗi batch",
+    "set.hint.finding_verification_timeout_seconds": "Timeout mỗi batch xác minh",
+    "set.hint.finding_verification_total_timeout_seconds": "Tổng timeout cho việc xác minh",
+    "set.hint.learnings_enabled": "Ghi nhận learnings của repo và đưa vào review",
+    "set.hint.learnings_max_chars": "Số ký tự learnings tối đa đưa vào mỗi review",
+    "set.hint.inline_key_issues": "Đăng các vấn đề chính thành comment inline trên PR",
+    "set.hint.persistent_inline_comments": "Giữ comment inline qua các lần review",
+    "set.hint.num_max_findings": "Số findings tối đa báo cáo mỗi review",
+    "set.hint.enable_review_skip": "Bỏ qua review khi diff quá đơn giản",
+    "set.hint.final_update_message": "Nội dung đăng khi review hoàn tất",
+    "set.hint.enable_intro_text": "Đăng comment giới thiệu trên PR",
+    "set.hint.enable_help_text": "Đăng comment hướng dẫn sử dụng trên PR",
+    "set.hint.enable_review_coverage_footer": "Thêm footer coverage vào review",
+    "set.hint.require_risk_assessment": "Yêu cầu đánh giá rủi ro trong review",
+    "set.hint.require_merge_recommendation": "Yêu cầu khuyến nghị merge",
+    "set.hint.require_failure_modes": "Yêu cầu liệt kê failure modes trong review",
+    "set.hint.review_dimensions_enabled": "Bật các kiểm tra theo từng dimension",
+    "set.hint.enabled": "Bật nhóm tính năng này",
+    "set.hint.paths": "Đường dẫn/glob mà tính năng này áp dụng",
+    "set.hint.max_skills_tokens": "Ngân sách token cho skills context",
   },
 };
 
@@ -181,6 +423,12 @@ function applyChrome() {
   document.querySelectorAll("[data-i18n]").forEach(el => {
     el.textContent = t(el.dataset.i18n);
   });
+  document.querySelectorAll("[data-i18n-title]").forEach(el => {
+    el.title = t(el.dataset.i18nTitle);
+  });
+  document.querySelectorAll("[data-i18n-aria]").forEach(el => {
+    el.setAttribute("aria-label", t(el.dataset.i18nAria));
+  });
   const sel = $("#lang");
   if (sel && sel.value !== lang) sel.value = lang;
 }
@@ -193,11 +441,10 @@ $("#lang").addEventListener("change", (e) => {
 
 let sse = null, sseAlive = false, pollTimer = null, clockTimer = null, tickTimer = null;
 
-/* Native-tooltip text for log levels (English only, per UI policy). */
-const LVL_TITLES = {
-  INFO: "Informational log",
-  WARNING: "Something degraded but recovered or tolerated",
-  ERROR: "Operation failed — check Stream tab",
+/* Native-tooltip text for log levels, localized via the dictionary. */
+const lvlTitle = (level) => {
+  const key = "lvl.title." + level;
+  return I18N.en[key] ? t(key) : "";
 };
 
 /* ---------- utils ---------- */
@@ -268,14 +515,25 @@ function errBox(msg) {
 /* ---------- router ---------- */
 function route() {
   const raw = location.hash.replace("#/", "") || "overview";
-  const [r, qs] = raw.split("?");
-  const name = titles[r] ? r : "overview";
+  const [pathPart, qs] = raw.split("?");
+  const seg = pathPart.split("/");
+  let name = seg[0];
   const params = new URLSearchParams(qs || "");
+  let detail = null;
+  if (name === "reviews" && seg.length >= 3 && seg[seg.length - 1]) {
+    const pr = seg[seg.length - 1];
+    const repoRaw = seg.slice(1, -1).join("/");
+    try { detail = { repo: decodeURIComponent(repoRaw), pr }; }
+    catch (e) { detail = { repo: repoRaw, pr }; }
+  }
+  if (!titles[name]) name = "overview";
   applyChrome();
   document.querySelectorAll(".nav a").forEach(a =>
     a.classList.toggle("active", a.dataset.route === name));
   clearInterval(pollTimer); clearInterval(tickTimer); pollTimer = tickTimer = null;
+  clearInterval(_evalJobTimer); _evalJobTimer = null;
   closeSSE();
+  if (detail) { renderReviewDetail(detail.repo, detail.pr); return; }
   ({ overview: renderOverview, reviews: () => renderReviews(params), eval: renderEval,
      benchmark: renderBenchmark, logs: renderLogs, settings: renderSettings })[name]();
 }
@@ -328,14 +586,14 @@ function renderStats(ov, q, c, a) {
   el.className = "stats";
   el.innerHTML = [
     [t("stat.uptime"), fmtDur(ov.uptime_seconds), t("stat.pid", { pid: ov.pid }),
-      "Wall-clock time since the service process started"],
+      t("tip.uptime")],
     [t("stat.in_review"), active, t("stat.reruns", { n: pending }),
-      "Reviews in flight plus reruns queued in the dispatch queue"],
+      t("tip.in_review")],
     [t("stat.breakers_open"), open, t("stat.models", { n: c.models.length }),
-      "Models currently in circuit-open cooldown after failures"],
+      t("tip.breakers")],
     [t("stat.errors"), errs, fmtBytes(ov.log_size),
-      "ERROR/CRITICAL lines counted in the tail of the service log"],
-  ].map(([l, v, s, tip]) => `<div class="stat" title="${tip}"><span class="s-label">${l}</span>
+      t("tip.errors")],
+  ].map(([l, v, s, tip]) => `<div class="stat" title="${esc(tip)}"><span class="s-label">${l}</span>
       <span class="s-num ${l === t("stat.errors") && errs ? "bad" : ""}">${v}</span>
       <span class="s-sub">${s}</span></div>`).join("");
 }
@@ -349,9 +607,14 @@ function renderQueue(q) {
       <th>${t("th.repo")}</th><th>${t("th.pr")}</th><th>${t("th.state")}</th><th>${t("th.elapsed")}</th><th>${t("th.rerun")}</th>
     </tr></thead><tbody>${q.items.map(i => {
       const pr = (i.api_url.match(/\/pulls\/(\d+)/) || [])[1] || "";
+      const repoFull = i.repo_full || i.key;
+      const repoShort = i.repo || repoFull;
+      const detailHref = pr ? `#/reviews/${encodeURIComponent(repoFull)}/${pr}`
+                            : `#/reviews?q=${encodeURIComponent(repoShort)}`;
+      const prHref = `#/reviews?q=${encodeURIComponent(repoShort + (pr ? " #" + pr : ""))}`;
       return `<tr>
-        <td class="mono nowrap">${esc(i.repo_full || i.key)}</td>
-        <td class="mono">${pr ? "#" + esc(pr) : "—"}</td>
+        <td class="mono nowrap"><a href="${detailHref}" title="${esc(repoFull)}">${esc(repoShort)}</a></td>
+        <td class="mono">${pr ? `<a href="${prHref}">#${esc(pr)}</a>` : "—"}</td>
         <td><span class="st ${i.active ? "st-run" : "st-idle"}">${i.active ? t("st.running") : t("st.idle")}</span></td>
         <td class="mono nowrap" ${i.active ? `data-since="${now}"` : ""}>${i.active ? "0s" : "—"}</td>
         <td>${i.pending_run
@@ -369,10 +632,8 @@ function renderBreakers(c) {
     return `<div class="breaker ${m.open ? "open" : "closed"}">
       <span class="b-name" title="${esc(m.model)}">${esc(m.model.replace(/^openai\//, ""))}</span>
       <span class="b-track"><span class="b-fill" style="width:${m.open ? pct : 100}%"></span></span>
-      <span class="b-state" title="${m.open
-        ? "Circuit open: model is in cooldown after failures; retries resume automatically"
-        : "Circuit closed: model is healthy"}">${m.open ? `${t("st.queued")} ${fmtDur(m.remaining_seconds)}` : t("st.idle")}</span>
-      <span class="b-kind" title="server = provider 5xx/timeout, quota = rate-limit quota exhausted">${esc(m.kind)}</span>
+      <span class="b-state" title="${esc(m.open ? t("tip.breaker_open") : t("tip.breaker_closed"))}">${m.open ? `${t("st.queued")} ${fmtDur(m.remaining_seconds)}` : t("st.idle")}</span>
+      <span class="b-kind" title="${esc(t("tip.breaker_kind"))}">${esc(m.kind)}</span>
     </div>`;
   }).join("");
 }
@@ -381,8 +642,8 @@ function renderChain(m) {
   const el = $("#ov-chain"); if (!el) return;
   el.dataset.loaded = "1";
   const links = [];
-  if (m.primary) links.push(`<span class="link primary" title="Primary model — first choice for every LLM call">${esc(m.primary)}</span>`);
-  (m.fallbacks || []).forEach((f, i) => links.push(`<span class="link" title="Fallback ${i + 1} — used when earlier models fail">${esc(f)}</span>`));
+  if (m.primary) links.push(`<span class="link primary" title="${esc(t("tip.chain_primary"))}">${esc(m.primary)}</span>`);
+  (m.fallbacks || []).forEach((f, i) => links.push(`<span class="link" title="${esc(t("tip.chain_fallback", { n: i + 1 }))}">${esc(f)}</span>`));
   el.innerHTML = links.length ? `<div class="chain">${links.join("")}</div>`
     : empty(t("empty.chain"));
 }
@@ -395,50 +656,228 @@ function renderEvents(a) {
     : `<table class="tbl"><thead><tr><th>${t("th.when")}</th><th>${t("th.level")}</th><th>${t("th.event")}</th></tr></thead><tbody>${
       rows.map(e => `<tr>
         <td class="nowrap faint mono" style="font-size:11px">${esc(fmtClock(e.ts) || e.time.slice(11))}</td>
-        <td><span class="lvl lvl-${e.level}">${e.level}</span></td>
+        <td><span class="lvl lvl-${e.level}"${lvlTitle(e.level) ? ` title="${esc(lvlTitle(e.level))}"` : ""}>${e.level}</span></td>
         <td class="dim" style="max-width:520px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(e.message)}">${esc(e.message)}</td>
       </tr>`).join("")}</tbody></table>`;
 }
 
 /* ---------- Reviews ---------- */
+const GH_DONE_RE = /published \d+ review finding|successfully updated pr body|review summary already published|review (completed|finished)/i;
+const GH_REVIEW_RE = /reviewing pr|starting review/i;
+const GH_PR_URL = (repo, pr) => `https://github.com/${repo}/pull/${pr}`;
+const rvHref = (repo, pr) => `#/reviews/${encodeURIComponent(repo)}/${encodeURIComponent(pr)}`;
+
+let _rvEvents = [];
+let _rvRuns = null;   // null = /runs endpoint unavailable; [] = loaded, empty
+let _rvInbox = [];    // last rendered inbox rows (used by the command palette)
+
+const prNum = (v) => (String(v ?? "").match(/\d+/) || [""])[0];
+/* run.ts is an ISO-8601 string from review_run_store; tolerate unix seconds too. */
+const runTs = (r) => {
+  const v = r && r.ts;
+  if (typeof v === "number") return v;
+  const p = Date.parse(v);
+  return Number.isNaN(p) ? 0 : p / 1000;
+};
+const repoTail = (r) => String(r || "").split("/").pop().toLowerCase();
+function sameRepo(a, b) {
+  a = String(a || "").toLowerCase(); b = String(b || "").toLowerCase();
+  if (!a || !b) return false;
+  if (a === b || a.endsWith("/" + b) || b.endsWith("/" + a)) return true;
+  const sa = a.includes("/"), sb = b.includes("/");
+  return (!sa || !sb) && repoTail(a) === repoTail(b);
+}
+function samePr(run, pr) {
+  const rp = prNum(run.pr ?? run.pull_request ?? run.api_url ?? run.pr_number);
+  return !!rp && rp === prNum(pr);
+}
+
+async function fetchRuns(qs) {
+  try { return await api("/runs" + (qs || "?limit=200")); }
+  catch (e) { return null; }
+}
+
+/* Events arrive newest-first; the first recognizable marker wins. */
+function statusFromEvents(events) {
+  for (const e of events.slice(0, 80)) {
+    const msg = e.message || "";
+    if (e.level === "ERROR" || e.level === "CRITICAL") return { st: "failed" };
+    if (GH_DONE_RE.test(msg)) {
+      const m = msg.match(/published (\d+)/i);
+      return { st: "done", findings: m ? +m[1] : null };
+    }
+    if (GH_REVIEW_RE.test(msg)) return { st: "reviewing" };
+  }
+  return { st: "" };
+}
+function runStatus(run) {
+  const o = String(run.outcome || "").toLowerCase();
+  if (/success|ok$|done|complet|finish/.test(o)) return "done";
+  if (/fail|error|cancel|abort/.test(o)) return "failed";
+  if (/run|progress|pend|active|review/.test(o)) return "reviewing";
+  return o || "";
+}
+const stLabel = (st) => st === "reviewing" ? t("st.reviewing")
+  : st === "done" ? t("st.done")
+  : st === "failed" ? t("st.failed") : (st || "—");
+const stClass = (st) => st === "reviewing" ? "st-run" : st === "done" ? "st-run"
+  : st === "failed" ? "st-err" : "st-idle";
+
+function runFindings(run) {
+  if (!run) return null;
+  if (run.p1_count != null || run.p2_count != null || run.p3_count != null)
+    return { p1: run.p1_count ?? 0, p2: run.p2_count ?? 0, p3: run.p3_count ?? 0 };
+  if (run.findings_count != null) return { total: run.findings_count };
+  return null;
+}
+function findingsCell(f, evCount) {
+  if (f && f.p1 != null) {
+    return `<span class="mono nowrap" title="${esc(t("tip.run_findings"))}">${f.p1}/${f.p2}/${f.p3}</span>`;
+  }
+  const n = f ? f.total : evCount;
+  return n == null ? '<span class="faint">—</span>' : `<span class="mono">${fmtNum(n)}</span>`;
+}
+
+function buildInbox(q) {
+  const groups = new Map();
+  for (const e of _rvEvents) {
+    if (!e.repo || !e.pr) continue;
+    const k = e.repo + "|" + e.pr;
+    let g = groups.get(k);
+    if (!g) { g = { repo: e.repo, pr: e.pr, events: [], lastTs: 0 }; groups.set(k, g); }
+    g.events.push(e);
+    if ((e.ts || 0) > g.lastTs) g.lastTs = e.ts || 0;
+  }
+  if (_rvRuns) for (const r of _rvRuns) {
+    const pr = prNum(r.pr ?? r.pull_request ?? r.api_url ?? r.pr_number);
+    if (!pr) continue;
+    let g = null;
+    for (const cand of groups.values()) {
+      if (samePr(r, cand.pr) && sameRepo(r.repo, cand.repo)) { g = cand; break; }
+    }
+    if (!g) {
+      g = { repo: String(r.repo || ""), pr, events: [], lastTs: 0, runOnly: true };
+      groups.set(g.repo + "|" + g.pr, g);
+    }
+    (g.runs = g.runs || []).push(r);
+    const ts = runTs(r);
+    if (ts > g.lastTs) g.lastTs = ts;
+  }
+  const needle = (q || "").toLowerCase();
+  const rows = [...groups.values()].filter(g =>
+    !needle || (g.repo + " " + g.pr + " " +
+      g.events.map(e => e.message).join(" ")).toLowerCase().includes(needle));
+  rows.sort((a, b) => b.lastTs - a.lastTs);
+  return rows;
+}
+
+function renderInbox(rows) {
+  const el = $("#rv-inbox"); if (!el) return;
+  el.dataset.loaded = "1";
+  const note = $("#rv-inbox-note");
+  if (note) note.textContent = t("rv.inbox.note");
+  if (!rows.length) { el.innerHTML = empty(t("empty.inbox")); _rvInbox = []; return; }
+  _rvInbox = rows;
+  el.innerHTML = `<table class="tbl"><thead><tr>
+      <th>${t("th.repo")}</th><th>${t("th.pr")}</th><th>${t("th.state")}</th>
+      <th title="${esc(t("tip.run_findings"))}">${t("th.findings")}</th>
+      <th>${t("th.last")}</th><th></th>
+    </tr></thead><tbody>${rows.slice(0, 100).map(g => {
+      const latestRun = (g.runs || []).slice().sort((a, b) => runTs(b) - runTs(a))[0] || null;
+      const evSt = statusFromEvents(g.events);
+      const st = latestRun ? runStatus(latestRun) : evSt.st;
+      const f = runFindings(latestRun);
+      const evCount = evSt.findings;
+      const err = latestRun && latestRun.error;
+      const lastTs = Math.max(g.lastTs || 0, latestRun ? runTs(latestRun) : 0);
+      return `<tr>
+        <td class="mono nowrap"><a href="${rvHref(g.repo, g.pr)}" title="${esc(g.repo)}">${esc(g.repo)}</a></td>
+        <td class="mono nowrap"><a href="${GH_PR_URL(g.repo, g.pr)}" target="_blank" rel="noopener" title="${esc(t("rv.open_gh"))}">#${esc(g.pr)}</a></td>
+        <td><span class="st ${stClass(st)}">${esc(stLabel(st))}</span>${err ? ` <span class="faint" title="${esc(err)}">⚠</span>` : ""}</td>
+        <td>${findingsCell(f, evCount)}</td>
+        <td class="nowrap faint mono" style="font-size:11px">${lastTs ? esc(fmtClock(lastTs)) : "—"}</td>
+        <td class="nowrap"><button class="btn btn-ghost btn-sm" title="${esc(t("tip.retrigger"))}" data-repo="${esc(g.repo)}" data-pr="${esc(g.pr)}">${t("btn.retrigger")}</button></td>
+      </tr>`;
+    }).join("")}</tbody></table>`;
+  el.querySelectorAll("[data-repo]").forEach(b => b.onclick = (ev) => { ev.preventDefault(); ev.stopPropagation(); retrigger(b.dataset.repo, b.dataset.pr, b); });
+}
+
 async function renderReviews(params) {
   const q = params.get("q") || "";
   view.innerHTML = head(t("page.reviews"), t("page.reviews.note")) +
     `<div class="toolbar">
-      <input id="rv-filter" type="search" placeholder="${esc(t("rv.filter_ph"))}" value="${esc(q)}" aria-label="Filter reviews">
+      <input id="rv-filter" type="search" placeholder="${esc(t("rv.filter_ph"))}" value="${esc(q)}" aria-label="${esc(t("rv.filter_aria"))}">
       <span class="t-meta" id="rv-counts"></span>
       <button class="btn btn-ghost btn-sm" id="rv-refresh">${t("btn.reload")}</button>
     </div>
-    <div class="panel"><div id="rv-table">${skel(5)}</div></div>`;
+    <div class="panel"><div class="panel-head">
+      <span class="panel-title">${t("rv.inbox")}</span>
+      <span class="panel-note" id="rv-inbox-note"></span>
+    </div><div id="rv-inbox">${skel(4)}</div></div>
+    <details class="raw-feed"><summary>
+      <span class="panel-title">${t("rv.raw")}</span>
+      <span class="panel-note" id="rv-raw-note"></span>
+    </summary><div id="rv-table">${skel(4)}</div></details>`;
   $("#rv-refresh").onclick = loadReviews;
   $("#rv-filter").oninput = () => {
     const v = $("#rv-filter").value;
     history.replaceState(null, "", `#/reviews${v ? "?q=" + encodeURIComponent(v) : ""}`);
     applyRvFilter();
+    renderInbox(buildInbox(v));
   };
   pollTimer = setInterval(loadReviews, 20000);
   loadReviews();
 }
 
-let _rvEvents = [];
 async function loadReviews() {
-  try {
-    const a = await api("/activity");
-    _rvEvents = a.events.filter(e => e.repo || e.pr);
-    applyRvFilter();
-    setConn("ok");
-  } catch (e) {
+  let a = null;
+  try { a = await api("/activity"); }
+  catch (e) { a = null; }
+  const runs = await fetchRuns("?limit=200");
+  if (a === null) {
     setConn("err");
-    const el = $("#rv-table");
-    if (el && !el.dataset.loaded) el.innerHTML = errBox(t("err.api"));
+    _rvRuns = runs;
+    if (Array.isArray(runs)) {
+      // activity log unreachable but run history works — inbox still renders
+      renderInbox(buildInbox(($("#rv-filter") || {}).value || ""));
+      const tel = $("#rv-table");
+      if (tel && !tel.dataset.loaded) tel.innerHTML = errBox(t("err.api"));
+    } else {
+      ["rv-inbox", "rv-table"].forEach(id => {
+        const el = document.getElementById(id);
+        if (el && !el.dataset.loaded) el.innerHTML = errBox(t("err.api"));
+      });
+    }
+    return;
   }
+  _rvEvents = a.events.filter(e => e.repo || e.pr);
+  _rvRuns = runs;
+  setConn("ok");
+  renderInbox(buildInbox(($("#rv-filter") || {}).value || ""));
+  applyRvFilter();
 }
+
+function rvEventRow(e) {
+  const lv = lvlTitle(e.level);
+  return `<tr>
+    <td class="nowrap faint mono" style="font-size:11px">${esc(e.time ? e.time.slice(5, 19).replace("T", " ") : fmtClock(e.ts))}</td>
+    <td><span class="lvl lvl-${e.level}"${lv ? ` title="${esc(lv)}"` : ""}>${e.level}</span></td>
+    <td class="mono nowrap">${esc(e.repo || "—")}</td>
+    <td class="mono" title="${esc(t("tip.pr_num"))}">${e.pr ? `<a href="${GH_PR_URL(e.repo, e.pr)}" target="_blank" rel="noopener">#${esc(e.pr)}</a>` : "—"}</td>
+    <td class="dim">${esc(e.command || "—")}</td>
+    <td class="dim" style="max-width:380px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(e.message)}">${esc(e.message)}</td>
+    <td class="nowrap">${e.repo && e.pr ? `<button class="btn btn-ghost btn-sm" title="${esc(t("tip.retrigger"))}" data-repo="${esc(e.repo)}" data-pr="${esc(e.pr)}">${t("btn.retrigger")}</button>` : ""}</td>
+  </tr>`;
+}
+
 function applyRvFilter() {
   const q = ($("#rv-filter")?.value || "").toLowerCase();
   const rows = _rvEvents.filter(e =>
     !q || (e.repo + " " + e.pr + " " + e.message).toLowerCase().includes(q));
   const el = $("#rv-table"); if (!el) return;
   el.dataset.loaded = "1";
+  const note = $("#rv-raw-note");
+  if (note) note.textContent = t("rv.raw.note", { n: _rvEvents.length });
   const errs = _rvEvents.filter(e => e.level === "ERROR").length;
   const warns = _rvEvents.filter(e => e.level === "WARNING").length;
   const meta = $("#rv-counts");
@@ -446,38 +885,124 @@ function applyRvFilter() {
   if (!rows.length) { el.innerHTML = empty(q ? t("empty.rv_filter") : t("empty.rv_none")); return; }
   el.innerHTML = `<table class="tbl"><thead><tr>
       <th>${t("th.when")}</th><th>${t("th.level")}</th><th>${t("th.repo")}</th><th>${t("th.pr")}</th><th>${t("th.command")}</th><th>${t("th.event")}</th><th></th>
-    </tr></thead><tbody>${rows.slice(0, 80).map(e => `<tr>
-      <td class="nowrap faint mono" style="font-size:11px">${esc(e.time.slice(5, 19).replace("T", " "))}</td>
-      <td><span class="lvl lvl-${e.level}"${LVL_TITLES[e.level] ? ` title="${LVL_TITLES[e.level]}"` : ""}>${e.level}</span></td>
-      <td class="mono nowrap">${esc(e.repo || "—")}</td>
-      <td class="mono" title="Pull request number parsed from the webhook api_url">${e.pr ? "#" + esc(e.pr) : "—"}</td>
-      <td class="dim">${esc(e.command || "—")}</td>
-      <td class="dim" style="max-width:380px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(e.message)}">${esc(e.message)}</td>
-      <td class="nowrap">${e.repo && e.pr ? `<button class="btn btn-ghost btn-sm" title="Queue a fresh /review for this PR — coalesces if one is running" data-repo="${esc(e.repo)}" data-pr="${esc(e.pr)}">${t("btn.retrigger")}</button>` : ""}</td>
-    </tr>`).join("")}</tbody></table>`;
+    </tr></thead><tbody>${rows.slice(0, 80).map(rvEventRow).join("")}</tbody></table>`;
   el.querySelectorAll("[data-repo]").forEach(b => b.onclick = () => retrigger(b.dataset.repo, b.dataset.pr, b));
 }
 
+/* ---------- Review detail ---------- */
+function renderRunRow(r) {
+  const st = runStatus(r);
+  const f = runFindings(r);
+  const ts = runTs(r);
+  return `<tr>
+    <td class="nowrap faint mono" style="font-size:11px">${ts ? esc(fmtClock(ts)) : "—"}</td>
+    <td><span class="st ${stClass(st)}" title="${esc(t("tip.run_outcome"))}">${esc(stLabel(st))}</span></td>
+    <td>${findingsCell(f, null)}</td>
+    <td class="dim nowrap" title="${esc(t("th.duration"))}">${fmtDur(r.duration_s)}</td>
+    <td class="mono dim" title="${esc(t("tip.run_model"))}">${esc(r.model || "—")}</td>
+    <td class="dim">${esc(r.trigger || "—")}</td>
+    <td class="dim" style="max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"${r.error ? ` title="${esc(r.error)}"` : ""}>${esc(r.error || "—")}</td>
+  </tr>`;
+}
+
+async function renderReviewDetail(repo, pr) {
+  view.innerHTML = head(`${esc(repo)} <span class="faint mono">#${esc(pr)}</span>`, t("rv.detail.note")) +
+    `<div class="toolbar">
+      <a class="btn btn-ghost btn-sm" href="#/reviews">← ${t("rv.back")}</a>
+      <a class="btn btn-sm" href="${GH_PR_URL(repo, pr)}" target="_blank" rel="noopener">${t("rv.open_gh")}</a>
+      <button class="btn btn-ghost btn-sm" id="rvd-refresh">${t("btn.reload")}</button>
+    </div>
+    <div class="panel"><div class="panel-head">
+      <span class="panel-title">${t("rv.runs")}</span>
+      <span class="panel-note" id="rvd-run-note"></span>
+    </div><div id="rvd-runs">${skel(3)}</div></div>
+    <div class="panel"><div class="panel-head">
+      <span class="panel-title">${t("rv.timeline")}</span>
+      <span class="panel-note" id="rvd-ev-note"></span>
+    </div><div id="rvd-events">${skel(4)}</div></div>`;
+  $("#rvd-refresh").onclick = () => loadReviewDetail(repo, pr);
+  pollTimer = setInterval(() => loadReviewDetail(repo, pr), 20000);
+  loadReviewDetail(repo, pr);
+}
+
+async function loadReviewDetail(repo, pr) {
+  const [a, runs] = await Promise.all([
+    api("/activity").catch(() => null),
+    fetchRuns(`?repo=${encodeURIComponent(repo)}&pr=${encodeURIComponent(pr)}&limit=100`),
+  ]);
+  const evEl = $("#rvd-events"), runEl = $("#rvd-runs");
+  if (!evEl || !runEl) return;
+  // runs: authoritative when the endpoint exists; tolerate 404 with an empty state
+  runEl.dataset.loaded = "1";
+  const runNote = $("#rvd-run-note");
+  if (runs === null) {
+    runEl.innerHTML = empty(t("empty.runs"));
+    if (runNote) runNote.textContent = "";
+  } else {
+    const sorted = runs.slice().sort((x, y) => runTs(y) - runTs(x));
+    if (runNote) runNote.textContent = t("ev.ledger.note", { n: sorted.length });
+    runEl.innerHTML = sorted.length ? `<table class="tbl"><thead><tr>
+        <th>${t("th.when")}</th><th>${t("th.outcome")}</th><th title="${esc(t("tip.run_findings"))}">${t("th.sev")}</th>
+        <th>${t("th.duration")}</th><th>${t("th.model")}</th><th>${t("th.trigger")}</th><th>${t("th.error")}</th>
+      </tr></thead><tbody>${sorted.map(renderRunRow).join("")}</tbody></table>` : empty(t("empty.runs"));
+  }
+  // timeline from log events
+  const wantPr = prNum(pr);
+  const events = (a ? a.events : (_rvEvents.length ? _rvEvents : []))
+    .filter(e => wantPr && e.pr === wantPr && e.repo && sameRepo(e.repo, repo));
+  const evNote = $("#rvd-ev-note");
+  if (evNote) evNote.textContent = `${events.length}`;
+  evEl.dataset.loaded = "1";
+  evEl.innerHTML = events.length ? `<table class="tbl"><thead><tr>
+      <th>${t("th.when")}</th><th>${t("th.level")}</th><th>${t("th.command")}</th><th>${t("th.event")}</th><th></th>
+    </tr></thead><tbody>${events.slice(0, 120).map(e => {
+      const lv = lvlTitle(e.level);
+      return `<tr>
+        <td class="nowrap faint mono" style="font-size:11px">${esc(e.time ? e.time.slice(5, 19).replace("T", " ") : fmtClock(e.ts))}</td>
+        <td><span class="lvl lvl-${e.level}"${lv ? ` title="${esc(lv)}"` : ""}>${e.level}</span></td>
+        <td class="dim">${esc(e.command || "—")}</td>
+        <td class="dim" style="max-width:480px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(e.message)}">${esc(e.message)}</td>
+        <td class="nowrap">${e.repo && e.pr ? `<button class="btn btn-ghost btn-sm" data-repo="${esc(e.repo)}" data-pr="${esc(e.pr)}">${t("btn.retrigger")}</button>` : ""}</td>
+      </tr>`;
+    }).join("")}</tbody></table>` : empty(t("empty.pr_events"));
+  evEl.querySelectorAll("[data-repo]").forEach(b => b.onclick = () => retrigger(b.dataset.repo, b.dataset.pr, b));
+  if (a) { _rvEvents = a.events.filter(e => e.repo || e.pr); setConn("ok"); }
+}
+
 async function retrigger(repo, pr, btn) {
-  btn.disabled = true; btn.textContent = "…";
+  if (btn) { btn.disabled = true; btn.textContent = "…"; }
   try {
     const r = await fetch(`/retrigger?repo=${encodeURIComponent(repo)}&pr=${pr}`, { redirect: "manual" });
     if (r.status === 403) toast(t("toast.needs_token"), "err");
     else toast(t("toast.retriggered", { repo, pr }));
   } catch { toast(t("toast.retrigger_fail"), "err"); }
-  btn.disabled = false; btn.textContent = t("btn.retrigger");
+  if (btn) { btn.disabled = false; btn.textContent = t("btn.retrigger"); }
+}
+function retriggerAllInbox() {
+  const rows = _rvInbox.slice(0, 10);
+  if (!rows.length) { toast(t("empty.inbox"), "err"); return; }
+  rows.forEach(g => retrigger(g.repo, g.pr, null));
 }
 
 /* ---------- Eval ---------- */
+let _evalJobTimer = null;
 async function renderEval() {
   view.innerHTML = head(t("page.eval"), t("page.eval.note")) +
+    `<div class="toolbar" style="margin-bottom:14px">
+      <button class="btn btn-primary btn-sm" id="ev-run">${t("ev.run")}</button>
+      <span class="t-meta" id="ev-job-status"></span>
+    </div>` +
     panel(t("ev.recall_judge"), t("ev.recall_judge.note"), `<div class="toolbar" style="margin-bottom:8px">
         <div style="flex:1;min-width:280px"><div class="faint" style="font-size:12px;margin-bottom:4px">${t("ev.recall_lbl")}</div><div id="ev-recall" class="bars"></div></div>
         <div style="flex:1;min-width:280px"><div class="faint" style="font-size:12px;margin-bottom:4px">${t("ev.judge_lbl")}</div><div id="ev-judge" class="bars"></div></div>
       </div>`) +
     `<div id="ev-runs">${skel(5)}</div>` +
     `<div id="ev-cases">${skel(4)}</div>` +
-    `<div id="ev-specs">${skel(2)}</div>`;
+    `<div id="ev-specs">${skel(2)}</div>` +
+    `<div id="ev-analytics"></div>`;
+  $("#ev-run").onclick = startEvalRun;
+  pollEvalJobs();
+  loadAnalytics();
   try {
     const d = await api("/eval");
     setConn("ok");
@@ -486,6 +1011,102 @@ async function renderEval() {
     setConn("err");
     $("#ev-runs").innerHTML = errBox(t("err.eval"));
   }
+}
+
+function evalJobRunning(job) {
+  return job && /run|pend|progress|active|queued/i.test(String(job.status || ""));
+}
+async function pollEvalJobs() {
+  clearInterval(_evalJobTimer); _evalJobTimer = null;
+  const btn = $("#ev-run"), status = $("#ev-job-status");
+  if (!btn) return;
+  let jobs = null;
+  try { jobs = await api("/eval/jobs"); } catch (e) { jobs = null; }
+  const jobList = Array.isArray(jobs) ? jobs
+    : (jobs && Array.isArray(jobs.jobs) ? jobs.jobs : null);
+  const running = jobList ? jobList.find(evalJobRunning) : null;
+  if (running) {
+    btn.disabled = true;
+    if (status) status.textContent = t("ev.job", { id: running.job_id ?? running.pid ?? "?", status: running.status });
+    _evalJobTimer = setInterval(pollEvalJobs, 5000);
+  } else {
+    btn.disabled = false;
+    if (status) status.textContent = "";
+  }
+}
+async function startEvalRun() {
+  const btn = $("#ev-run"), status = $("#ev-job-status");
+  btn.disabled = true;
+  if (status) status.textContent = t("ev.running");
+  try {
+    const r = await fetch(API + "/eval/run", { method: "POST", headers: { Accept: "application/json" } });
+    const d = await r.json().catch(() => ({}));
+    if (r.status === 409 || r.status === 429) {
+      toast(d.error || t("ev.busy"), "err");
+      if (status) status.textContent = d.error || t("ev.busy");
+    } else if (!r.ok) {
+      toast(t("err.eval_run"), "err");
+      if (status) status.textContent = "";
+      btn.disabled = false;
+      return;
+    } else {
+      toast(t("toast.eval_started", { id: d.job_id ?? "" }), "ok");
+    }
+  } catch (e) {
+    toast(t("err.eval_run"), "err");
+    if (status) status.textContent = "";
+    btn.disabled = false;
+    return;
+  }
+  pollEvalJobs();
+}
+
+async function loadAnalytics() {
+  const host = $("#ev-analytics"); if (!host) return;
+  let d = null;
+  try { d = await api("/analytics"); } catch (e) { d = null; }
+  if (!d) { host.innerHTML = ""; return; }   // endpoint absent → hide section entirely
+  host.innerHTML = renderAnalytics(d);
+}
+
+function renderAnalytics(d) {
+  const sev = d.findings_by_severity || {};
+  const days = (d.reviews_per_day || []).slice(-30);
+  const maxDay = Math.max(...days.map(x => x.count || 0), 1);
+  const step = Math.ceil(days.length / 10) || 1;
+  const spark = days.length ? `<div class="bars" style="height:56px">${days.map((x, i) =>
+    `<div class="bar-col" title="${esc(x.date)}: ${fmtNum(x.count)}"><div class="bar ${i === days.length - 1 ? "latest" : ""}" style="height:${Math.max(2, ((x.count || 0) / maxDay) * 100)}%"></div><span class="bar-x">${i % step === 0 ? esc(String(x.date || "").slice(5)) : ""}</span></div>`).join("")}</div>`
+    : '<span class="faint">—</span>';
+  const stat = (label, val, sub) =>
+    `<div class="stat"><span class="s-label">${label}</span><span class="s-num" style="font-size:20px">${val}</span><span class="s-sub">${sub || ""}</span></div>`;
+  const repos = (d.top_repos || []).slice(0, 8);
+  const models = Object.entries(d.model_usage || {}).slice(0, 10);
+  const sr = d.success_rate;
+  return panel(t("an.title"), t("an.note"),
+    `<div class="stats" style="border-bottom:1px solid var(--line)">
+      ${stat(t("an.reviews"), fmtNum(d.reviews_total))}
+      ${stat(t("an.success"), fmtPct(sr),
+        sr == null ? "" : `<span style="display:inline-block;width:72px;height:4px;background:var(--bg-sunken);border-radius:2px;vertical-align:middle;margin-right:6px"><span style="display:block;height:100%;width:${Math.round(Math.min(1, Math.max(0, sr)) * 100)}%;background:${sr >= 0.8 ? "var(--ok)" : "var(--accent)"}"></span></span>`)}
+      ${stat(t("an.avg_dur"), fmtDur(d.avg_duration_s))}
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:0 24px">
+      <div style="padding:10px 0;border-bottom:1px solid var(--line)">
+        <div class="faint" style="font-size:12px;margin-bottom:6px">${t("an.findings")}</div>
+        <div class="mono" style="font-size:13px">P1 <b>${fmtNum(sev.p1)}</b> &nbsp; P2 <b>${fmtNum(sev.p2)}</b> &nbsp; P3 <b>${fmtNum(sev.p3)}</b></div>
+      </div>
+      <div style="padding:10px 0;border-bottom:1px solid var(--line)">
+        <div class="faint" style="font-size:12px;margin-bottom:6px">${t("an.per_day")}</div>
+        ${spark}
+      </div>
+      <div style="padding:10px 0">
+        <div class="faint" style="font-size:12px;margin-bottom:6px">${t("an.top_repos")}</div>
+        ${repos.length ? `<table class="tbl"><tbody>${repos.map(r => `<tr><td class="mono nowrap" style="font-size:11.5px">${esc(r.repo)}</td><td class="num dim">${fmtNum(r.count)}</td></tr>`).join("")}</tbody></table>` : '<span class="faint">—</span>'}
+      </div>
+      <div style="padding:10px 0">
+        <div class="faint" style="font-size:12px;margin-bottom:6px">${t("an.models")}</div>
+        ${models.length ? `<div class="chain">${models.map(([m, c]) => `<span class="link" title="${esc(m)}">${esc(m)} <span class="faint">×${fmtNum(c)}</span></span>`).join("")}</div>` : '<span class="faint">—</span>'}
+      </div>
+    </div>`);
 }
 
 function renderEvalData(d) {
@@ -497,22 +1118,22 @@ function renderEvalData(d) {
     return `<div class="bars">${vals.map((v, i) =>
       `<div class="bar-col"${tips && tips[i] ? ` title="${esc(tips[i])}"` : ""}><div class="bar ${i === vals.length - 1 ? "latest" : ""}" style="height:${Math.max(2, ((v ?? 0) / max) * 100)}%"></div><span class="bar-x">${i % step === 0 ? fmt(v) : ""}</span></div>`).join("")}</div>`;
   };
-  const runTip = (r, label, v) =>
-    `${(r.run_at || "").slice(5, 19).replace("T", " ")}: ${label} ${v}`;
+  const runTip = (r, key, v) =>
+    `${(r.run_at || "").slice(5, 19).replace("T", " ")}: ${t(key)} ${v}`;
   const rEl = $("#ev-recall"), jEl = $("#ev-judge");
   if (rEl) rEl.innerHTML = recent.length ? bars(recent.map(r => r.recall_rate), v => fmtPct(v),
-      recent.map(r => runTip(r, "recall", fmtPct(r.recall_rate)))) : empty(t("empty.no_runs"));
+      recent.map(r => runTip(r, "th.recall", fmtPct(r.recall_rate)))) : empty(t("empty.no_runs"));
   if (jEl) jEl.innerHTML = recent.length ? bars(recent.map(r => r.judge_score), v => (v ?? 0).toFixed(1),
-      recent.map(r => runTip(r, "judge", (r.judge_score ?? 0).toFixed(1)))) : empty(t("empty.no_judge"));
+      recent.map(r => runTip(r, "th.judge", (r.judge_score ?? 0).toFixed(1)))) : empty(t("empty.no_judge"));
 
   $("#ev-runs").innerHTML = panel(t("ev.ledger"), t("ev.ledger.note", { n: runs.length }),
     runs.length ? `<table class="tbl"><thead><tr>
       <th>${t("th.run_at")}</th><th>${t("th.mode")}</th><th>${t("th.cases")}</th>
-      <th title="Fraction of seeded true-positive bugs the reviewer caught">${t("th.recall")}</th>
-      <th title="Severity-P1 bugs caught / total seeded">${t("th.p1")}</th>
-      <th title="False-positive findings emitted">${t("th.fp")}</th>
-      <th title="LLM judge score out of 5">${t("th.judge")}</th>
-      <th title="Wall-clock duration of the eval run">${t("th.duration")}</th>
+      <th title="${esc(t("tip.recall_col"))}">${t("th.recall")}</th>
+      <th title="${esc(t("tip.p1_col"))}">${t("th.p1")}</th>
+      <th title="${esc(t("tip.fp_col"))}">${t("th.fp")}</th>
+      <th title="${esc(t("tip.judge_col"))}">${t("th.judge")}</th>
+      <th title="${esc(t("tip.duration_col"))}">${t("th.duration")}</th>
     </tr></thead><tbody>${[...runs].reverse().slice(0, 40).map(r => `<tr>
       <td class="nowrap faint mono" style="font-size:11px">${esc((r.run_at || "").slice(5, 19).replace("T", " "))}</td>
       <td class="dim">${esc(r.mode || "—")}</td>
@@ -533,7 +1154,7 @@ function renderEvalData(d) {
 
   const specs = d.specs || [];
   $("#ev-specs").innerHTML = panel(t("ev.specs"), t("ev.specs.note", { n: specs.length }),
-    specs.length ? `<div class="chain">${specs.map(s => `<span class="link" title="Eval spec suite — structured cases run by evals/runner.py">${esc(s.name)}</span>`).join("")}</div>`
+    specs.length ? `<div class="chain">${specs.map(s => `<span class="link" title="${esc(t("tip.spec_suite"))}">${esc(s.name)}</span>`).join("")}</div>`
       : empty(t("empty.specs")));
 }
 
@@ -595,14 +1216,14 @@ function renderBenchmarkData(d, b) {
       const idx = runs.indexOf(r);
       const older = idx > 0 ? runs[idx - 1] : null;
       const isBest = bestRecall != null && r.recall_rate === bestRecall;
-      return `<tr${isBest ? ` title="${t("bm.best")}"` : ""}>
-        <td class="nowrap faint mono" style="font-size:11px">${esc((r.run_at || "").slice(5, 19).replace("T", " "))}${isBest ? ` <span class="st st-run" title="Best recall across recorded runs">★</span>` : ""}</td>
+      return `<tr${isBest ? ` title="${esc(t("bm.best"))}"` : ""}>
+        <td class="nowrap faint mono" style="font-size:11px">${esc((r.run_at || "").slice(5, 19).replace("T", " "))}${isBest ? ` <span class="st st-run" title="${esc(t("tip.best"))}">★</span>` : ""}</td>
         <td class="dim">${esc(r.mode || "—")}</td>
         <td class="num">${fmtNum(r.total_cases)}</td>
         <td class="score ${r.recall_rate == null ? "" : r.recall_rate >= 0.99 ? "ok" : r.recall_rate >= 0.8 ? "mid" : "bad"}">${fmtPct(r.recall_rate)}</td>
-        <td class="num" title="Change vs previous recorded run">${older ? delta(r.recall_rate, older.recall_rate) : '<span class="faint">—</span>'}</td>
+        <td class="num" title="${esc(t("tip.delta_col"))}">${older ? delta(r.recall_rate, older.recall_rate) : '<span class="faint">—</span>'}</td>
         <td class="num">${r.judge_score == null ? "—" : r.judge_score.toFixed(2)}</td>
-        <td class="num" title="Change vs previous recorded run">${older ? delta(r.judge_score, older.judge_score) : '<span class="faint">—</span>'}</td>
+        <td class="num" title="${esc(t("tip.delta_col"))}">${older ? delta(r.judge_score, older.judge_score) : '<span class="faint">—</span>'}</td>
         <td class="num">${fmtNum(r.caught_p1)}/${fmtNum(r.total_p1)}</td>
         <td class="num">${fmtNum(r.false_positives)}</td>
         <td class="dim nowrap">${fmtDur(r.duration_seconds)}</td>
@@ -619,54 +1240,11 @@ function renderBenchmarkData(d, b) {
 }
 
 /* ---------- Settings ---------- */
-const SETTING_FALLBACK = "Configuration value — changes require service restart";
-const SETTING_HINTS = {
-  model: "Primary LLM model used for review calls",
-  fallback_models: "Ordered fallback models tried when earlier ones fail",
-  model_weak: "Cheaper model used for lightweight tasks",
-  ai_timeout: "Per-call LLM timeout in seconds; free-tier models need ~300",
-  http_request_timeout: "HTTP timeout for outbound API requests",
-  num_retries: "Retries per failed LLM call before falling back",
-  retry_same_model_on_timeout: "Retry the same model after a timeout",
-  retry_same_model_on_length: "Retry the same model after a length error",
-  response_language: "Language used for review output",
-  log_level: "Minimum log level emitted by the service",
-  max_output_tokens: "Maximum tokens requested per LLM response",
-  deployment_type: "GitHub integration mode: app or actions",
-  app_id: "GitHub App ID used for webhook authentication",
-  installation_id: "GitHub App installation ID on the target account",
-  api_base: "Base URL of the OpenAI-compatible API endpoint",
-  enable_large_pr_chunking: "Split oversized PR diffs into chunks for review",
-  max_number_of_calls: "Maximum LLM calls allowed per review run",
-  semantic_chunking: "Group diff hunks semantically before review",
-  chunk_prior_findings_summary: "Summarize prior findings when chunking",
-  business_logic_pass_enabled: "Extra pass checking business-logic regressions",
-  business_logic_pass_model: "Model used for the business-logic pass",
-  business_logic_pass_timeout_seconds: "Timeout for the business-logic pass",
-  business_logic_pass_repo_context_max_chars: "Max repo context chars for the pass",
-  business_logic_pass_max_chunks: "Max chunks the business-logic pass reviews",
-  finding_verification_enabled: "Verify emitted findings before publishing",
-  finding_verification_batch_size: "Findings verified per batch",
-  finding_verification_timeout_seconds: "Timeout per verification batch",
-  finding_verification_total_timeout_seconds: "Total timeout for verification",
-  learnings_enabled: "Capture repo learnings and inject them into reviews",
-  learnings_max_chars: "Max characters of learnings injected per review",
-  inline_key_issues: "Post key issues as inline PR comments",
-  persistent_inline_comments: "Keep inline comments across review runs",
-  num_max_findings: "Maximum findings reported per review",
-  enable_review_skip: "Skip review when the diff is trivial",
-  final_update_message: "Message posted when the review finishes",
-  enable_intro_text: "Post an intro comment on the PR",
-  enable_help_text: "Post a help/usage comment on the PR",
-  enable_review_coverage_footer: "Append a coverage footer to the review",
-  require_risk_assessment: "Require a risk assessment in the review",
-  require_merge_recommendation: "Require a merge recommendation",
-  require_failure_modes: "Require listed failure modes in the review",
-  review_dimensions_enabled: "Enable per-dimension review checks",
-  enabled: "Enable this feature group",
-  paths: "Paths/globs this feature applies to",
-  max_skills_tokens: "Token budget for skills context",
+const settingHint = (k) => {
+  const key = "set.hint." + k;
+  return I18N.en[key] ? t(key) : t("set.hint.fallback");
 };
+
 async function renderSettings() {
   const groupNames = {
     model: t("set.groups.model"), github: t("set.groups.github"),
@@ -684,7 +1262,7 @@ async function renderSettings() {
         <span class="panel-title">${esc(groupNames[g.section] || g.section)}</span>
         <span class="panel-note">${esc(t("set.note_restart"))}</span></div>
         <div class="panel-body"><dl class="set-grid">${(g.fields || []).map(f =>
-          `<dt title="${esc(SETTING_HINTS[f.key] || SETTING_FALLBACK)}">${esc(f.key)}</dt><dd>${fmtVal(f.value)}</dd>`).join("")}</dl></div></div>`
+          `<dt title="${esc(settingHint(f.key))}">${esc(f.key)}</dt><dd>${fmtVal(f.value)}</dd>`).join("")}</dl></div></div>`
     ).join("") : empty(t("empty.settings"));
   } catch (e) {
     setConn("err");
@@ -697,9 +1275,9 @@ function renderLogs() {
   view.innerHTML = head(t("page.logs"), t("page.logs.note")) +
     `<div class="stream">
       <div class="stream-bar">
-        <input id="log-filter" type="search" placeholder="${esc(t("lg.filter_ph"))}" aria-label="Filter logs" title="Case-insensitive substring filter over the visible buffer">
-        <label title="Auto-scroll to newest lines"><input type="checkbox" id="log-autoscroll" checked> ${t("lg.follow")}</label>
-        <button class="btn btn-ghost btn-sm" id="log-pause" title="Pause/resume rendering — stream keeps buffering">${t("lg.pause")}</button>
+        <input id="log-filter" type="search" placeholder="${esc(t("lg.filter_ph"))}" aria-label="${esc(t("lg.filter_aria"))}" title="${esc(t("tip.log_filter"))}">
+        <label title="${esc(t("tip.autoscroll"))}"><input type="checkbox" id="log-autoscroll" checked> ${t("lg.follow")}</label>
+        <button class="btn btn-ghost btn-sm" id="log-pause" title="${esc(t("tip.log_pause"))}">${t("lg.pause")}</button>
         <div class="stream-counts" id="log-counts"></div>
       </div>
       <div class="stream-body" id="log-body"><div class="faint" style="color:var(--text-3)">${t("lg.connecting")}</div></div>
@@ -759,10 +1337,98 @@ function updateLogCounts() {
   el.innerHTML = `<span class="c-err">${t("lg.errs", { n: err })}</span><span class="c-warn">${t("lg.warns", { n: warn })}</span><span>${t("lg.lines", { n: logLines.length })}</span>`;
 }
 
+/* ---------- command palette (⌘K) ---------- */
+let _pal = null, _palItems = [], _palSel = 0;
+
+function paletteItems() {
+  const items = [];
+  for (const k of ["overview", "reviews", "eval", "benchmark", "logs", "settings"])
+    items.push({ label: t("nav." + k), hint: "#/" + k, run: () => { location.hash = "#/" + k; } });
+  items.push({ label: t("act.refresh"), hint: "R", run: () => route() });
+  items.push({ label: t("act.lang"), hint: lang.toUpperCase(),
+    run: () => { const s = $("#lang"); s.value = lang === "en" ? "vi" : "en"; s.dispatchEvent(new Event("change")); } });
+  items.push({ label: t("act.retrigger_all"), hint: "", run: retriggerAllInbox });
+  for (const g of _rvInbox.slice(0, 30))
+    items.push({ label: `${g.repo} #${g.pr}`, hint: "PR", run: () => { location.hash = rvHref(g.repo, g.pr); } });
+  return items;
+}
+function fuzzyScore(q, s) {
+  q = q.toLowerCase(); s = String(s).toLowerCase();
+  let i = 0, score = 0;
+  for (const ch of s) {
+    if (ch === q[i]) { score += i === 0 ? 3 : 1; i++; if (i >= q.length) return score; }
+  }
+  return -1;
+}
+function ensurePalette() {
+  if (_pal) return _pal;
+  const wrap = document.createElement("div");
+  wrap.className = "pal-wrap"; wrap.hidden = true;
+  wrap.innerHTML = `<div class="pal" role="dialog" aria-modal="true">
+    <input class="pal-input" type="text" autocomplete="off" spellcheck="false">
+    <div class="pal-list" role="listbox"></div>
+    <div class="pal-foot"></div></div>`;
+  document.body.appendChild(wrap);
+  const input = wrap.querySelector(".pal-input");
+  input.addEventListener("input", renderPalList);
+  input.addEventListener("keydown", onPalKey);
+  wrap.addEventListener("mousedown", (e) => { if (e.target === wrap) closePalette(); });
+  _pal = { wrap, input, list: wrap.querySelector(".pal-list"), foot: wrap.querySelector(".pal-foot") };
+  return _pal;
+}
+function openPalette() {
+  const p = ensurePalette();
+  p.input.placeholder = t("pal.ph");
+  p.input.setAttribute("aria-label", t("pal.open"));
+  p.foot.textContent = t("pal.hint");
+  p.wrap.hidden = false;
+  _palItems = paletteItems(); _palSel = 0;
+  p.input.value = "";
+  renderPalList();
+  setTimeout(() => p.input.focus(), 0);
+}
+function closePalette() { if (_pal) _pal.wrap.hidden = true; }
+function renderPalList() {
+  const p = _pal; if (!p) return;
+  const q = p.input.value.trim();
+  let items = _palItems.map((it, idx) => ({ it, idx, s: fuzzyScore(q, it.label + " " + it.hint) }));
+  items = q ? items.filter(x => x.s >= 0).sort((a, b) => b.s - a.s || a.idx - b.idx) : items;
+  items = items.slice(0, 12);
+  if (_palSel >= items.length) _palSel = Math.max(0, items.length - 1);
+  p.list.innerHTML = items.length ? items.map((x, i) =>
+    `<div class="pal-item${i === _palSel ? " sel" : ""}" role="option" data-i="${i}">
+      <span class="pal-label">${esc(x.it.label)}</span>
+      <span class="pal-hint mono">${esc(x.it.hint)}</span></div>`).join("")
+    : `<div class="pal-empty">${esc(t("pal.empty"))}</div>`;
+  p.list._items = items;
+  p.list.querySelectorAll(".pal-item").forEach(el =>
+    el.addEventListener("mousedown", (e) => { e.preventDefault(); runPalItem(el.dataset.i); }));
+}
+function runPalItem(i) {
+  const it = _pal && _pal.list._items && _pal.list._items[i];
+  if (!it) return;
+  closePalette();
+  it.it.run();
+}
+function onPalKey(e) {
+  const items = (_pal && _pal.list._items) || [];
+  if (e.key === "ArrowDown") { e.preventDefault(); _palSel = Math.min(items.length - 1, _palSel + 1); renderPalList(); }
+  else if (e.key === "ArrowUp") { e.preventDefault(); _palSel = Math.max(0, _palSel - 1); renderPalList(); }
+  else if (e.key === "Enter") { e.preventDefault(); runPalItem(_palSel); }
+  else if (e.key === "Escape") { e.preventDefault(); closePalette(); }
+}
+$("#palette-btn")?.addEventListener("click", openPalette);
+
 /* ---------- chrome ---------- */
 function tickClock() { const el = $("#clock"); if (el) el.textContent = new Date().toLocaleTimeString([], { hour12: false }); }
 $("#refresh").onclick = () => route();
 document.addEventListener("keydown", (e) => {
+  if ((e.metaKey || e.ctrlKey) && (e.key === "k" || e.key === "K")) {
+    e.preventDefault();
+    if (_pal && !_pal.wrap.hidden) closePalette(); else openPalette();
+    return;
+  }
+  if (e.key === "Escape" && _pal && !_pal.wrap.hidden) { closePalette(); return; }
   if ((e.key === "r" || e.key === "R") && !/input|textarea|select/i.test(document.activeElement.tagName)) route();
 });
 tickClock(); clockTimer = setInterval(tickClock, 1000);

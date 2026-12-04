@@ -1,0 +1,347 @@
+"""Structured per-run review records and repeated-failure alert state.
+
+Two repo_memory artifacts back the dashboard's structured run view and the
+repeated-failure notice throttle:
+
+* ``repo_memory/review_runs.jsonl`` — one JSON object per completed or failed
+  command run, appended atomically (single ``write`` under ``O_APPEND``) and
+  capped at ``MAX_RUN_LINES``; when the cap is exceeded the oldest half is
+  dropped via an atomic temp-file rewrite.
+* ``repo_memory/failure_alerts.json`` — per repo+PR consecutive-failure
+  counters. Review-family failures increment the streak; a success resets it.
+  ``alert_status`` reports whether the aggregate "review keeps failing"
+  notice is due (streak >= ``FAILURE_ALERT_THRESHOLD`` and the last posted
+  alert is older than ``FAILURE_ALERT_INTERVAL_S``).
+
+Every public entry point is exception-safe: a store failure logs a warning
+and never interrupts a review.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import threading
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Iterable, Iterator
+
+from pr_agent.algo.repo_memory import repo_memory_root
+from pr_agent.algo.severity import classify_issue_severity
+from pr_agent.log import get_logger
+
+RUNS_FILENAME = "review_runs.jsonl"
+ALERTS_FILENAME = "failure_alerts.json"
+
+MAX_RUN_LINES = 2000
+_TRUNCATE_KEEP_LINES = MAX_RUN_LINES // 2
+
+FAILURE_ALERT_THRESHOLD = 3
+FAILURE_ALERT_INTERVAL_S = 6 * 3600
+
+# Commands whose failures count toward the repeated-failure streak. Other
+# commands (ask/describe/config/...) still get a run record but must not
+# trigger a "review keeps failing" notice.
+REVIEW_ACTIONS = frozenset({"review", "review_pr", "auto_review", "answer"})
+
+_lock = threading.Lock()
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def runs_path(root: Path | None = None) -> Path:
+    return (root or repo_memory_root()) / RUNS_FILENAME
+
+
+def alerts_path(root: Path | None = None) -> Path:
+    return (root or repo_memory_root()) / ALERTS_FILENAME
+
+
+def parse_repo_pr(pr_url: str) -> tuple[str, int | None]:
+    """Extract ``(owner/repo, pr_number)`` from a provider pull-request URL."""
+    text = str(pr_url or "")
+    marker = "/repos/"
+    idx = text.find(marker)
+    if idx == -1:
+        return "", None
+    rest = text[idx + len(marker):]
+    parts = rest.split("/")
+    if len(parts) < 4 or parts[2] != "pulls":
+        return "", None
+    repo = f"{parts[0]}/{parts[1]}"
+    try:
+        return repo, int(parts[3])
+    except (TypeError, ValueError):
+        return repo, None
+
+
+def summarize_findings(issues: Iterable[Any] | None) -> dict[str, int]:
+    """Count findings and bucket them by classified severity (P0-P3)."""
+    counts = {
+        "findings_count": 0,
+        "p0_count": 0,
+        "p1_count": 0,
+        "p2_count": 0,
+        "p3_count": 0,
+    }
+    for issue in issues or []:
+        if not isinstance(issue, dict):
+            continue
+        header = str(
+            issue.get("issue_header")
+            or issue.get("header")
+            or issue.get("title")
+            or ""
+        )
+        content = str(
+            issue.get("issue_content")
+            or issue.get("body")
+            or issue.get("description")
+            or issue.get("content")
+            or ""
+        )
+        if not header and not content:
+            continue
+        counts["findings_count"] += 1
+        try:
+            p_code = classify_issue_severity(header, content).p_code
+        except Exception:
+            p_code = "P2"
+        key = f"{str(p_code).lower()}_count"
+        if key in counts:
+            counts[key] += 1
+    return counts
+
+
+def _append_run_line(path: Path, record: dict) -> None:
+    line = json.dumps(record, ensure_ascii=False) + "\n"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # 'a' mode maps to O_APPEND: a single write() lands contiguously even when
+    # another process appends concurrently.
+    with open(path, "a", encoding="utf-8") as fh:
+        fh.write(line)
+
+
+def _cap_runs_file(path: Path) -> None:
+    """Keep only the newest half of the file once it exceeds MAX_RUN_LINES."""
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as fh:
+            lines = fh.readlines()
+    except OSError:
+        return
+    if len(lines) <= MAX_RUN_LINES:
+        return
+    keep = lines[-_TRUNCATE_KEEP_LINES:]
+    fd, tmp_name = tempfile.mkstemp(
+        dir=str(path.parent), prefix=path.name + ".", suffix=".tmp"
+    )
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as tmp:
+            tmp.writelines(keep)
+        os.replace(tmp_name, path)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
+def iter_runs(path: Path | None = None, max_lines: int | None = None) -> Iterator[dict]:
+    """Yield parsed run records, tolerating blank and corrupt lines."""
+    path = path or runs_path()
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    record = json.loads(line)
+                except (ValueError, TypeError):
+                    continue
+                if isinstance(record, dict):
+                    yield record
+    except OSError:
+        return
+
+
+def _alert_key(repo: str, pr) -> str:
+    return f"{repo}#{pr}"
+
+
+def _load_alerts(path: Path | None = None) -> dict:
+    path = path or alerts_path()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _save_alerts(state: dict, path: Path | None = None) -> None:
+    path = path or alerts_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        dir=str(path.parent), prefix=path.name + ".", suffix=".tmp"
+    )
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as tmp:
+            json.dump(state, tmp, ensure_ascii=False, indent=1)
+            tmp.write("\n")
+        os.replace(tmp_name, path)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
+def _parse_ts(value) -> float | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        return datetime.fromisoformat(value).timestamp()
+    except ValueError:
+        return None
+
+
+def _note_alert_outcome(
+    repo: str,
+    pr,
+    command: str,
+    outcome: str,
+    error: str | None,
+    path: Path | None = None,
+) -> None:
+    """Update the consecutive-failure streak for review-family commands."""
+    if not repo or pr is None or command not in REVIEW_ACTIONS:
+        return
+    state = _load_alerts(path)
+    key = _alert_key(repo, pr)
+    entry = state.get(key)
+    if not isinstance(entry, dict):
+        entry = {"consecutive_failures": 0}
+    now = _now_iso()
+    if outcome == "success":
+        entry["consecutive_failures"] = 0
+        entry["last_error"] = None
+        entry["last_alert_ts"] = None
+        entry["last_success_ts"] = now
+    elif outcome == "failure":
+        entry["consecutive_failures"] = int(entry.get("consecutive_failures") or 0) + 1
+        entry["last_error"] = (error or "unknown error")[:200]
+        entry["last_failure_ts"] = now
+    else:
+        return
+    state[key] = entry
+    _save_alerts(state, path)
+
+
+def alert_status(repo: str, pr, path: Path | None = None) -> dict:
+    """Return the throttled-alert verdict for a repo+PR failure streak.
+
+    ``alert_due`` is True only when the streak reached the threshold and no
+    aggregate notice was posted within ``FAILURE_ALERT_INTERVAL_S``.
+    """
+    status = {
+        "consecutive_failures": 0,
+        "alert_due": False,
+        "last_error": None,
+        "last_alert_ts": None,
+    }
+    if not repo or pr is None:
+        return status
+    entry = _load_alerts(path).get(_alert_key(repo, pr))
+    if not isinstance(entry, dict):
+        return status
+    consecutive = int(entry.get("consecutive_failures") or 0)
+    last_alert_ts = _parse_ts(entry.get("last_alert_ts"))
+    throttled = (
+        last_alert_ts is not None
+        and (datetime.now(timezone.utc).timestamp() - last_alert_ts) < FAILURE_ALERT_INTERVAL_S
+    )
+    status.update(
+        consecutive_failures=consecutive,
+        alert_due=consecutive >= FAILURE_ALERT_THRESHOLD and not throttled,
+        last_error=entry.get("last_error"),
+        last_alert_ts=entry.get("last_alert_ts"),
+    )
+    return status
+
+
+def mark_alert_posted(repo: str, pr, path: Path | None = None) -> None:
+    """Record that the aggregate notice was posted, starting the throttle window."""
+    if not repo or pr is None:
+        return
+    state = _load_alerts(path)
+    key = _alert_key(repo, pr)
+    entry = state.get(key)
+    if not isinstance(entry, dict):
+        entry = {"consecutive_failures": 0}
+    entry["last_alert_ts"] = _now_iso()
+    state[key] = entry
+    _save_alerts(state, path)
+
+
+def record_review_run(
+    repo: str,
+    pr,
+    *,
+    command: str,
+    level: str = "",
+    trigger: str = "command",
+    outcome: str,
+    findings: dict | None = None,
+    duration_s: float = 0.0,
+    model: str = "",
+    error: str | None = None,
+    head_sha: str = "",
+    path: Path | None = None,
+) -> dict | None:
+    """Append one run record and update the failure streak; never raises.
+
+    ``findings`` is the dict returned by :func:`summarize_findings` (missing
+    keys default to zero). ``path`` overrides the runs file location (tests).
+    Returns the recorded dict, or None when the write failed.
+    """
+    try:
+        findings = findings or {}
+        record = {
+            "ts": _now_iso(),
+            "repo": repo or "",
+            "pr": pr,
+            "command": command or "",
+            "level": level or "",
+            "trigger": trigger or "command",
+            "outcome": outcome,
+            "findings_count": int(findings.get("findings_count") or 0),
+            "p0_count": int(findings.get("p0_count") or 0),
+            "p1_count": int(findings.get("p1_count") or 0),
+            "p2_count": int(findings.get("p2_count") or 0),
+            "p3_count": int(findings.get("p3_count") or 0),
+            "duration_s": round(float(duration_s or 0.0), 3),
+            "model": model or "",
+            "error": (error or None) and str(error)[:200] or None,
+            "head_sha": head_sha or "",
+        }
+        target = path or runs_path()
+        with _lock:
+            _append_run_line(target, record)
+            _cap_runs_file(target)
+        try:
+            _note_alert_outcome(repo, pr, record["command"], outcome, record["error"])
+        except Exception as e:
+            get_logger().warning(
+                f"Failed to update review-failure alert state: {type(e).__name__}: {e}"
+            )
+        return record
+    except Exception as e:
+        get_logger().warning(
+            f"Failed to record review run: {type(e).__name__}: {e}"
+        )
+        return None

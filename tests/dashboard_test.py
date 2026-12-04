@@ -114,3 +114,247 @@ def test_settings_no_secret_leak(client):
     for bad in ("private_key", "webhook_secret", "user_token", "PRIVATE KEY",
                 "BEGIN RSA", "ghp_", "sk-", "api_key"):
         assert bad not in blob, f"secret marker {bad!r} leaked"
+
+
+# ---------------------------------------------------------------------------
+# /api/dashboard/runs + /api/dashboard/analytics (review_runs.jsonl)
+# ---------------------------------------------------------------------------
+
+def _write_runs(repo: Path, lines: list[str]):
+    path = repo / "repo_memory" / "review_runs.jsonl"
+    path.write_text("\n".join(lines) + "\n")
+    return path
+
+
+def _run_line(**kw):
+    base = {
+        "ts": "2026-02-01T10:00:00+00:00",
+        "repo": "acme/widgets",
+        "pr": "42",
+        "level": "full",
+        "trigger": "push",
+        "outcome": "success",
+        "findings_count": 3,
+        "p1_count": 1,
+        "p2_count": 1,
+        "p3_count": 1,
+        "duration_s": 12.5,
+        "model": "openai/gpt-x",
+        "error": None,
+    }
+    base.update(kw)
+    return json.dumps(base)
+
+
+def test_runs_missing_file(client):
+    r = client.get("/api/dashboard/runs")
+    assert r.status_code == 200
+    assert r.json() == []
+
+
+def test_runs_empty_and_malformed(client):
+    repo = dashboard._REPO_ROOT
+    _write_runs(repo, ["", "   ", "not json {", "[1,2,3]", '"str"',
+                       _run_line(pr="7")])
+    body = client.get("/api/dashboard/runs").json()
+    assert len(body) == 1
+    assert body[0]["pr"] == "7"
+    assert body[0]["p1_count"] == 1
+    assert body[0]["duration_s"] == 12.5
+
+
+def test_runs_newest_first_and_bad_numbers(client):
+    repo = dashboard._REPO_ROOT
+    _write_runs(repo, [
+        _run_line(pr="1", ts="2026-02-01T00:00:00Z"),
+        _run_line(pr="2", ts="2026-02-02T00:00:00Z", p1_count="oops",
+                  duration_s="NaN-ish", findings_count=None),
+        _run_line(pr="3", ts="2026-02-03T00:00:00Z"),
+    ])
+    body = client.get("/api/dashboard/runs").json()
+    assert [r["pr"] for r in body] == ["3", "2", "1"]
+    bad = body[1]
+    assert bad["p1_count"] is None
+    assert bad["duration_s"] is None
+    assert bad["findings_count"] is None
+
+
+def test_runs_filters_and_limit(client):
+    repo = dashboard._REPO_ROOT
+    lines = [
+        _run_line(pr="1", repo="acme/widgets", outcome="success"),
+        _run_line(pr="2", repo="acme/widgets", outcome="failure",
+                  error="boom"),
+        _run_line(pr="3", repo="other/lib", outcome="success"),
+        _run_line(pr="4", repo="ACME/WIDGETS", outcome="success"),
+    ]
+    _write_runs(repo, lines)
+    all_runs = client.get("/api/dashboard/runs").json()
+    assert len(all_runs) == 4
+
+    by_repo = client.get("/api/dashboard/runs", params={"repo": "acme/widgets"}).json()
+    assert {r["pr"] for r in by_repo} == {"1", "2", "4"}
+
+    by_pr = client.get("/api/dashboard/runs", params={"pr": "3"}).json()
+    assert len(by_pr) == 1 and by_pr[0]["repo"] == "other/lib"
+
+    by_outcome = client.get("/api/dashboard/runs",
+                            params={"outcome": "failure"}).json()
+    assert len(by_outcome) == 1 and by_outcome[0]["error"] == "boom"
+
+    limited = client.get("/api/dashboard/runs", params={"limit": 2}).json()
+    assert len(limited) == 2
+    # limit is clamped, never errors
+    clamped = client.get("/api/dashboard/runs", params={"limit": 9999}).json()
+    assert len(clamped) == 4
+
+
+def test_analytics_empty_store(client):
+    body = client.get("/api/dashboard/analytics").json()
+    assert body["reviews_total"] == 0
+    assert body["success_rate"] is None
+    assert body["findings_by_severity"] == {"p1": 0, "p2": 0, "p3": 0}
+    assert body["avg_duration_s"] is None
+    assert len(body["reviews_per_day"]) == 14
+    assert all(d["count"] == 0 for d in body["reviews_per_day"])
+    assert body["top_repos"] == []
+    assert body["model_usage"] == {}
+
+
+def test_analytics_math(client):
+    repo = dashboard._REPO_ROOT
+    today = time.strftime("%Y-%m-%d", time.gmtime())
+    _write_runs(repo, [
+        _run_line(repo="acme/a", model="m1", outcome="success",
+                  p1_count=1, p2_count=2, p3_count=0, duration_s=10.0,
+                  ts=f"{today}T01:00:00Z"),
+        _run_line(repo="acme/a", model="m1", outcome="failure",
+                  p1_count=0, p2_count=1, p3_count=4, duration_s=30.0,
+                  ts=f"{today}T02:00:00Z"),
+        _run_line(repo="acme/b", model="m2", outcome="success",
+                  findings_count=9, p1_count="bad", duration_s=None,
+                  ts="2020-01-01T00:00:00Z"),  # outside 14d window
+        "garbage line",
+    ])
+    body = client.get("/api/dashboard/analytics").json()
+    assert body["reviews_total"] == 3
+    assert body["successes"] == 2
+    assert body["success_rate"] == round(2 / 3, 4)
+    assert body["findings_by_severity"] == {"p1": 1, "p2": 4, "p3": 5}
+    assert body["findings_total"] == 10
+    assert body["avg_duration_s"] == 20.0
+    assert body["top_repos"][0] == {"repo": "acme/a", "count": 2}
+    assert body["model_usage"] == {"m1": 2, "m2": 1}
+    per_day = {d["date"]: d["count"] for d in body["reviews_per_day"]}
+    assert per_day[today] == 2
+    assert sum(per_day.values()) == 2  # 2020 run outside window
+
+
+# ---------------------------------------------------------------------------
+# /api/dashboard/eval/run + /api/dashboard/eval/jobs
+# ---------------------------------------------------------------------------
+
+class _FakeProc:
+    def __init__(self, pid=12345, rc=None):
+        self.pid = pid
+        self._rc = rc
+
+    def poll(self):
+        return self._rc
+
+
+@pytest.fixture()
+def eval_jobs(monkeypatch):
+    dashboard._EVAL_JOBS.clear()
+    yield dashboard._EVAL_JOBS
+    dashboard._EVAL_JOBS.clear()
+
+
+def test_eval_run_spawns_detached(client, eval_jobs, monkeypatch, tmp_path):
+    spawned = {}
+
+    def fake_popen(argv, **kwargs):
+        spawned["argv"] = argv
+        spawned["kwargs"] = kwargs
+        return _FakeProc(pid=4321)
+
+    monkeypatch.setattr(dashboard.subprocess, "Popen", fake_popen)
+    r = client.post("/api/dashboard/eval/run")
+    assert r.status_code == 202
+    body = r.json()
+    assert body["pid"] == 4321 and body["job_id"].startswith("eval-")
+    argv = spawned["argv"]
+    assert argv[1].endswith("evals/runner.py")
+    assert "--no-llm" in argv
+    assert spawned["kwargs"].get("shell") in (None, False)  # never shell=True
+    assert spawned["kwargs"].get("start_new_session") is True
+    assert spawned["kwargs"].get("stdin") == dashboard.subprocess.DEVNULL
+    job = eval_jobs[body["job_id"]]
+    assert job["pid"] == 4321
+
+
+def test_eval_run_concurrency_limit(client, eval_jobs, monkeypatch):
+    monkeypatch.setattr(dashboard.subprocess, "Popen",
+                        lambda *a, **k: _FakeProc(pid=1))
+    for _ in range(dashboard._EVAL_MAX_CONCURRENT):
+        assert client.post("/api/dashboard/eval/run").status_code == 202
+    r = client.post("/api/dashboard/eval/run")
+    assert r.status_code == 429
+    assert "error" in r.json()
+
+
+def test_eval_run_recovers_after_exit(client, eval_jobs, monkeypatch):
+    procs = iter([_FakeProc(pid=1, rc=None), _FakeProc(pid=2, rc=None),
+                  _FakeProc(pid=3, rc=None), _FakeProc(pid=4, rc=0)])
+    monkeypatch.setattr(dashboard.subprocess, "Popen",
+                        lambda *a, **k: next(procs))
+    for _ in range(dashboard._EVAL_MAX_CONCURRENT):
+        client.post("/api/dashboard/eval/run")
+    # Simulate first job finishing.
+    first = next(iter(eval_jobs.values()))
+    first["proc"]._rc = 0
+    r = client.post("/api/dashboard/eval/run")
+    assert r.status_code == 202
+
+
+def test_eval_jobs_endpoint(client, eval_jobs, monkeypatch):
+    monkeypatch.setattr(dashboard.subprocess, "Popen",
+                        lambda *a, **k: _FakeProc(pid=777, rc=0))
+    client.post("/api/dashboard/eval/run")
+    body = client.get("/api/dashboard/eval/jobs").json()
+    assert len(body["jobs"]) == 1
+    job = body["jobs"][0]
+    assert job["pid"] == 777
+    assert job["status"] == "exited"
+    assert job["returncode"] == 0
+    assert "proc" not in job  # internal handle never serialized
+
+
+def test_eval_jobs_empty(client, eval_jobs):
+    body = client.get("/api/dashboard/eval/jobs").json()
+    assert body["jobs"] == []
+
+
+# ---------------------------------------------------------------------------
+# /api/dashboard/settings/schema (P0-10 write-path deferred)
+# ---------------------------------------------------------------------------
+
+def test_settings_schema_shape(client):
+    r = client.get("/api/dashboard/settings/schema")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["writable"] is False
+    assert body["write_deferred_reason"]
+    sections = {g["section"] for g in body["groups"]}
+    assert {"model", "github", "openai", "review", "skills"} <= sections
+    for g in body["groups"]:
+        for f in g["fields"]:
+            assert set(f) >= {"key", "type", "hint"}
+            assert f["type"] in ("boolean", "number", "string", "list",
+                                 "object", "unknown")
+    keys = {f["key"] for g in body["groups"] for f in g["fields"]}
+    assert "model" in keys and "num_max_findings" in keys
+    # Schema must never expose secret-shaped keys.
+    blob = json.dumps(body)
+    for bad in ("private_key", "webhook_secret", "user_token", "api_key"):
+        assert bad not in blob

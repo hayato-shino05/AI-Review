@@ -20,6 +20,7 @@ from starlette_context.middleware import RawContextMiddleware
 
 from pr_agent.agent.pr_agent import PRAgent, prepare_command
 from pr_agent.agent.request_policy import RequestOutcome
+from pr_agent.algo import review_run_store
 from pr_agent.algo.run_details import command_failed, init_run_details
 from pr_agent.algo.setting_utils import normalize_setting_list
 from pr_agent.config_loader import get_settings, global_settings
@@ -377,6 +378,11 @@ async def handle_comments_on_pr(body: dict[str, Any],
             if succeeded is RequestOutcome.SKIPPED:
                 return RequestOutcome.SKIPPED
             provider.react_to_outcome(comment_id, bool(succeeded))
+            if succeeded is False:
+                # The 👎 reaction is the per-event signal; only the throttled
+                # aggregate notice (3+ consecutive review failures) earns a
+                # comment here, so manual retriggers cannot spam the thread.
+                _route_failure_notice(api_url, provider, None)
             return succeeded
         else:
             get_logger().info(f"User {sender=} is not eligible to process comment on PR {api_url=}")
@@ -717,6 +723,64 @@ def _ack_queued_trigger(body: dict[str, Any], event: str) -> None:
         get_logger().warning(f"Queued-trigger ack failed: {type(e).__name__}: {e}")
 
 
+def _repo_pr_from_api_url(api_url: str) -> tuple[str, int | None]:
+    """Extract ``(owner/repo, pr_number)`` from a ``/repos/{repo}/pulls/{n}`` URL."""
+    match = re.search(r"/repos/([^/]+/[^/]+)/pulls/(\d+)", api_url or "")
+    if not match:
+        return "", None
+    return match.group(1), int(match.group(2))
+
+
+def _route_failure_notice(api_url: str, provider, regular_body: str | None,
+                          repo: str = "", pr: int | None = None) -> bool:
+    """Publish a review-failure notice, throttling repeats across failures.
+
+    Below ``FAILURE_ALERT_THRESHOLD`` consecutive review failures the caller's
+    per-event ``regular_body`` is posted (unchanged legacy behavior; ``None``
+    posts nothing). Once the streak reaches the threshold a single aggregate
+    "review keeps failing" notice is posted and further notices are suppressed
+    until ``FAILURE_ALERT_INTERVAL_S`` elapses. Returns True when a comment
+    was published.
+    """
+    if not api_url:
+        return False
+    if not repo or pr is None:
+        repo, pr = _repo_pr_from_api_url(api_url)
+    if provider is None or not repo or pr is None:
+        return False
+    try:
+        status = review_run_store.alert_status(repo, pr)
+    except Exception as e:
+        get_logger().warning(f"Failure-alert status unavailable: {type(e).__name__}: {e}")
+        status = {"consecutive_failures": 0, "alert_due": False, "last_error": None}
+    consecutive = int(status.get("consecutive_failures") or 0)
+    aggregate = consecutive >= review_run_store.FAILURE_ALERT_THRESHOLD
+    if aggregate and not status.get("alert_due"):
+        get_logger().info(
+            f"Suppressing repeated review-failure notice for {repo}#{pr} "
+            f"({consecutive} consecutive failures, throttled)")
+        return False
+    if aggregate:
+        last_error = str(status.get("last_error") or "unknown error")
+        body = (f"⚠️ PR-Agent review keeps failing — {consecutive} consecutive failures. "
+                f"Last error: {last_error}. Check the server logs; further notices are throttled.")
+    elif regular_body is None:
+        return False
+    else:
+        body = regular_body
+    try:
+        provider.publish_comment(body)
+    except Exception as e:
+        get_logger().warning(f"Review failure notice failed: {type(e).__name__}: {e}")
+        return False
+    if aggregate:
+        try:
+            review_run_store.mark_alert_posted(repo, pr)
+        except Exception as e:
+            get_logger().warning(f"Failed to mark failure alert posted: {type(e).__name__}: {e}")
+    return True
+
+
 def _publish_retrigger_failure(api_url: str, repo: str, pr: int) -> None:
     """Post a visible failure notice when a retriggered review dies silently.
 
@@ -725,29 +789,29 @@ def _publish_retrigger_failure(api_url: str, repo: str, pr: int) -> None:
     """
     try:
         provider = get_git_provider_with_context(pr_url=api_url)
-        provider.publish_comment(
+        _route_failure_notice(
+            api_url, provider,
             "⚠️ The AI review failed to run (model/provider error). "
-            "Use the Retrigger link in the latest review to try again.")
+            "Use the Retrigger link in the latest review to try again.",
+            repo=repo, pr=pr)
     except Exception as e:
         get_logger().warning(f"Retrigger failure notice failed: {type(e).__name__}: {e}")
 
 
-def _publish_auto_command_failure(provider, failed_commands) -> None:
+def _publish_auto_command_failure(provider, failed_commands, api_url: str = "") -> None:
     """Post one visible notice when auto commands fail without a check-run signal.
 
     Auto commands have no triggering comment to react to, and with
     ``github.publish_as_check_run`` off a failed command otherwise leaves the
     PR looking untouched — indistinguishable from "nothing was configured".
     """
-    if provider is None or not get_settings().config.publish_output:
+    if not get_settings().config.publish_output:
         return
     actions = ", ".join(_auto_command_check_run(command)[0] for command in failed_commands)
-    try:
-        provider.publish_comment(
-            f"⚠️ PR-Agent auto commands failed to run: {actions}. "
-            "Check the server logs or retrigger the review.")
-    except Exception as e:
-        get_logger().warning(f"Auto-command failure notice failed: {type(e).__name__}: {e}")
+    _route_failure_notice(
+        api_url, provider,
+        f"⚠️ PR-Agent auto commands failed to run: {actions}. "
+        "Check the server logs or retrigger the review.")
 
 
 def _check_pull_request_event(action: str, body: dict, log_context: dict) -> tuple[dict[str, Any], str]:
@@ -843,7 +907,7 @@ async def _perform_auto_commands_github(commands_conf: str, agent: PRAgent, body
                 unreported_failures.append(command)
             succeeded = succeeded and command_succeeded
         if unreported_failures:
-            _publish_auto_command_failure(command_provider, unreported_failures)
+            _publish_auto_command_failure(command_provider, unreported_failures, api_url=api_url)
         return succeeded
     finally:
         get_settings().set("config.is_auto_command", previous_is_auto_command)

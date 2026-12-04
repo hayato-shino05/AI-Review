@@ -16,7 +16,8 @@ from pr_agent.algo.comment_identity import (
     add_comment_identity,
     comment_matches_identity,
 )
-from pr_agent.algo.run_details import get_run_details, init_run_details
+from pr_agent.algo import review_run_store
+from pr_agent.algo.run_details import command_failed, get_run_details, init_run_details
 from pr_agent.algo.utils import _fix_key_value, update_settings_from_args
 from pr_agent.config_loader import get_settings, global_settings
 from pr_agent.git_providers import get_git_provider_with_context
@@ -359,6 +360,64 @@ def prepare_command(command: str) -> list[str]:
     return [action] + kept
 
 
+def _tool_review_issues(tool) -> list:
+    """Best-effort extraction of the run's structured findings from a tool instance.
+
+    Prefers the verified/snapshotted review data; falls back to the persisted
+    finding-state records (whose ``body`` embeds the issue header, so severity
+    classification still sees the markers).
+    """
+    if tool is None:
+        return []
+    for attr in ("_structured_review_data", "prediction_data"):
+        data = getattr(tool, attr, None)
+        if isinstance(data, dict):
+            issues = (data.get("review") or {}).get("key_issues_to_review")
+            if isinstance(issues, list):
+                return issues
+    state_result = getattr(tool, "_review_state_result", None)
+    state = getattr(state_result, "state", None)
+    findings = state.get("findings") if isinstance(state, dict) else None
+    return findings if isinstance(findings, list) else []
+
+
+def _record_review_run(action: str, pr_url: str, tool, outcome: str,
+                       error: str | None, details) -> None:
+    """Append the finished run to the structured store; never raises."""
+    try:
+        repo, pr = review_run_store.parse_repo_pr(pr_url)
+        findings = review_run_store.summarize_findings(_tool_review_issues(tool))
+        trigger = "auto" if get_settings().get("config.is_auto_command", False) else "command"
+        try:
+            level = str(get_settings().pr_reviewer.get("review_profile", "balanced") or "balanced")
+        except Exception:
+            level = ""
+        model = ""
+        if details is not None:
+            model = details.model_used or (
+                details.models_used[-1] if details.models_used else ""
+            ) or ""
+        if not model:
+            try:
+                model = str(get_settings().config.get("model") or "")
+            except Exception:
+                model = ""
+        review_run_store.record_review_run(
+            repo,
+            pr,
+            command=action,
+            level=level,
+            trigger=trigger,
+            outcome=outcome,
+            findings=findings,
+            duration_s=details.duration_seconds if details is not None else 0.0,
+            model=model,
+            error=error,
+        )
+    except Exception as e:
+        get_logger().warning(f"Review-run store recording failed: {type(e).__name__}: {e}")
+
+
 def _record_token_metrics(action: str, git_provider: str) -> None:
     """Export the run's token usage through the OTel counters, if any was collected.
 
@@ -544,31 +603,50 @@ class PRAgent:
         # exports this command's usage and never repeats or inherits a prior command's
         # counts. Tools that run their own collector (e.g. /review) replace it on entry.
         init_run_details()
+        run_tool = None
+        run_outcome = "success"
+        run_error = None
         try:
             with get_logger().contextualize(command=action, pr_url=pr_url):
                 get_logger().info("PR-Agent request handler started", analytics=True)
                 if action == "answer":
                     if notify:
                         notify()
-                    await PRReviewer(pr_url, is_answer=True, args=args, ai_handler=self.ai_handler).run()
+                    run_tool = PRReviewer(pr_url, is_answer=True, args=args, ai_handler=self.ai_handler)
+                    await run_tool.run()
                 elif action == "auto_review":
-                    await PRReviewer(pr_url, is_auto=True, args=args, ai_handler=self.ai_handler).run()
+                    run_tool = PRReviewer(pr_url, is_auto=True, args=args, ai_handler=self.ai_handler)
+                    await run_tool.run()
                 else:
                     if notify:
                         notify()
 
-                    result = await command2class[action](pr_url, ai_handler=self.ai_handler, args=args).run()
+                    run_tool = command2class[action](pr_url, ai_handler=self.ai_handler, args=args)
+                    result = await run_tool.run()
                     if action == "add_docs" and result is False:
                         span.set_status(StatusCode.ERROR)
                         span.set_attribute("error.type", "documentation_publication_failed")
+                        run_outcome = "failure"
+                        run_error = "documentation_publication_failed"
                         return False
 
                 span.set_status(StatusCode.OK)
                 return True
+        except Exception as exc:
+            run_outcome = "failure"
+            run_error = f"{type(exc).__name__}: {exc}"[:200]
+            raise
         finally:
+            details = get_run_details()
+            # A tool that swallowed its own error returns normally; the auto-command
+            # loop already treats that as a failure, so the run record must agree.
+            if run_outcome == "success" and command_failed():
+                run_outcome = "failure"
+                run_error = run_error or "command_failed"
             _record_token_metrics(action, _git_provider)
             if propagate_tool_errors is not None:
                 settings.set("CONFIG.PROPAGATE_TOOL_ERRORS", previous_propagation)
+            _record_review_run(action, pr_url, run_tool, run_outcome, run_error, details)
 
     async def handle_request(
         self, pr_url, request, notify=None, propagate_tool_errors: bool | None = None

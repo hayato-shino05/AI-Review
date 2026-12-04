@@ -2,7 +2,10 @@ import os
 
 os.environ["AUTO_CAST_FOR_DYNACONF"] = "false"
 import logging
+import shutil
 import sys
+import threading
+import time
 from enum import StrEnum
 from string import Formatter
 
@@ -50,6 +53,114 @@ def _install_botocore_credential_filter():
 
 
 _install_botocore_credential_filter()
+
+
+# ---------------------------------------------------------------------------
+# pr-agent.log size guard
+#
+# The service log is captured from the process's stdout/stderr by the
+# launcher (systemd unit / deploy wrapper), not by a logging sink this module
+# owns, so loguru cannot rotate it. A daemon thread instead performs
+# copytruncate-style rotation: the active file keeps its path (the dashboard
+# tail-reads and ``scripts/log_panel.py`` keep working) while rotated copies
+# are kept as ``pr-agent.log.1`` .. ``.N``. This assumes the launcher appends
+# (``>>`` / ``StandardOutput=append:``), the standard deployment mode; a
+# non-append writer would leave a sparse hole, which tail-readers still read
+# correctly.
+# ---------------------------------------------------------------------------
+
+_LOG_ROTATION_MAX_BYTES = int(os.environ.get("AI_REVIEW_LOG_MAX_BYTES", str(50 * 1024 * 1024)))
+_LOG_ROTATION_BACKUPS = int(os.environ.get("AI_REVIEW_LOG_BACKUPS", "3"))
+_LOG_ROTATION_INTERVAL_S = float(os.environ.get("AI_REVIEW_LOG_ROTATION_INTERVAL", "60"))
+_log_rotation_started = False
+_log_rotation_lock = threading.Lock()
+
+
+def log_file_candidates() -> list[str]:
+    """Paths the guard watches, mirroring the dashboard's resolution order."""
+    env_path = os.environ.get("AI_REVIEW_LOG_PATH", "").strip()
+    candidates = [env_path] if env_path else []
+    candidates += [
+        "/opt/AI-Review/pr-agent.log",
+        "/opt/devbox/opt/AI-Review/pr-agent.log",
+        os.path.abspath("pr-agent.log"),
+    ]
+    seen = set()
+    return [p for p in candidates if p and not (p in seen or seen.add(p))]
+
+
+def rotate_log_file(path, max_bytes: int = _LOG_ROTATION_MAX_BYTES,
+                    backup_count: int = _LOG_ROTATION_BACKUPS) -> bool:
+    """Rotate ``path`` when it exceeds ``max_bytes``; True when rotation ran.
+
+    ``path.1`` holds the newest rotated copy, ``path.N`` the oldest. The
+    active file is truncated in place so writers holding an append-mode
+    descriptor keep logging to the same path.
+    """
+    if max_bytes <= 0 or backup_count < 1:
+        return False
+    try:
+        if os.path.getsize(path) <= max_bytes:
+            return False
+    except OSError:
+        return False
+    try:
+        # Shift backups up: .(N-1) -> .N ... .1 -> .2 (os.replace overwrites).
+        for i in range(backup_count, 1, -1):
+            src = f"{path}.{i - 1}"
+            if os.path.exists(src):
+                os.replace(src, f"{path}.{i}")
+        shutil.copyfile(path, f"{path}.1")
+        # copytruncate: writers append at the new EOF; a few lines emitted
+        # between the copy and the truncate are dropped, same as logrotate.
+        with open(path, "r+b") as fh:
+            fh.truncate(0)
+    except OSError as e:
+        # Rotation is best-effort; a failed pass retries on the next tick.
+        logging.getLogger(__name__).warning("Log rotation failed for %s: %s", path, e)
+        return False
+    return True
+
+
+def rotate_logs_once(max_bytes: int | None = None,
+                     backup_count: int | None = None,
+                     paths: list[str] | None = None) -> int:
+    """One rotation pass over the candidate log files; returns rotations done."""
+    rotated = 0
+    for candidate in (paths if paths is not None else log_file_candidates()):
+        try:
+            if rotate_log_file(
+                candidate,
+                max_bytes=_LOG_ROTATION_MAX_BYTES if max_bytes is None else max_bytes,
+                backup_count=_LOG_ROTATION_BACKUPS if backup_count is None else backup_count,
+            ):
+                rotated += 1
+        except Exception:
+            pass  # one bad path must not stop the others
+    return rotated
+
+
+def _log_rotation_loop() -> None:
+    while True:
+        time.sleep(_LOG_ROTATION_INTERVAL_S)
+        try:
+            rotate_logs_once()
+        except Exception:
+            pass  # the guard must never take the service down
+
+
+def _ensure_log_rotation_guard() -> None:
+    global _log_rotation_started
+    if os.environ.get("AI_REVIEW_LOG_ROTATION", "1") == "0":
+        return
+    with _log_rotation_lock:
+        if _log_rotation_started:
+            return
+        _log_rotation_started = True
+    thread = threading.Thread(
+        target=_log_rotation_loop, name="pr-agent-log-rotation", daemon=True
+    )
+    thread.start()
 
 
 def setup_logger(level: str = "INFO", fmt: LoggingFormat = LoggingFormat.CONSOLE):
@@ -101,6 +212,7 @@ def setup_logger(level: str = "INFO", fmt: LoggingFormat = LoggingFormat.CONSOLE
             backtrace=False,
         )
 
+    _ensure_log_rotation_guard()
     return logger
 
 

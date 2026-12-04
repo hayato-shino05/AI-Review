@@ -10,22 +10,23 @@
 <body>
 <header class="topbar">
   <a class="brand" href="#/overview">Shino Review</a>
-  <nav class="nav" aria-label="Sections">
-    <a href="#/overview" data-route="overview" data-i18n="nav.overview" title="Service health, queue, breakers">Now</a>
-    <a href="#/reviews" data-route="reviews" data-i18n="nav.reviews" title="Review events parsed from logs">Reviews</a>
-    <a href="#/eval" data-route="eval" data-i18n="nav.eval" title="Eval runner history & verifier stats">Eval</a>
-    <a href="#/benchmark" data-route="benchmark" data-i18n="nav.benchmark" title="Benchmark runs vs previous">Benchmark</a>
-    <a href="#/logs" data-route="logs" data-i18n="nav.logs" title="Live service log">Stream</a>
-    <a href="#/settings" data-route="settings" data-i18n="nav.settings" title="Effective configuration (read-only)">Settings</a>
+  <nav class="nav" aria-label="Sections" data-i18n-aria="aria.sections">
+    <a href="#/overview" data-route="overview" data-i18n="nav.overview" data-i18n-title="nav.tip.overview" title="Service health, queue, breakers">Now</a>
+    <a href="#/reviews" data-route="reviews" data-i18n="nav.reviews" data-i18n-title="nav.tip.reviews" title="Review events parsed from logs">Reviews</a>
+    <a href="#/eval" data-route="eval" data-i18n="nav.eval" data-i18n-title="nav.tip.eval" title="Eval runner history & verifier stats">Eval</a>
+    <a href="#/benchmark" data-route="benchmark" data-i18n="nav.benchmark" data-i18n-title="nav.tip.benchmark" title="Benchmark runs vs previous">Benchmark</a>
+    <a href="#/logs" data-route="logs" data-i18n="nav.logs" data-i18n-title="nav.tip.logs" title="Live service log">Stream</a>
+    <a href="#/settings" data-route="settings" data-i18n="nav.settings" data-i18n-title="nav.tip.settings" title="Effective configuration (read-only)">Settings</a>
   </nav>
   <div class="topbar-right">
-    <select id="lang" class="lang-select" aria-label="Language">
+    <select id="lang" class="lang-select" aria-label="Language" data-i18n-aria="aria.lang">
       <option value="en">EN</option>
       <option value="vi">VI</option>
     </select>
-    <span id="conn" class="conn" title="Green = API reachable, red = unreachable"><i></i><span id="conn-text">linking</span></span>
-    <span id="clock" class="clock" title="Local server time"></span>
-    <button id="refresh" class="icon-btn" title="Reload view (R)" aria-label="Reload view">⟳</button>
+    <span id="conn" class="conn" data-i18n-title="conn.tip" title="Green = API reachable, red = unreachable"><i></i><span id="conn-text">linking</span></span>
+    <span id="clock" class="clock" data-i18n-title="clock.tip" title="Local server time"></span>
+    <button id="palette-btn" class="icon-btn pal-btn" data-i18n-title="pal.open" title="Command palette (⌘K)" aria-label="Command palette">⌘K</button>
+    <button id="refresh" class="icon-btn" data-i18n-title="refresh.title" title="Reload view (R)" aria-label="Reload view">⟳</button>
   </div>
 </header>
 

@@ -10,7 +10,12 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
+import sys
 import time
+import uuid
+from collections import Counter
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import APIRouter
@@ -321,3 +326,361 @@ async def benchmarks():
                 size = None
             files.append({"file": p.name, "title": title, "size": size})
     return JSONResponse({"files": files, "time": time.time()})
+
+
+# ---------------------------------------------------------------------------
+# Review-run store (repo_memory/review_runs.jsonl) — one JSON object per line,
+# appended by the review pipeline. Written by a concurrent agent; this module
+# only reads it and must tolerate a missing/empty/malformed file.
+# ---------------------------------------------------------------------------
+
+_RUNS_REL_PATH = Path("repo_memory") / "review_runs.jsonl"
+_RUNS_TAIL_LINES = 500
+_RUNS_TAIL_BYTES = 512 * 1024
+_RUN_TEXT_FIELDS = ("ts", "repo", "pr", "level", "trigger", "outcome",
+                    "model", "error")
+_RUN_COUNT_FIELDS = ("findings_count", "p1_count", "p2_count", "p3_count")
+
+
+def _runs_path() -> Path:
+    return _REPO_ROOT / _RUNS_REL_PATH
+
+
+def _tail_lines(path: Path, max_lines: int) -> list[str]:
+    """Return the last ``max_lines`` lines of ``path`` without loading it all."""
+    try:
+        size = path.stat().st_size
+        with path.open("rb") as f:
+            f.seek(max(0, size - _RUNS_TAIL_BYTES))
+            raw = f.read()
+    except OSError:
+        return []
+    text = raw.decode("utf-8", errors="replace")
+    lines = text.splitlines()
+    # A byte-tail can start mid-line; drop the partial first line.
+    if size > _RUNS_TAIL_BYTES and lines:
+        lines = lines[1:]
+    return lines[-max_lines:]
+
+
+def _coerce_int(v):
+    if isinstance(v, bool):
+        return None
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _coerce_float(v):
+    if isinstance(v, bool):
+        return None
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _normalize_run(d: dict) -> dict:
+    rec = {k: d.get(k) for k in _RUN_TEXT_FIELDS}
+    for k in _RUN_COUNT_FIELDS:
+        rec[k] = _coerce_int(d.get(k))
+    rec["duration_s"] = _coerce_float(d.get("duration_s"))
+    # Keep the documented field order stable for consumers.
+    return {
+        "ts": rec["ts"], "repo": rec["repo"], "pr": rec["pr"],
+        "level": rec["level"], "trigger": rec["trigger"],
+        "outcome": rec["outcome"],
+        "findings_count": rec["findings_count"], "p1_count": rec["p1_count"],
+        "p2_count": rec["p2_count"], "p3_count": rec["p3_count"],
+        "duration_s": rec["duration_s"], "model": rec["model"],
+        "error": rec["error"],
+    }
+
+
+def _read_review_runs() -> list[dict]:
+    """Parse the tail of review_runs.jsonl, newest first. Never raises."""
+    runs = []
+    for line in _tail_lines(_runs_path(), _RUNS_TAIL_LINES):
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            d = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(d, dict):
+            continue
+        runs.append(_normalize_run(d))
+    runs.reverse()  # file is append-ordered; surface newest first
+    return runs
+
+
+@router.get("/api/dashboard/runs")
+async def review_runs(repo: str = "", pr: str = "", outcome: str = "",
+                      limit: int = 100):
+    limit = max(1, min(int(limit or 100), _RUNS_TAIL_LINES))
+    runs = _read_review_runs()
+    if repo:
+        want = repo.strip().lower()
+        runs = [r for r in runs
+                if str(r.get("repo") or "").lower() == want]
+    if pr:
+        want = pr.strip()
+        runs = [r for r in runs if str(r.get("pr") or "") == want]
+    if outcome:
+        want = outcome.strip().lower()
+        runs = [r for r in runs
+                if str(r.get("outcome") or "").lower() == want]
+    return JSONResponse(runs[:limit])
+
+
+def _run_date(ts) -> str | None:
+    """Extract YYYY-MM-DD from an ISO timestamp; None if unparseable."""
+    if not isinstance(ts, str) or len(ts) < 10:
+        return None
+    head = ts[:10]
+    try:
+        datetime.strptime(head, "%Y-%m-%d")
+    except ValueError:
+        return None
+    return head
+
+
+@router.get("/api/dashboard/analytics")
+async def analytics():
+    runs = _read_review_runs()
+    total = len(runs)
+    successes = sum(1 for r in runs
+                    if str(r.get("outcome") or "").lower() == "success")
+    severity = {"p1": 0, "p2": 0, "p3": 0}
+    for r in runs:
+        for k in severity:
+            v = r.get(f"{k}_count")
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                severity[k] += int(v)
+    durations = [r["duration_s"] for r in runs
+                 if isinstance(r.get("duration_s"), (int, float))
+                 and not isinstance(r.get("duration_s"), bool)]
+    avg_duration = round(sum(durations) / len(durations), 2) if durations else None
+
+    today = datetime.now(timezone.utc).date()
+    per_day = { (today - timedelta(days=i)).isoformat(): 0
+                for i in range(13, -1, -1) }
+    for r in runs:
+        d = _run_date(r.get("ts"))
+        if d in per_day:
+            per_day[d] += 1
+    reviews_per_day = [{"date": d, "count": c}
+                       for d, c in sorted(per_day.items())]
+
+    repo_counts = Counter(
+        str(r.get("repo")) for r in runs if r.get("repo"))
+    model_counts = Counter(
+        str(r.get("model")) for r in runs if r.get("model"))
+
+    return JSONResponse({
+        "reviews_total": total,
+        "success_rate": round(successes / total, 4) if total else None,
+        "successes": successes,
+        "failures": total - successes,
+        "findings_by_severity": severity,
+        "findings_total": sum(severity.values()),
+        "avg_duration_s": avg_duration,
+        "reviews_per_day": reviews_per_day,
+        "top_repos": [{"repo": k, "count": v}
+                      for k, v in repo_counts.most_common(10)],
+        "model_usage": dict(model_counts.most_common()),
+        "time": time.time(),
+    })
+
+
+# ---------------------------------------------------------------------------
+# Eval runner (P0-8). ``--no-llm`` is used instead of ``--dry-run``: dry-run
+# still executes the full real-LLM pipeline (and only skips the GitHub issue),
+# which fails/hangs when the model gateway is down. ``--no-llm`` validates the
+# corpus diffs through the real parser with zero external calls.
+# ---------------------------------------------------------------------------
+
+_EVAL_JOBS: dict[str, dict] = {}
+_EVAL_MAX_CONCURRENT = 3
+_EVAL_MAX_TRACKED = 50
+
+
+def _eval_job_view(job: dict) -> dict:
+    proc = job.get("proc")
+    rc = proc.poll() if proc is not None else job.get("returncode")
+    status = "running" if rc is None else "exited"
+    return {
+        "job_id": job["job_id"],
+        "pid": job["pid"],
+        "started_at": job["started_at"],
+        "status": status,
+        "returncode": rc,
+        "log": job.get("log"),
+    }
+
+
+def _eval_running_count() -> int:
+    running = 0
+    for job in _EVAL_JOBS.values():
+        proc = job.get("proc")
+        if proc is not None and proc.poll() is None:
+            running += 1
+    return running
+
+
+@router.post("/api/dashboard/eval/run")
+async def eval_run():
+    if _eval_running_count() >= _EVAL_MAX_CONCURRENT:
+        return JSONResponse(
+            {"error": "too many concurrent eval runs",
+             "max_concurrent": _EVAL_MAX_CONCURRENT},
+            status_code=429)
+
+    job_id = f"eval-{uuid.uuid4().hex[:12]}"
+    runner = _REPO_ROOT / "evals" / "runner.py"
+    argv = [sys.executable, str(runner), "--no-llm"]
+    log_dir = _REPO_ROOT / "repo_memory" / "eval_jobs"
+    try:
+        log_dir.mkdir(parents=True, exist_ok=True)
+        log_path = log_dir / f"{job_id}.log"
+        log_fh = log_path.open("ab")
+    except OSError as e:
+        return JSONResponse({"error": f"cannot open eval log: {e}"},
+                            status_code=500)
+    try:
+        proc = subprocess.Popen(
+            argv,
+            cwd=str(_REPO_ROOT),
+            stdin=subprocess.DEVNULL,
+            stdout=log_fh,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+    except OSError as e:
+        log_fh.close()
+        return JSONResponse({"error": f"failed to spawn eval runner: {e}"},
+                            status_code=500)
+    finally:
+        log_fh.close()
+
+    _EVAL_JOBS[job_id] = {
+        "job_id": job_id,
+        "pid": proc.pid,
+        "started_at": datetime.now(timezone.utc).isoformat(),
+        "proc": proc,
+        "log": str(log_path.relative_to(_REPO_ROOT)),
+    }
+    # Bound the tracker: drop the oldest exited jobs first.
+    while len(_EVAL_JOBS) > _EVAL_MAX_TRACKED:
+        exited = [j for j in _EVAL_JOBS.values()
+                  if j.get("proc") is not None and j["proc"].poll() is not None]
+        if not exited:
+            break
+        oldest = min(exited, key=lambda j: j["started_at"])
+        _EVAL_JOBS.pop(oldest["job_id"], None)
+
+    return JSONResponse({"job_id": job_id, "pid": proc.pid,
+                         "status": "running"}, status_code=202)
+
+
+@router.get("/api/dashboard/eval/jobs")
+async def eval_jobs():
+    jobs = [_eval_job_view(j) for j in _EVAL_JOBS.values()]
+    jobs.sort(key=lambda j: j["started_at"], reverse=True)
+    return JSONResponse({"jobs": jobs, "time": time.time()})
+
+
+# ---------------------------------------------------------------------------
+# Settings write-path (P0-10) — DEFERRED.
+#
+# Dynaconf here is built with ``core_loaders: []`` and a fixed ``settings_files``
+# list consumed by pr_agent/custom_merge_loader.py, plus the env loader. There
+# is no ``.local.toml`` auto-discovery and nothing reads
+# ``repo_memory/dashboard_overrides.toml`` — a TOML written there would never
+# take effect, so persisting overrides would be a lie. Until config_loader
+# gains a real override layer (and the settings_prod/.secrets.toml ordering
+# issue from Todo T3 is resolved), only the schema endpoint is exposed so the
+# frontend can render a proper editor later.
+# ---------------------------------------------------------------------------
+
+_SETTING_TYPE_NAMES = {
+    bool: "boolean",
+    int: "number",
+    float: "number",
+    str: "string",
+    list: "list",
+    tuple: "list",
+    dict: "object",
+}
+
+# Short hints for keys whose expected shape is not obvious from the name.
+_SETTING_HINTS = {
+    "model": "Primary model identifier sent to the LLM gateway.",
+    "fallback_models": "Ordered fallback model list on primary failure.",
+    "ai_timeout": "Per-call LLM timeout in seconds.",
+    "num_retries": "Retries per LLM call before failing over.",
+    "response_language": "Language for review output (e.g. en, ja, vi).",
+    "log_level": "Log verbosity: DEBUG/INFO/WARNING/ERROR/CRITICAL.",
+    "publish_output": "Where review output is published.",
+    "deployment_type": "GitHub deployment flavor (e.g. app, user).",
+    "api_base": "OpenAI-compatible API base URL (key is never exposed).",
+    "enable_large_pr_chunking": "Split oversized PR diffs into chunks.",
+    "max_number_of_calls": "Max LLM calls allowed for one review.",
+    "semantic_chunking": "Group diff hunks semantically before review.",
+    "business_logic_pass_enabled": "Run the extra business-logic review pass.",
+    "finding_verification_enabled": "Verify findings against repo evidence.",
+    "learnings_enabled": "Persist per-repo learnings across reviews.",
+    "num_max_findings": "Cap on published findings per review.",
+    "enabled": "Master switch for the skills subsystem.",
+}
+
+
+def _setting_value_type(v) -> str:
+    if v is None:
+        return "unknown"
+    for py_type, name in _SETTING_TYPE_NAMES.items():
+        if isinstance(v, py_type):
+            return name
+    return "string"
+
+
+@router.get("/api/dashboard/settings/schema")
+async def settings_schema():
+    """Expose the writable-key whitelist with types/hints for a future editor.
+
+    ``POST /api/dashboard/settings`` is intentionally absent: see the comment
+    block above — no override file is currently read by Dynaconf.
+    """
+    values = {}
+    try:
+        from pr_agent.config_loader import get_settings
+        s = get_settings(use_context=False)
+        for _section, prefix, keys in _SETTINGS_GROUPS:
+            for key in keys:
+                try:
+                    values[key] = s.get(f"{prefix}.{key.upper()}")
+                except Exception:
+                    values[key] = None
+    except Exception:
+        pass
+
+    groups = []
+    for section, _prefix, keys in _SETTINGS_GROUPS:
+        fields = [{
+            "key": key,
+            "type": _setting_value_type(values.get(key)),
+            "hint": _SETTING_HINTS.get(key, ""),
+        } for key in keys]
+        groups.append({"section": section, "fields": fields})
+    return JSONResponse({
+        "groups": groups,
+        "writable": False,
+        "write_deferred_reason": (
+            "Dynaconf loads only the fixed settings_files list plus env vars; "
+            "no local override file is read, so a persisted write would not "
+            "take effect. POST /api/dashboard/settings is deferred until "
+            "config_loader supports a real override layer."),
+        "time": time.time(),
+    })

@@ -33,3 +33,7 @@ test_*.py
 
 # Eval runtime state mutated by circuit breaker runs
 repo_memory/.circuit_state.json
+repo_memory/review_runs.jsonl
+repo_memory/failure_alerts.json
+repo_memory/delta_state.json
+repo_memory/eval_jobs/

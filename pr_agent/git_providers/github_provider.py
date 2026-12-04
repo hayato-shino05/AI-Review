@@ -1147,34 +1147,44 @@ class GithubProvider(GitProvider):
         requester = self.github_client._Github__requester
         return requester.requestJson("POST", requester.graphql_url, input={"query": query})
 
-    def _review_thread_nodes(self, *, root_only: bool = False):
-        """List review threads, optionally fetching only their root comment IDs."""
+    def _review_thread_nodes(self, *, root_only: bool = False, root_details: bool = False):
+        """List review threads, optionally fetching only their root comment IDs.
+
+        ``root_details`` fetches the first comment's path/lines/body/author so
+        callers can match a thread back to a review finding; it implies
+        ``root_only`` (one comment per thread).
+        """
         owner, repo_name = self.repo.split("/")
         cursor = None
-        query = """
-        query($owner: String!, $repo: String!, $number: Int!, $cursor: String, $comment_limit: Int!) {
-            repository(owner: $owner, name: $repo) {
-                pullRequest(number: $number) {
-                    reviewThreads(first: 100, after: $cursor) {
-                        pageInfo { hasNextPage endCursor }
-                        nodes {
+        comment_fields = (
+            "id databaseId path line originalLine startLine originalStartLine body author { login }"
+            if root_details else "id"
+        )
+        query = f"""
+        query($owner: String!, $repo: String!, $number: Int!, $cursor: String, $comment_limit: Int!) {{
+            repository(owner: $owner, name: $repo) {{
+                pullRequest(number: $number) {{
+                    reviewThreads(first: 100, after: $cursor) {{
+                        pageInfo {{ hasNextPage endCursor }}
+                        nodes {{
                             id
                             isResolved
-                            resolvedBy { login }
-                            comments(first: $comment_limit) {
-                                nodes { id }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+                            resolvedBy {{ login }}
+                            comments(first: $comment_limit) {{
+                                nodes {{ {comment_fields} }}
+                            }}
+                        }}
+                    }}
+                }}
+            }}
+        }}
         """
+        comment_limit = 1 if (root_only or root_details) else 100
         while True:
             _, response = self.github_client._Github__requester.graphql_query(
                 query, {
                     "owner": owner, "repo": repo_name, "number": self.pr_num, "cursor": cursor,
-                    "comment_limit": 1 if root_only else 100,
+                    "comment_limit": comment_limit,
                 }
             )
             review_threads = (response.get("data", {}).get("repository", {})
@@ -1325,6 +1335,113 @@ class GithubProvider(GitProvider):
         except (GithubException, RequestException, RuntimeError, ValueError, KeyError, TypeError, AttributeError) as e:
             get_logger().exception(f"Failed to resolve comment thread: {e}")
             return False
+
+    def iter_agent_review_thread_roots(self):
+        """Yield unresolved review threads rooted at a comment PR-Agent authored.
+
+        Each item carries ``thread_id`` plus the root comment's ``database_id``,
+        ``path``, ``start_line``/``end_line`` and ``body`` so the caller can
+        match the thread back to a review finding. Only threads whose root
+        comment carries the key-issue signature ("Prompt To Fix With AI") are
+        yielded, and only when this deployment can prove the author login —
+        an unverifiable identity yields nothing rather than risking resolving
+        someone else's thread. Any listing failure logs a warning and stops
+        iteration; it never raises into the review path.
+        """
+        try:
+            agent_login = self._agent_login()
+            if not agent_login or self._deployment_type() not in {"user", "app"}:
+                return
+            for thread in self._review_thread_nodes(root_only=True, root_details=True):
+                if thread.get("isResolved") is True:
+                    continue
+                nodes = (thread.get("comments") or {}).get("nodes") or []
+                if not nodes:
+                    continue
+                root = nodes[0]
+                author = (root.get("author") or {}).get("login")
+                if not isinstance(author, str) or author.casefold() != agent_login.casefold():
+                    continue
+                body = root.get("body")
+                if not isinstance(body, str) or "Prompt To Fix With AI" not in body:
+                    continue
+                thread_id = thread.get("id")
+                if not isinstance(thread_id, str) or not thread_id:
+                    continue
+                start_line = (root.get("startLine") or root.get("originalStartLine")
+                              or root.get("line") or root.get("originalLine"))
+                end_line = (root.get("line") or root.get("originalLine")
+                            or root.get("startLine") or root.get("originalStartLine"))
+                yield {
+                    "thread_id": thread_id,
+                    "database_id": root.get("databaseId"),
+                    "path": root.get("path") or "",
+                    "start_line": start_line if isinstance(start_line, int) else None,
+                    "end_line": end_line if isinstance(end_line, int) else None,
+                    "body": body,
+                }
+        except (GithubException, RequestException, RuntimeError, ValueError, KeyError,
+                TypeError, AttributeError) as e:
+            get_logger().warning(f"Could not list review threads for resolution: {e}")
+            return
+
+    def resolve_review_threads(self, thread_ids, max_threads: int = 20) -> int:
+        """Resolve up to ``max_threads`` review threads via batched GraphQL mutations.
+
+        Returns the number of threads GitHub confirmed resolved. Never raises:
+        a failed batch is logged and simply contributes zero, so thread
+        resolution can never break a review run.
+        """
+        try:
+            cap = max(0, int(max_threads or 0))
+        except (TypeError, ValueError):
+            cap = 0
+        if cap <= 0:
+            return 0
+        ids = []
+        seen = set()
+        for thread_id in thread_ids or []:
+            if isinstance(thread_id, str) and thread_id and thread_id not in seen:
+                seen.add(thread_id)
+                ids.append(thread_id)
+            if len(ids) >= cap:
+                break
+        resolved = 0
+        for offset in range(0, len(ids), 20):
+            try:
+                resolved += self._resolve_review_thread_batch(ids[offset:offset + 20])
+            except Exception as e:
+                get_logger().warning(f"Failed to resolve a review thread batch: {e}")
+        return resolved
+
+    def _resolve_review_thread_batch(self, thread_ids: list[str]) -> int:
+        """Resolve one batch of threads in a single aliased GraphQL mutation."""
+        fields = "\n".join(
+            f't{index}: resolveReviewThread(input: {{threadId: {json.dumps(thread_id)}}}) '
+            f'{{ thread {{ isResolved }} }}'
+            for index, thread_id in enumerate(thread_ids)
+        )
+        status, _headers, body = self._post_graphql(f"mutation {{\n{fields}\n}}")
+        try:
+            payload = json.loads(body) if isinstance(body, str) else {}
+        except (TypeError, ValueError):
+            get_logger().warning(
+                f"Unexpected resolveReviewThread response (status {status}): {str(body)[:200]}")
+            return 0
+        if not isinstance(payload, dict):
+            return 0
+        errors = payload.get("errors")
+        if errors:
+            get_logger().warning(f"GraphQL errors resolving review threads: {errors}")
+        data = payload.get("data") or {}
+        resolved = 0
+        for index in range(len(thread_ids)):
+            node = data.get(f"t{index}")
+            if isinstance(node, dict) and (node.get("thread") or {}).get("isResolved") is True:
+                resolved += 1
+        if resolved:
+            get_logger().info(f"Resolved {resolved} review thread(s) for fixed findings")
+        return resolved
 
     def _publish_inline_comments_fallback_with_verification(self, comments: list[dict]):
         """
