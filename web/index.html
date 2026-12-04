@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI-Review · Ops</title>
+<link rel="stylesheet" href="app.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>◈</text></svg>">
+</head>
+<body>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand">
+      <span class="brand-mark">◈</span>
+      <div>
+        <div class="brand-name">AI-Review</div>
+        <div class="brand-sub">ops console</div>
+      </div>
+    </div>
+    <nav class="nav" aria-label="Main">
+      <a href="#/overview" data-route="overview" class="nav-item active">
+        <span class="nav-ico">▦</span>Overview
+      </a>
+      <a href="#/reviews" data-route="reviews" class="nav-item">
+        <span class="nav-ico">◉</span>Reviews
+      </a>
+      <a href="#/eval" data-route="eval" class="nav-item">
+        <span class="nav-ico">∿</span>Eval &amp; Benchmark
+      </a>
+      <a href="#/logs" data-route="logs" class="nav-item">
+        <span class="nav-ico">≡</span>Live Logs
+      </a>
+    </nav>
+    <div class="sidebar-foot">
+      <div id="conn-pill" class="conn-pill conn-unknown"><span class="dot"></span><span id="conn-text">connecting…</span></div>
+      <div class="sidebar-meta" id="sidebar-meta"></div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <h1 id="page-title">Overview</h1>
+      <div class="topbar-right">
+        <span id="clock" class="clock"></span>
+        <button id="refresh-btn" class="btn btn-ghost" title="Refresh (r)">↻ Refresh</button>
+      </div>
+    </header>
+    <section id="view" class="view" aria-live="polite"></section>
+  </main>
+</div>
+<div id="toasts" class="toasts" aria-live="assertive"></div>
+<script src="app.js"></script>
+</body>
+</html>

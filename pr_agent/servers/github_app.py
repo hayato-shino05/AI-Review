@@ -960,6 +960,16 @@ app.include_router(router)
 from pr_agent.servers import ops_panel  # noqa: E402
 app.include_router(ops_panel.router)
 
+from pr_agent.servers import dashboard  # noqa: E402
+app.include_router(dashboard.router)
+
+from fastapi.staticfiles import StaticFiles  # noqa: E402
+_DASHBOARD_WEB = os.path.join(os.path.dirname(os.path.dirname(
+    os.path.dirname(os.path.abspath(__file__)))), "web")
+if os.path.isdir(_DASHBOARD_WEB):
+    app.mount("/dashboard", StaticFiles(directory=_DASHBOARD_WEB, html=True),
+              name="dashboard")
+
 
 def start():
     try:
