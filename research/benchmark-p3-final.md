@@ -109,3 +109,33 @@ depth-2, verifier repo-evidence.
 - Caveat: #271/#273 round-2 retriggers failed on free-model quota; their
   scores are the 05:44/05:45 runs (new stack, pre-readfix — minor for #273
   PHP, relevant for #271 frontend)
+
+## Round 3 — P4 stack + coalescing scheduler (2026-12-04 ~01:00 UTC)
+
+Full stack live: P3 repo-context + P4.1 business-logic pass (opt-in, enabled
+for benchmark) + P4.2 learnings + P5 coalescing scheduler + token-budget
+shedding (`9cf6351`). All 6 PRs re-reviewed after free-model quota recovery.
+
+| PR | Cubic | shino round-3 | Notes |
+|---|---|---|---|
+| #270 | 10 | 6 inline | SQLi P1, race P1, broken-authz P2, missing import P2, input-validation P2, missing Reservation model P2 |
+| #271 | 4 | 6 inline | race-in-result-display P1, missing user_id validation P2, tautology test, large-class, hardcoded constants, ApiError shape — **Cubic's functional-UX bugs (return_date field, per-item condition, pagination) still missed** |
+| #272 | 4 | 2 inline | fulfillingId dead-loading-state P2 + dead code P2; fulfillHold backend-semantic P1 still not flagged (service handles owner correctly — Cubic P1 likely stale) |
+| #273 | 2 | 3 inline | missing authz check, unordered extension selection, missing unit tests |
+| NX#1 | 0 | 10 inline | |
+| NX#2 | 0 | 8 inline | |
+
+### Infra findings this round
+- **Token-budget bug (fixed `9cf6351`)**: 25k-token diff + injected repo
+  context exceeded the 32k `max_model_tokens` clamp → every fallback model
+  failed with "packed review diff does not fit the token limit". Fix: shed
+  repo_context sections progressively (gitnexus → API route → callee →
+  excerpts → project context → deterministic checks last) and refit.
+  Fired 5× on #271 — review completed instead of dying.
+- **Coalescing scheduler live**: retriggers during active reviews now fold
+  into one pending rerun ("Retrigger coalesced into pending rerun" in logs)
+  instead of N queued duplicate reviews.
+- **Business-logic pass times out** on free models (TimeoutError → fail-open)
+  — second LLM pass is too slow for the free tier; #271/#273 results above
+  are main-pass only. Re-benchmark with paid/faster models before deciding
+  `business_logic_pass_enabled` default.
