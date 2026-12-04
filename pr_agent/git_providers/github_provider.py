@@ -406,8 +406,13 @@ class GithubProvider(GitProvider):
                         f"GitHub returned {len(git_files)} pull-request files but reported {changed_files}"
                     )
                 break
-            except IncompletePullRequestFilesError:
-                raise
+            except IncompletePullRequestFilesError as e:
+                # A head/base change mid-collection means the PR moved — a retry
+                # cannot help. A file-count mismatch is usually GitHub API
+                # inconsistency or pagination lag, so it earns one fresh attempt
+                # before failing the review.
+                if "revision changed" in str(e) or attempt == 1:
+                    raise
             except RateLimitExceededException:
                 raise
             except GithubException as e:
