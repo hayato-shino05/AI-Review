@@ -89,3 +89,28 @@ def test_activity_missing_log(client):
     assert r.status_code == 200
     body = r.json()
     assert body["events"] == []
+
+
+def test_settings_shape(client):
+    r = client.get("/api/dashboard/settings")
+    assert r.status_code == 200
+    body = r.json()
+    assert "groups" in body and body["groups"]
+    sections = {g["section"] for g in body["groups"]}
+    assert {"model", "github", "openai", "review", "skills"} <= sections
+    for g in body["groups"]:
+        assert g["fields"]
+        for f in g["fields"]:
+            assert "key" in f and "value" in f
+    keys = {f["key"] for g in body["groups"] for f in g["fields"]}
+    assert "model" in keys and "ai_timeout" in keys
+    assert "enable_large_pr_chunking" in keys
+
+
+def test_settings_no_secret_leak(client):
+    r = client.get("/api/dashboard/settings")
+    assert r.status_code == 200
+    blob = json.dumps(r.json())
+    for bad in ("private_key", "webhook_secret", "user_token", "PRIVATE KEY",
+                "BEGIN RSA", "ghp_", "sk-", "api_key"):
+        assert bad not in blob, f"secret marker {bad!r} leaked"

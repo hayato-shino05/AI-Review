@@ -222,3 +222,102 @@ async def eval_data():
             })
     return JSONResponse({"runs": runs[-60:], "case_files": cases[-30:],
                          "specs": specs, "time": time.time()})
+
+
+# Whitelisted, non-secret settings surfaced on the Settings tab. Anything not
+# listed here — openai.key, github.webhook_secret, github.user_token,
+# github.private_key, and every other *_key/*_token/*_secret — is never read
+# into the response. Values come from the merged Dynaconf settings, so
+# .secrets.toml overrides are reflected but secrets themselves stay out.
+_SETTINGS_GROUPS = [
+    ("model", "CONFIG", [
+        "model", "fallback_models", "model_weak", "ai_timeout",
+        "http_request_timeout", "num_retries", "retry_same_model_on_timeout",
+        "retry_same_model_on_length", "response_language", "log_level",
+        "max_output_tokens", "max_skills_tokens", "custom_model_max_tokens",
+        "publish_output", "publish_output_progress",
+    ]),
+    ("github", "GITHUB", [
+        "deployment_type", "app_id", "installation_id",
+    ]),
+    ("openai", "OPENAI", [
+        # api_base only — the API key itself is never exposed.
+        "api_base",
+    ]),
+    ("review", "PR_REVIEWER", [
+        "enable_large_pr_chunking", "max_number_of_calls",
+        "semantic_chunking", "chunk_prior_findings_summary",
+        "business_logic_pass_enabled", "business_logic_pass_model",
+        "business_logic_pass_timeout_seconds",
+        "business_logic_pass_repo_context_max_chars",
+        "business_logic_pass_max_chunks",
+        "finding_verification_enabled", "finding_verification_batch_size",
+        "finding_verification_timeout_seconds",
+        "finding_verification_total_timeout_seconds",
+        "learnings_enabled", "learnings_max_chars",
+        "inline_key_issues", "persistent_inline_comments",
+        "num_max_findings", "enable_review_skip", "final_update_message",
+        "enable_intro_text", "enable_help_text", "enable_review_coverage_footer",
+        "require_risk_assessment", "require_merge_recommendation",
+        "require_failure_modes", "review_dimensions_enabled",
+    ]),
+    ("skills", "SKILLS", [
+        "enabled", "paths", "max_skills_tokens",
+    ]),
+]
+
+
+def _safe_setting_value(v):
+    """Return a JSON-safe scalar/list, redacting anything that looks secret."""
+    if isinstance(v, str):
+        if len(v) > 300 or "PRIVATE KEY" in v or "BEGIN " in v:
+            return "<redacted>"
+        return v
+    if isinstance(v, (int, float, bool)) or v is None:
+        return v
+    if isinstance(v, (list, tuple)):
+        return [_safe_setting_value(x) for x in v[:50]]
+    if isinstance(v, dict):
+        return {str(k): _safe_setting_value(x) for k, x in list(v.items())[:50]}
+    return str(v)[:300]
+
+
+@router.get("/api/dashboard/settings")
+async def settings_view():
+    from pr_agent.config_loader import get_settings
+
+    s = get_settings(use_context=False)
+    groups = []
+    for section, prefix, keys in _SETTINGS_GROUPS:
+        fields = []
+        for key in keys:
+            try:
+                value = s.get(f"{prefix}.{key.upper()}")
+            except Exception:
+                value = None
+            fields.append({"key": key, "value": _safe_setting_value(value)})
+        groups.append({"section": section, "fields": fields})
+    return JSONResponse({"groups": groups, "time": time.time()})
+
+
+@router.get("/api/dashboard/benchmarks")
+async def benchmarks():
+    research = _REPO_ROOT / "research"
+    files = []
+    if research.is_dir():
+        for p in sorted(research.glob("benchmark*.md"), key=lambda x: x.name):
+            title = ""
+            try:
+                for line in p.read_text(errors="replace").splitlines():
+                    line = line.strip()
+                    if line.startswith("#"):
+                        title = line.lstrip("#").strip()
+                        break
+            except OSError:
+                pass
+            try:
+                size = p.stat().st_size
+            except OSError:
+                size = None
+            files.append({"file": p.name, "title": title, "size": size})
+    return JSONResponse({"files": files, "time": time.time()})
