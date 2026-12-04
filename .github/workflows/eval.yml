@@ -1,0 +1,23 @@
+name: Eval
+
+# Manual-only eval harness. Runs on the self-hosted runner because the judge
+# talks to the local 9Router gateway (127.0.0.1:20128) and the real-pipeline
+# specs need the production checkout + LLM fallback chain.
+# Requires a self-hosted runner labeled `ai-review` on the deploy host.
+on:
+  workflow_dispatch:
+
+jobs:
+  eval:
+    runs-on: [self-hosted, ai-review]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run eval runner (no GitHub issue creation)
+        run: python evals/runner.py --dry-run
+      - name: Upload eval history
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-history-${{ github.run_id }}
+          path: evals/history/
+          if-no-files-found: ignore

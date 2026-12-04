@@ -1,0 +1,25 @@
+name: Deploy
+
+# Production deploy on push to main: pull the live checkout and restart the
+# pr-agent service via deploy/deploy.sh (kill :3000 listener → supervisor
+# respawns → health check). Runs on the self-hosted `ai-review` runner on the
+# deploy host; AI_REVIEW_DIR repo variable overrides the default checkout.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "research/**"
+      - "**/*.md"
+      - ".github/**"
+
+concurrency:
+  group: deploy-prod
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: [self-hosted, ai-review]
+    steps:
+      - run: deploy/deploy.sh
+        working-directory: ${{ vars.AI_REVIEW_DIR || '/opt/AI-Review' }}
