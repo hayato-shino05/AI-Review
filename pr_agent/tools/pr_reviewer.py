@@ -113,6 +113,11 @@ try:  # deterministic existence check; a broken module must never break reviews
 except Exception:  # pragma: no cover
     _existence_check = None
 
+try:  # opt-in business-flow pass; a broken module must never break reviews
+    from pr_agent.algo import business_logic_review as _business_logic
+except Exception:  # pragma: no cover
+    _business_logic = None
+
 # Shino context enrichment (safe, never breaks the review flow)
 try:
     from pr_agent.algo.shino_context_enricher import (
@@ -227,6 +232,71 @@ _STATE_BLOCK_INVALID_MARKER = "invalid_marker"
 _STATE_BLOCK_READ_ERROR = "read_error"
 _STATE_BLOCK_REVIEW_DATA = "review_data"
 _STATE_BLOCK_SIZE = "state_size"
+
+# repo_context inner-section headers emitted by repo_knowledge / repo_learnings,
+# ordered from most to least expendable when the prompt exceeds the model's
+# token budget. Deterministic existence checks stay longest; bulky excerpts
+# (gitnexus, route/callee resolution) shed first — a smaller-context review is
+# better than no review at all.
+_RK_SECTION_HEADERS = (
+    "PROJECT CONTEXT",
+    "MISSING FILES",
+    "MISSING SYMBOLS",
+    "ROUTE REGISTRATION HINTS",
+    "RESOLVED REFERENCES",
+    "REFERENCED MODEL/ENTITY EXCERPTS",
+    "CALLEE CONTEXT",
+    "API ROUTE CONTEXT",
+    "GITNEXUS SYMBOL CONTEXT",
+)
+# Shed bulky/semantic sections first; tiny deterministic existence checks are
+# the last to go because they cost almost nothing and carry the highest
+# precision. PROJECT CONTEXT can be tens of KB, so it sheds before them.
+_RK_SHED_ORDER = (
+    "GITNEXUS SYMBOL CONTEXT",
+    "API ROUTE CONTEXT",
+    "CALLEE CONTEXT",
+    "REFERENCED MODEL/ENTITY EXCERPTS",
+    "PROJECT CONTEXT",
+    "RESOLVED REFERENCES",
+    "ROUTE REGISTRATION HINTS",
+    "MISSING SYMBOLS",
+    "MISSING FILES",
+)
+
+
+def _shed_repo_context_section(repo_context: str) -> str:
+    """Drop one inner section from the ``repo_context`` prompt variable.
+
+    Sections are ``HEADER (...):\\n<body>`` runs joined by blank lines inside
+    the ``=== REPO KNOWLEDGE ===`` / ``=== TEAM FEEDBACK ===`` wrappers. Returns
+    the reduced text, or the input unchanged when no known section is present.
+    """
+    if not repo_context:
+        return repo_context
+    positions = []
+    for header in _RK_SECTION_HEADERS:
+        idx = repo_context.find("\n" + header)
+        if idx == -1 and repo_context.startswith(header):
+            idx = 0
+        if idx != -1:
+            positions.append((idx, header))
+    if not positions:
+        return repo_context
+    positions.sort()
+    shed_header = next((h for h in _RK_SHED_ORDER
+                        if any(hd == h for _, hd in positions)), None)
+    if shed_header is None:
+        return repo_context
+    start = next(i for i, h in positions if h == shed_header)
+    # Section ends at the next known header or at a closing === marker.
+    end_candidates = [i for i, _ in positions if i > start]
+    for marker in ("\n=== END REPO KNOWLEDGE ===", "\n=== END TEAM FEEDBACK ==="):
+        j = repo_context.find(marker, start)
+        if j != -1:
+            end_candidates.append(j)
+    end = min(end_candidates) if end_candidates else len(repo_context)
+    return (repo_context[:start].rstrip() + repo_context[end:]).strip()
 
 
 class PRReviewer:
@@ -1010,6 +1080,71 @@ class PRReviewer:
         if parsed.state is not None or result.changed:
             self._review_state_result = result
 
+    def _business_logic_pass_diff(self) -> str:
+        """The diff text the business-logic pass re-reads.
+
+        Chunked reviews split the diff into per-chunk prompts; join them so
+        the pass sees the same coverage the merged review did. Single-call
+        reviews pass ``patches_diff`` unchanged.
+        """
+        chunks = getattr(self, "_chunked_patches_diff_list", None)
+        if isinstance(chunks, list) and chunks:
+            return "\n\n".join(chunk for chunk in chunks if isinstance(chunk, str) and chunk)
+        return self.patches_diff if isinstance(self.patches_diff, str) else ""
+
+    def _run_business_logic_pass(self, data: dict) -> None:
+        """P4.1: opt-in second pass hunting business-flow / functional defects.
+
+        One extra model call over the same diff plus the already-built
+        ``repo_context`` var (PROJECT CONTEXT + REPO KNOWLEDGE — passed through,
+        never recomputed). New findings are deduplicated against the existing
+        ``key_issues_to_review`` list and appended BEFORE finding verification,
+        so they go through the same REFUTED/confidence gating as primary
+        findings. Fails open: any error leaves the review untouched.
+        """
+        try:
+            if _business_logic is None:
+                return
+            if not _business_logic.is_enabled(get_settings().pr_reviewer):
+                return
+            review = data.get("review") if isinstance(data, dict) else None
+            if not isinstance(review, dict):
+                return
+            issues = review.get("key_issues_to_review")
+            if not isinstance(issues, list):
+                issues = []
+            diff_text = self._business_logic_pass_diff()
+            if not diff_text.strip():
+                return
+            vars_ = getattr(self, "vars", None) or {}
+            pr = getattr(getattr(self, "git_provider", None), "pr", None)
+            result = _business_logic.collect_business_logic_findings(
+                diff_text,
+                repo_context=vars_.get("repo_context", "") or "",
+                existing_findings=issues,
+                title=_redact_prompt_text(getattr(pr, "title", "") or ""),
+                description=getattr(self, "pr_description", "") or "",
+                # extra_instructions carries the response-language directive
+                # appended by pr_agent.py, so pass findings match the primary
+                # review's language convention.
+                extra_instructions=vars_.get("extra_instructions", "") or "",
+                ai_handler=getattr(self, "ai_handler", None),
+                config=get_settings().pr_reviewer,
+            )
+            new_findings = getattr(result, "findings", None) or []
+            if not new_findings:
+                if getattr(result, "error", None):
+                    get_logger().warning(f"Business-logic pass failed open: {result.error}")
+                return
+            issues.extend(new_findings)
+            review["key_issues_to_review"] = issues
+            get_logger().info(
+                "Business-logic pass added findings",
+                artifact={"added": len(new_findings), "stats": getattr(result, "stats", {})})
+        except Exception as e:
+            get_logger().warning(
+                f"Business-logic pass skipped after an unexpected error: {type(e).__name__}: {e}")
+
     def _verify_review_findings(self, data: dict) -> None:
         """Verify ``key_issues_to_review`` findings against the diff in a second LLM pass.
 
@@ -1406,6 +1541,35 @@ class PRReviewer:
         ).rstrip()
         self.vars["repo_context"] = f"{existing}\n\n{block}" if existing else block
 
+    def _attach_team_learnings(self) -> None:
+        """Append the TEAM FEEDBACK block (P4.2 repo learnings) to ``repo_context``.
+
+        Human replies to our earlier published findings, stored under
+        ``repo_memory/learnings/``, are injected as a bounded, explicitly
+        untrusted section so recurring rejected patterns and team quotes can
+        temper the review. Gated by ``pr_reviewer.learnings_enabled`` (default
+        false) and ``pr_reviewer.learnings_max_chars``. Idempotent like
+        ``_attach_repo_knowledge``; fails open.
+        """
+        try:
+            if not get_settings().pr_reviewer.get("learnings_enabled", False):
+                return
+            from pr_agent.algo import repo_learnings
+
+            max_chars = int(get_settings().pr_reviewer.get("learnings_max_chars", 1500) or 0)
+            block = repo_learnings.build_feedback_block(self._repo_slug_for_settings(), max_chars)
+        except Exception as e:
+            get_logger().warning(f"Team learnings skipped: {type(e).__name__}: {e}")
+            return
+        if not block:
+            return
+        existing = self.vars.get("repo_context", "") or ""
+        existing = re.sub(
+            r"=== TEAM FEEDBACK / PAST REVIEW OUTCOMES.*?=== END TEAM FEEDBACK ===",
+            "", existing, flags=re.DOTALL,
+        ).rstrip()
+        self.vars["repo_context"] = f"{existing}\n\n{block}" if existing else block
+
     def _repo_knowledge_paths(self) -> list[str]:
         try:
             paths = self.git_provider.get_pr_file_paths()
@@ -1509,6 +1673,7 @@ class PRReviewer:
         if self.patches_diff or self.remaining_files_list or has_incomplete_chunk_plan:
             self._attach_shino_context()
             self._attach_repo_knowledge()
+            self._attach_team_learnings()
         if chunking_enabled and (self.remaining_files_list or has_incomplete_chunk_plan):
             prepared_diff = output if isinstance(output, PreparedPRDiff) else None
             if await self._prepare_chunked_prediction(model, prepared_diff):
@@ -1814,15 +1979,26 @@ class PRReviewer:
         variables = copy.deepcopy(self.vars)
         patches_diff = self.patches_diff if patches_diff is None else patches_diff
         budget = self._review_attempt_budget(model)
-        fitted = budget.fit_prompt_variable(
-            variables,
-            "diff",
-            patches_diff,
-            ai_handler=self.ai_handler,
-            default_output_tokens=OUTPUT_BUFFER_TOKENS_HARD_THRESHOLD,
-            preserve_minimum=True,
-        )
-        if fitted.optional_text != patches_diff:
+        fitted = None
+        for _ in range(len(_RK_SHED_ORDER) + 1):
+            fitted = budget.fit_prompt_variable(
+                variables,
+                "diff",
+                patches_diff,
+                ai_handler=self.ai_handler,
+                default_output_tokens=OUTPUT_BUFFER_TOKENS_HARD_THRESHOLD,
+                preserve_minimum=True,
+            )
+            if fitted.optional_text == patches_diff:
+                break
+            shed = _shed_repo_context_section(variables.get("repo_context", "") or "")
+            if not shed or shed == variables.get("repo_context"):
+                break
+            get_logger().info(
+                f"Prompt over budget for {model}; shed a repo-context section and refit")
+            variables = dict(variables)
+            variables["repo_context"] = shed
+        if fitted is None or fitted.optional_text != patches_diff:
             raise FallbackEligibleError(
                 f"The complete packed review diff does not fit the token limit for {model}"
             )
@@ -2027,6 +2203,10 @@ class PRReviewer:
             get_logger().exception("Failed to parse review data", artifact={"data": data})
             return ""
 
+        # P4.1 business-flow pass (opt-in): one extra model call hunting
+        # workflow-level defects, merged into key_issues_to_review BEFORE
+        # verification so its findings face the same REFUTED/confidence gating.
+        self._run_business_logic_pass(data)
         # Second-pass LLM verification of the findings must run BEFORE the
         # structured_data snapshot below, so the GitHub PR Review object,
         # --json-output, the finding state, inline comments and the markdown

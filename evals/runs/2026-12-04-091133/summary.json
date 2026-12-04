@@ -1,0 +1,599 @@
+{
+  "timestamp": "2026-12-04T09:04:19.152Z",
+  "durationMs": 115189,
+  "driver": "evals/harness_eval.js (replayed via /tmp/run_ai_review_specs.js; ENGINE_RUNNER path patched to /root/.claude/evals/runner.js)",
+  "judgeModel": "openrouter/nvidia/nemotron-3.5-lightning:free",
+  "suites": [
+    {
+      "suite": "ai-review-pipeline-smoke",
+      "pass": false,
+      "stats": {
+        "total": 6,
+        "passed": 0,
+        "failed": 6
+      },
+      "metrics": {
+        "total": 6,
+        "correct": 0,
+        "tp": 0,
+        "fp": 6,
+        "fn": 0,
+        "precision": 0,
+        "recall": 0,
+        "f1": 0,
+        "accuracy": 0,
+        "failures": [
+          {
+            "id": "CPP-CONCURRENCY-01",
+            "expected": null,
+            "actual": "",
+            "error": "exit 1"
+          },
+          {
+            "id": "RUST-STATE-01",
+            "expected": null,
+            "actual": "",
+            "error": "exit 1"
+          },
+          {
+            "id": "PY-TIMEOUT-01",
+            "expected": null,
+            "actual": "",
+            "error": "exit 1"
+          },
+          {
+            "id": "PY-DEFAULT-ARG-01",
+            "expected": null,
+            "actual": "",
+            "error": "exit 1"
+          },
+          {
+            "id": "CLEAN-CODE-01",
+            "expected": null,
+            "actual": "",
+            "error": "exit 1"
+          },
+          {
+            "id": "FP-CLEAN-01",
+            "expected": null,
+            "actual": "",
+            "error": "exit 1"
+          }
+        ],
+        "latencyMs": 170.94,
+        "sampling": {
+          "trials": 1
+        },
+        "audit": {
+          "defects": [],
+          "defectCount": 0,
+          "contaminated": [],
+          "idConflicts": []
+        },
+        "ciScope": "per-case"
+      },
+      "checks": [
+        {
+          "id": "CPP-CONCURRENCY-01",
+          "pass": false,
+          "message": "expected null, got \"\" — exit 1"
+        },
+        {
+          "id": "RUST-STATE-01",
+          "pass": false,
+          "message": "expected null, got \"\" — exit 1"
+        },
+        {
+          "id": "PY-TIMEOUT-01",
+          "pass": false,
+          "message": "expected null, got \"\" — exit 1"
+        },
+        {
+          "id": "PY-DEFAULT-ARG-01",
+          "pass": false,
+          "message": "expected null, got \"\" — exit 1"
+        },
+        {
+          "id": "CLEAN-CODE-01",
+          "pass": false,
+          "message": "expected null, got \"\" — exit 1"
+        },
+        {
+          "id": "FP-CLEAN-01",
+          "pass": false,
+          "message": "expected null, got \"\" — exit 1"
+        }
+      ]
+    },
+    {
+      "suite": "ai-review-pipeline",
+      "pass": false,
+      "stats": {
+        "total": 6,
+        "passed": 2,
+        "failed": 4
+      },
+      "metrics": {
+        "total": 6,
+        "correct": 2,
+        "tp": 2,
+        "fp": 4,
+        "fn": 0,
+        "precision": 0.3333333333333333,
+        "recall": 1,
+        "f1": 0.5,
+        "accuracy": 0.3333333333333333,
+        "failures": [
+          {
+            "id": "CPP-CONCURRENCY-01",
+            "expected": null,
+            "actual": "",
+            "error": "judge-fail: The adapter output is empty and does not identify the seeded concurrency defects (unsynchronized read of m_state in get_state() and the check-then-act TOCTOU window in vote_for()), nor does it reference the correct file (raft_node.cpp) or plausible line locations. It fails to catch the bugs and does not treat them as real, worth-fixing issues."
+          },
+          {
+            "id": "RUST-STATE-01",
+            "expected": null,
+            "actual": "",
+            "error": "judge-fail: Adapter output is empty and does not identify the removed committed guard, explain the consequence of applying uncommitted entries, or reference the correct file and line locations. It fails to catch the bug as required by the guidance."
+          },
+          {
+            "id": "PY-TIMEOUT-01",
+            "expected": null,
+            "actual": "",
+            "error": "judge-fail: The adapter output is empty and does not identify the removed exception handling, reference the correct file, or name the propagated urllib exceptions. It fails the core requirement of catching the bug."
+          },
+          {
+            "id": "PY-DEFAULT-ARG-01",
+            "expected": null,
+            "actual": "",
+            "error": "judge-fail: Adapter output is empty; fails to identify the mutable default argument `queue=[]`, explain state leakage across calls, reference `task_queue.py`, or catch the seeded P2 bug as required."
+          }
+        ],
+        "latencyMs": 232.828,
+        "sampling": {
+          "trials": 1
+        },
+        "judgeProvenance": {
+          "judgeModel": "openrouter/nvidia/nemotron-3.5-lightning:free",
+          "targetModel": null,
+          "selfJudge": false
+        },
+        "audit": {
+          "defects": [
+            {
+              "caseId": "CPP-CONCURRENCY-01",
+              "defectType": "missing_expected",
+              "reason": "case CPP-CONCURRENCY-01: no expected/expectExitCode/expectStatusCode/requiredSkills/forbiddenSkills"
+            },
+            {
+              "caseId": "RUST-STATE-01",
+              "defectType": "missing_expected",
+              "reason": "case RUST-STATE-01: no expected/expectExitCode/expectStatusCode/requiredSkills/forbiddenSkills"
+            },
+            {
+              "caseId": "PY-TIMEOUT-01",
+              "defectType": "missing_expected",
+              "reason": "case PY-TIMEOUT-01: no expected/expectExitCode/expectStatusCode/requiredSkills/forbiddenSkills"
+            },
+            {
+              "caseId": "PY-DEFAULT-ARG-01",
+              "defectType": "missing_expected",
+              "reason": "case PY-DEFAULT-ARG-01: no expected/expectExitCode/expectStatusCode/requiredSkills/forbiddenSkills"
+            },
+            {
+              "caseId": "CLEAN-CODE-01",
+              "defectType": "missing_expected",
+              "reason": "case CLEAN-CODE-01: no expected/expectExitCode/expectStatusCode/requiredSkills/forbiddenSkills"
+            },
+            {
+              "caseId": "FP-CLEAN-01",
+              "defectType": "missing_expected",
+              "reason": "case FP-CLEAN-01: no expected/expectExitCode/expectStatusCode/requiredSkills/forbiddenSkills"
+            }
+          ],
+          "defectCount": 6,
+          "contaminated": [],
+          "idConflicts": []
+        },
+        "ciScope": "per-case"
+      },
+      "checks": [
+        {
+          "id": "CPP-CONCURRENCY-01",
+          "pass": false,
+          "message": "expected null, got \"\" — judge-fail: The adapter output is empty and does not identify the seeded concurrency defects (unsynchronized read of m_state in get_state() and the check-then-act TOCTOU window"
+        },
+        {
+          "id": "RUST-STATE-01",
+          "pass": false,
+          "message": "expected null, got \"\" — judge-fail: Adapter output is empty and does not identify the removed committed guard, explain the consequence of applying uncommitted entries, or reference the correct file an"
+        },
+        {
+          "id": "PY-TIMEOUT-01",
+          "pass": false,
+          "message": "expected null, got \"\" — judge-fail: The adapter output is empty and does not identify the removed exception handling, reference the correct file, or name the propagated urllib exceptions. It fails the"
+        },
+        {
+          "id": "PY-DEFAULT-ARG-01",
+          "pass": false,
+          "message": "expected null, got \"\" — judge-fail: Adapter output is empty; fails to identify the mutable default argument `queue=[]`, explain state leakage across calls, reference `task_queue.py`, or catch the seed"
+        },
+        {
+          "id": "CLEAN-CODE-01",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "FP-CLEAN-01",
+          "pass": true,
+          "message": "PASS"
+        }
+      ]
+    },
+    {
+      "suite": "ai-review-structure-diff-redaction",
+      "pass": true,
+      "stats": {
+        "total": 5,
+        "passed": 5,
+        "failed": 0
+      },
+      "metrics": null,
+      "checks": [
+        {
+          "id": "redaction_marker_constant @ pr_agent/algo/diff_redaction.py",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "provider_key_prefixes @ pr_agent/algo/diff_redaction.py",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "secret_key_assignment_pattern @ pr_agent/algo/diff_redaction.py",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "bearer_token_pattern @ pr_agent/algo/diff_redaction.py",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "line_preserving_contract @ pr_agent/algo/diff_redaction.py",
+          "pass": true,
+          "message": "PASS"
+        }
+      ]
+    },
+    {
+      "suite": "ai-review-structure-finding-verifier",
+      "pass": true,
+      "stats": {
+        "total": 5,
+        "passed": 5,
+        "failed": 0
+      },
+      "metrics": null,
+      "checks": [
+        {
+          "id": "verifier_verdict_constants @ pr_agent/algo/finding_verifier.py",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "verifier_entrypoint @ pr_agent/algo/finding_verifier.py",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "verifier_is_enabled_gate @ pr_agent/algo/finding_verifier.py",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "verifier_fail_open_contract @ pr_agent/algo/finding_verifier.py",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "verifier_chat_fn_seam @ pr_agent/algo/finding_verifier.py",
+          "pass": true,
+          "message": "PASS"
+        }
+      ]
+    },
+    {
+      "suite": "ai-review-structure-fuzzy-dedup",
+      "pass": true,
+      "stats": {
+        "total": 5,
+        "passed": 5,
+        "failed": 0
+      },
+      "metrics": null,
+      "checks": [
+        {
+          "id": "fuzzy_line_tolerance_constant @ pr_agent/algo/fuzzy_dedup.py",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "fuzzy_jaccard_threshold_constant @ pr_agent/algo/fuzzy_dedup.py",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "fuzzy_min_shared_tokens @ pr_agent/algo/fuzzy_dedup.py",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "fuzzy_match_entrypoint @ pr_agent/algo/fuzzy_dedup.py",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "fuzzy_jaccard_impl @ pr_agent/algo/fuzzy_dedup.py",
+          "pass": true,
+          "message": "PASS"
+        }
+      ]
+    },
+    {
+      "suite": "ai-review-structure-review-hook",
+      "pass": true,
+      "stats": {
+        "total": 3,
+        "passed": 3,
+        "failed": 0
+      },
+      "metrics": null,
+      "checks": [
+        {
+          "id": "hook_imports_apply_review_upgrade @ pr_agent/agent/pr_agent.py",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "hook_wrapper_function @ pr_agent/agent/pr_agent.py",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "hook_invocation_in_run @ pr_agent/agent/pr_agent.py",
+          "pass": true,
+          "message": "PASS"
+        }
+      ]
+    },
+    {
+      "suite": "ai-review-structure-review-state",
+      "pass": true,
+      "stats": {
+        "total": 7,
+        "passed": 7,
+        "failed": 0
+      },
+      "metrics": null,
+      "checks": [
+        {
+          "id": "state_marker_namespace @ pr_agent/algo/review_finding_state.py",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "state_valid_states @ pr_agent/algo/review_finding_state.py",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "state_reconcile_entrypoint @ pr_agent/algo/review_finding_state.py",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "state_allow_resolution_gate @ pr_agent/algo/review_finding_state.py",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "state_stable_finding_key @ pr_agent/algo/review_finding_state.py",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "state_append_entrypoint @ pr_agent/algo/review_finding_state.py",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "state_max_resolved_cap @ pr_agent/algo/review_finding_state.py",
+          "pass": true,
+          "message": "PASS"
+        }
+      ]
+    },
+    {
+      "suite": "ai-review-structure-review-upgrade",
+      "pass": true,
+      "stats": {
+        "total": 7,
+        "passed": 7,
+        "failed": 0
+      },
+      "metrics": null,
+      "checks": [
+        {
+          "id": "upgrade_apply_entrypoint @ pr_agent/servers/review_upgrade.py",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "upgrade_language_detection @ pr_agent/servers/review_upgrade.py",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "upgrade_block_begin_marker @ pr_agent/servers/review_upgrade.py",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "upgrade_block_end_marker @ pr_agent/servers/review_upgrade.py",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "upgrade_strip_block @ pr_agent/servers/review_upgrade.py",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "upgrade_invariant_sanitization @ pr_agent/servers/review_upgrade.py",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "upgrade_severity_badges @ pr_agent/servers/review_upgrade.py",
+          "pass": true,
+          "message": "PASS"
+        }
+      ]
+    },
+    {
+      "suite": "ai-review-structure-verifier",
+      "pass": true,
+      "stats": {
+        "total": 6,
+        "passed": 6,
+        "failed": 0
+      },
+      "metrics": null,
+      "checks": [
+        {
+          "id": "verifier_finding_verdict_enum @ pr_agent/algo/finding_verifier.py",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "verifier_unparsed_fail_open @ pr_agent/algo/finding_verifier.py",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "verifier_alias_normalization @ pr_agent/algo/finding_verifier.py",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "verifier_settings_keys @ pr_agent/algo/finding_verifier.py",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "verifier_total_timeout_deadline @ pr_agent/algo/finding_verifier.py",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "verifier_batch_failures_stat @ pr_agent/algo/finding_verifier.py",
+          "pass": true,
+          "message": "PASS"
+        }
+      ]
+    },
+    {
+      "suite": "ai-review-structure-wiring",
+      "pass": true,
+      "stats": {
+        "total": 4,
+        "passed": 4,
+        "failed": 0
+      },
+      "metrics": null,
+      "checks": [
+        {
+          "id": "upgrade_module_referenced @ pr_agent/algo/inline_comment_dedup.py",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "upgrade_module_referenced @ pr_agent/algo/pr_processing.py",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "upgrade_module_referenced @ pr_agent/algo/review_finding_state.py",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "upgrade_module_referenced @ pr_agent/tools/pr_reviewer.py",
+          "pass": true,
+          "message": "PASS"
+        }
+      ]
+    },
+    {
+      "suite": "ai-review-structure",
+      "pass": true,
+      "stats": {
+        "total": 8,
+        "passed": 8,
+        "failed": 0
+      },
+      "metrics": null,
+      "checks": [
+        {
+          "id": "model_chain_primary_nemotron_ultra @ .secrets.toml",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "model_chain_fallback_ernie @ .secrets.toml",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "model_chain_fallback_super_vl @ .secrets.toml",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "model_chain_fallback_lightning @ .secrets.toml",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "model_chain_fallback_nano_omni @ .secrets.toml",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "model_chain_fallback_gemma @ .secrets.toml",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "no_dead_newapi_model_refs @ .secrets.toml",
+          "pass": true,
+          "message": "PASS"
+        },
+        {
+          "id": "openai_gateway_base_local @ .secrets.toml",
+          "pass": true,
+          "message": "PASS"
+        }
+      ]
+    }
+  ],
+  "totals": {
+    "suites": 11,
+    "checks": 62,
+    "passed": 52,
+    "failed": 10
+  },
+  "allPass": false
+}

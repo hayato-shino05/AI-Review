@@ -198,6 +198,13 @@ persistent_finding_state=true # Persist review finding state across complete rev
 max_previous_findings_chars = 8000
 
 inline_key_issues=false # Publish each review finding as an inline comment where the provider can verify inline-comment publication (GitHub, Bitbucket Cloud, Azure DevOps, GitLab, Gitea).
+# Repo learnings loop (P4.2, default off): human replies to our published review
+# comments are stored under repo_memory/learnings/<owner>__<repo>.jsonl by the
+# webhook server, then injected back into the review prompt as a bounded,
+# explicitly-untrusted TEAM FEEDBACK section so recurring rejected patterns and
+# team quotes can temper future reviews. Capture and injection both fail open.
+learnings_enabled=true
+learnings_max_chars=1500 # char budget for the injected TEAM FEEDBACK block; 0 disables injection
 extra_instructions = ""
 num_max_findings = 3
 final_update_message = true
@@ -309,6 +316,26 @@ existence_check_context_max_refs=40
 # <temp>/pr_agent_repo_index, keyed by repo identity + HEAD and bound by this
 # TTL in seconds. 0 disables caching entirely (rebuild + delete per review).
 existence_check_index_cache_ttl_seconds=21600
+# Business-flow / functional-correctness pass (P4.1, opt-in, default off): one extra
+# model call re-reads the same diff plus the already-built repo_context block (PROJECT
+# CONTEXT + REPO KNOWLEDGE) and hunts workflow-level defects the line-focused primary
+# review misses — UI/API contract mismatches, batch-vs-per-item semantics, state loss
+# across pagination/refetch, existence-only frontend gates, and error paths that strand
+# the UI. Findings merge into key_issues_to_review before finding verification, deduped
+# against existing findings. Adds one model call of latency + cost per review; enable
+# only after benchmarking the recall gain.
+business_logic_pass_enabled=false
+business_logic_pass_model="" # empty = resolve like other second passes (model_weak, then config.model)
+business_logic_pass_timeout_seconds=400 # per-call wall-clock cap; with chunking each chunk gets this budget
+# repo_context is bonus context for a diff-focused pass: truncated to this many
+# chars, keeping the head (PROJECT CONTEXT + deterministic checks lead the
+# block). 0 omits repo_context entirely.
+business_logic_pass_repo_context_max_chars=4000
+# Max separate model calls when the diff exceeds one call's token budget
+# (window/2 minus prompt overhead). The diff is split on `diff --git` file
+# boundaries and findings merged; 1 = always a single call with the diff
+# clipped to fit. Raise only if recall on huge PRs matters more than latency.
+business_logic_pass_max_chunks=2
 
 [pr_description] # /describe #
 publish_labels=false

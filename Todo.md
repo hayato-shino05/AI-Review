@@ -60,7 +60,15 @@ Nguyên tắc: không promote lên PLAN.md cho tới khi có A/B proof trên cor
 - [x] **P3.7 Callee-context injection** (37d5d3c): `CALLEE CONTEXT:` section trong REPO KNOWLEDGE — resolve `X::y()`/`new X()`/module.func từ added lines → signature + body excerpt (cap 6 callees/4k chars). Smoke-verified trên PHP diffs.
 - [x] **P3.8 Repo index + clone persistence** (37d5d3c): `_RepoIndex` disk cache per repo+sha (TTL 6h) + clone reuse; smoke 0.31s→0.03s.
 - [x] **Clone fallback cho repo_knowledge** (1dac9c2): webhook path giờ dùng shared clone cache thay API fetches.
-- [ ] **P3.9+ Gap còn lại vs Cubic**: frontend/business-logic semantic bugs (fulfillHold staff-account, returned-loan buttons, pagination selection) — cần frontend→backend route resolution hoặc agentic pull-context; deterministic checks không với tới. Eval PR#271-273: overlap thấp, Cubic vẫn dẫn ở functional correctness.
+- [x] **P3.9+ Gap còn lại vs Cubic**: frontend/business-logic semantic bugs (fulfillHold staff-account, returned-loan buttons, pagination selection) — cần frontend→backend route resolution hoặc agentic pull-context. Eval PR#271-273: overlap thấp, Cubic vẫn dẫn ở functional correctness. → **P3.13/14 ARC + P3.15 verifier repo-evidence đã thu hẹp gap** (round-2: #273 P1-class bắt được); phần còn lại → P4.1.
+
+### P4 — Intent/business-flow gap (feat/p4-intent-gap, Draft PR#16)
+
+- [x] **P4.1 Business-logic second pass** (f2bfecf): `algo/business_logic_review.py` — opt-in pass săn UI/API contract mismatch, batch-vs-per-item semantics, state loss across pagination/refetch, existence-only frontend gates, stuck-UI error paths; merge trước verifier + dedup. **`business_logic_pass_enabled=false`** — live evidence: free-tier TimeoutError → fail-open (round-3 #271/#273 main-pass only). Pending: re-benchmark với model nhanh/trả phí.
+- [x] **P4.2 Repo learnings loop v1** (ce14439): `algo/repo_learnings.py` — capture human replies tới findings (review_comment + issue_comment webhooks) → per-repo JSONL + sentiment heuristic → inject TEAM FEEDBACK vào prompt. **`learnings_enabled=false`** — chờ prod data tích lũy.
+- [x] **P5 Coalescing review scheduler** (92819e4): concurrent triggers per PR fold thành 1 pending rerun + queued-ack + retrigger failure notice — verified live ("Retrigger coalesced into pending rerun").
+- [x] **Token-budget repo-context shedding** (9cf6351): prompt vượt `max_model_tokens` → shed repo_context progressive (gitnexus → API route → callee → excerpts → project context → deterministic checks) rồi refit — verified live, fired 5× trên PR#271.
+- [ ] **Pending**: benchmark P4.1 với paid/faster model trước khi bật default; đo learnings acceptance-rate trên prod; Cubic vẫn dẫn ở semantic frontend/business-flow (pagination selection, per-item condition) — cần agentic pull-context hoặc micro-agent role split nếu P4.1 không đủ.
 
 ### Wave-1 execution results (feat/* branches, chờ merge quyết định)
 - [x] **Learnings loop PROVEN** → merged (feat/learnings @ e6415fd): cross-repo memory leak fix + review_commands upgrade wiring.

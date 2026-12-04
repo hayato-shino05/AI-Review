@@ -11,7 +11,6 @@ import os
 import re
 import time
 import uuid
-from contextlib import asynccontextmanager
 from typing import Any
 
 import uvicorn
@@ -69,11 +68,19 @@ _completed_webhook_deliveries = DefaultDictWithTimeout(
 # and submitted reviews had no lock, so two overlapping reviews of the same
 # PR raced on state-marker read-modify-write and inline-comment dedup
 # (last-writer-wins could resurrect resolved findings or duplicate comments).
+#
 # Entries are reference-counted and removed once no coroutine holds or waits
-# on them, so the registry cannot grow without bound or deadlock: the lock is
-# always released in a finally block.
+# on them, so the registry cannot grow without bound or deadlock.
+#
+# Coalescing: while one dispatch is active for a PR, additional triggers do
+# NOT queue their own full dispatch — they only record their payload as
+# `latest`. When the active dispatch finishes, at most one rerun executes,
+# using the newest recorded payload. N rapid retriggers therefore cost at
+# most one extra review instead of N, matching how users expect repeated
+# /review commands to behave.
 _pr_review_locks: dict[str, dict[str, Any]] = {}
 _PR_REVIEW_LOCK_MAX = 512
+_QUEUED = object()  # sentinel: request folded into a pending rerun
 
 
 def _pr_lock_key(body: dict[str, Any], event: str) -> str:
@@ -91,25 +98,46 @@ def _pr_lock_key(body: dict[str, Any], event: str) -> str:
     return f"{repo}|{pr_url}" if repo else pr_url
 
 
-@asynccontextmanager
-async def _pr_review_lock(key: str):
-    """Serialize review dispatch for one PR; a no-op for non-PR events."""
+async def _dispatch_coalesced(key: str, invoke):
+    """Run ``invoke()`` serialized per PR; collapse concurrent triggers.
+
+    ``invoke`` is a zero-arg coroutine factory producing the dispatch for ONE
+    request. The first caller becomes the runner; callers arriving while a
+    runner is active only overwrite ``entry["latest"]`` and get ``_QUEUED``
+    back immediately. After each dispatch the runner replays the newest
+    pending payload once, so the latest request always gets served.
+    """
     if not key:
-        yield
-        return
+        return await invoke()
     entry = _pr_review_locks.get(key)
     if entry is None:
         if len(_pr_review_locks) >= _PR_REVIEW_LOCK_MAX:
-            # Evict only idle entries (no holder, no waiter) before growing
-            # past the cap; a held lock is never evicted.
-            for stale in [k for k, e in _pr_review_locks.items() if e["refs"] == 0]:
+            # Evict only idle entries (no holder, no waiter, no active run)
+            # before growing past the cap.
+            for stale in [k for k, e in _pr_review_locks.items()
+                          if e["refs"] == 0 and not e["active"]]:
                 _pr_review_locks.pop(stale, None)
-        entry = {"lock": asyncio.Lock(), "refs": 0}
+        entry = {"refs": 0, "active": False, "latest": None}
         _pr_review_locks[key] = entry
     entry["refs"] += 1
     try:
-        async with entry["lock"]:
-            yield
+        if entry["active"]:
+            # Check-and-set above is await-free, so on a single event loop
+            # exactly one coroutine can observe active=False and become the
+            # runner; everyone else folds into `latest`.
+            entry["latest"] = invoke
+            return _QUEUED
+        entry["active"] = True
+        try:
+            current = invoke
+            while True:
+                result = await current()
+                if entry["latest"] is None:
+                    return result
+                current = entry["latest"]
+                entry["latest"] = None
+        finally:
+            entry["active"] = False
     finally:
         entry["refs"] -= 1
         if entry["refs"] == 0:
@@ -181,6 +209,107 @@ async def get_body(request):
     return body
 
 
+
+
+def _find_agent_parent_comment(api_url: str, comment_id: int):
+    """Walk a review-comment reply chain to the nearest PR-Agent comment.
+
+    Returns ``(body, path)`` of the first ancestor carrying our markers, or
+    ``(None, "")``. Bounded to ``repo_learnings.MAX_PARENT_HOPS`` fetches and
+    fully fail-open — a missing provider method or API error just means no
+    learning is recorded.
+    """
+    from pr_agent.algo import repo_learnings
+    try:
+        provider = get_git_provider_with_context(pr_url=api_url)
+        get_comment = getattr(provider, "get_review_comment", None)
+        if not callable(get_comment):
+            return None, ""
+        current_id = comment_id
+        for _ in range(repo_learnings.MAX_PARENT_HOPS):
+            data = get_comment(current_id)
+            if not isinstance(data, dict):
+                return None, ""
+            body = data.get("body")
+            if isinstance(body, str) and repo_learnings.has_agent_markers(body):
+                return body, str(data.get("path") or "")
+            nxt = data.get("in_reply_to_id")
+            if not nxt or nxt == current_id:
+                return None, ""
+            current_id = nxt
+    except Exception as e:
+        get_logger().warning(f"repo learning parent lookup failed: {type(e).__name__}: {e}")
+    return None, ""
+
+
+def _capture_repo_learning(body: dict[str, Any], event: str,
+                           sender: str, sender_type: str) -> None:
+    """P4.2 learnings capture: store human feedback on our review comments.
+
+    Handles ``pull_request_review_comment`` replies (the reply's
+    ``in_reply_to_id`` chain leads back to our inline finding) and
+    ``issue_comment`` bodies that quote our markers. GitHub emits no webhook
+    for reactions, so "reacts" are not captured in v1. Everything is
+    fail-open: any error skips the record and never affects dispatch.
+    """
+    try:
+        from pr_agent.algo import repo_learnings
+        if event not in ("issue_comment", "pull_request_review_comment"):
+            return
+        comment = body.get("comment") or {}
+        if not isinstance(comment, dict):
+            return
+        user = comment.get("user") or {}
+        author_type = str(user.get("type") or sender_type or "").strip().lower()
+        if author_type == "bot":
+            return
+        reply_text = comment.get("body")
+        if not isinstance(reply_text, str) or not reply_text.strip():
+            return
+        pull_request = body.get("pull_request") or {}
+        issue = body.get("issue") or {}
+        api_url = (pull_request.get("url")
+                   or comment.get("pull_request_url")
+                   or (issue.get("pull_request") or {}).get("url") or "")
+        if not api_url:
+            return  # comment on a plain issue, not a PR
+        repo_slug = ((body.get("repository") or {}).get("full_name")
+                     or repo_slug_from_url(api_url))
+        if not repo_slug:
+            return
+        pr_number = pull_request.get("number") or issue.get("number")
+        path = str(comment.get("path") or "")
+        fingerprint = ""
+        summary = ""
+        if event == "pull_request_review_comment":
+            parent_id = comment.get("in_reply_to_id")
+            if not parent_id:
+                return  # a new standalone review comment, not feedback on ours
+            parent_body, parent_path = _find_agent_parent_comment(api_url, parent_id)
+            if parent_body is None:
+                return
+            fingerprint = repo_learnings.comment_fingerprint(parent_body)
+            if parent_path:
+                path = parent_path
+            summary = repo_learnings.comment_summary(parent_body)
+        else:
+            # issue_comment has no parent linkage; only a body quoting our
+            # markers identifies which finding the human is talking about.
+            fingerprint = repo_learnings.comment_fingerprint(reply_text)
+            if not fingerprint:
+                return
+            summary = repo_learnings.comment_summary(reply_text)
+        repo_learnings.record_learning(
+            repo_slug,
+            pr=pr_number if isinstance(pr_number, int) else None,
+            path=path,
+            fingerprint=fingerprint,
+            reply_text=reply_text,
+            author=str(user.get("login") or sender or ""),
+            summary=summary,
+        )
+    except Exception as e:
+        get_logger().warning(f"repo learning capture failed: {type(e).__name__}: {e}")
 
 
 async def handle_comments_on_pr(body: dict[str, Any],
@@ -309,9 +438,13 @@ def _start_auto_command_check_run(provider, command) -> str | None:
     if provider is None or name is None:
         return None
     try:
-        provider.start_check_run(name, f"PR-Agent is running {action}")
+        if not provider.start_check_run(name, f"PR-Agent is running {action}"):
+            return None
     except Exception as e:
         get_logger().warning(f"Failed to open the {name} check run: {e}")
+        # Report no check run so the caller does not treat the command as
+        # signalled — a later failure then still gets a visible notice.
+        return None
     return name
 
 
@@ -501,6 +634,7 @@ async def _dispatch_request(body: dict[str, Any], event: str, action: str):
     # handle comments on PRs
     elif action == 'created':
         get_logger().debug('Request body', artifact=body, event=event)
+        _capture_repo_learning(body, event, sender, sender_type)
         return await handle_comments_on_pr(body, event, sender, sender_id, action, log_context, agent)
     # handle new PRs
     elif event == 'pull_request' and action != 'synchronize' and action != 'closed':
@@ -540,10 +674,10 @@ async def handle_request(body: dict[str, Any], event: str, delivery_id: str | No
     # skip-unchanged gate silently drop the user's command). Auto-command
     # dispatch re-sets the flag for its own request below.
     settings.set("config.is_auto_command", False)
-    async with _pr_review_lock(_pr_lock_key(body, event)):
+
+    async def _invoke():
         if not delivery_id or not settings.get("GITHUB_APP.WEBHOOK_DELIVERY_DEDUPLICATION", False):
-            await _dispatch_request(body, event, action)
-            return {}
+            return await _dispatch_request(body, event, action)
 
         async with push_trigger_slot(
             f"github-webhook-delivery:{delivery_id}",
@@ -555,7 +689,67 @@ async def handle_request(body: dict[str, Any], event: str, delivery_id: str | No
             succeeded = await _dispatch_request(body, event, action)
             if succeeded is not False:
                 _completed_webhook_deliveries[delivery_id] = time.monotonic() + _WEBHOOK_DELIVERY_TTL
+            return succeeded
+
+    result = await _dispatch_coalesced(_pr_lock_key(body, event), _invoke)
+    if result is _QUEUED:
+        _ack_queued_trigger(body, event)
     return {}
+
+
+def _ack_queued_trigger(body: dict[str, Any], event: str) -> None:
+    """Best-effort acknowledgement when a comment trigger is coalesced.
+
+    The request is not dropped — the active runner replays the newest pending
+    payload after finishing — but without an immediate signal the author sees
+    no reaction until the queued rerun actually starts minutes later.
+    """
+    try:
+        if event != "issue_comment":
+            return
+        comment = body.get("comment") or {}
+        api_url = (comment.get("pull_request_url")
+                   or ((body.get("issue") or {}).get("pull_request") or {}).get("url"))
+        comment_id = comment.get("id")
+        if not api_url or not comment_id:
+            return
+        provider = get_git_provider_with_context(pr_url=api_url)
+        provider.add_eyes_reaction(comment_id)
+    except Exception as e:
+        get_logger().warning(f"Queued-trigger ack failed: {type(e).__name__}: {e}")
+
+
+def _publish_retrigger_failure(api_url: str, repo: str, pr: int) -> None:
+    """Post a visible failure notice when a retriggered review dies silently.
+
+    Retriggers have no comment thread of their own, so without this a failed
+    review leaves the PR looking untouched — indistinguishable from success.
+    """
+    try:
+        provider = get_git_provider_with_context(pr_url=api_url)
+        provider.publish_comment(
+            "⚠️ The AI review failed to run (model/provider error). "
+            "Use the Retrigger link in the latest review to try again.")
+    except Exception as e:
+        get_logger().warning(f"Retrigger failure notice failed: {type(e).__name__}: {e}")
+
+
+def _publish_auto_command_failure(provider, failed_commands) -> None:
+    """Post one visible notice when auto commands fail without a check-run signal.
+
+    Auto commands have no triggering comment to react to, and with
+    ``github.publish_as_check_run`` off a failed command otherwise leaves the
+    PR looking untouched — indistinguishable from "nothing was configured".
+    """
+    if provider is None or not get_settings().config.publish_output:
+        return
+    actions = ", ".join(_auto_command_check_run(command)[0] for command in failed_commands)
+    try:
+        provider.publish_comment(
+            f"⚠️ PR-Agent auto commands failed to run: {actions}. "
+            "Check the server logs or retrigger the review.")
+    except Exception as e:
+        get_logger().warning(f"Auto-command failure notice failed: {type(e).__name__}: {e}")
 
 
 def _check_pull_request_event(action: str, body: dict, log_context: dict) -> tuple[dict[str, Any], str]:
@@ -612,6 +806,7 @@ async def _perform_auto_commands_github(commands_conf: str, agent: PRAgent, body
         get_logger().warning(f"Cannot access the GitHub provider for cache reset, {api_url=}: {e}")
         command_provider = None
     succeeded = True
+    unreported_failures = []
     try:
         for command in commands:
             check_run = None
@@ -643,7 +838,14 @@ async def _perform_auto_commands_github(commands_conf: str, agent: PRAgent, body
                 command_succeeded = False
                 get_logger().error(f"Failed to perform command {command}: {e}")
             _finish_auto_command_check_run(provider, check_run, command, command_succeeded)
+            # A command that failed before its check run opened (or while check
+            # runs are disabled) leaves no PR-visible signal; collect those so a
+            # single failure comment can cover them after the loop.
+            if not command_succeeded and check_run is None:
+                unreported_failures.append(command)
             succeeded = succeeded and command_succeeded
+        if unreported_failures:
+            _publish_auto_command_failure(command_provider, unreported_failures)
         return succeeded
     finally:
         get_settings().set("config.is_auto_command", previous_is_auto_command)
@@ -715,11 +917,30 @@ async def retrigger_review(background_tasks: BackgroundTasks, repo: str = "", pr
                 context["git_provider"] = {}
                 # Same per-PR serialization key format as webhook events
                 # ("<full_name>|<api_url>") so a retrigger cannot race a
-                # webhook-driven review of the same PR.
-                async with _pr_review_lock(f"{repo}|{api_url}"):
-                    await PRAgent().handle_request(api_url, "/review")
+                # webhook-driven review of the same PR; concurrent retriggers
+                # coalesce into a single rerun of the newest request.
+                async def _invoke():
+                    # Fresh collector so `command_failed()` below cannot read a
+                    # verdict left behind by an earlier command in this process.
+                    init_run_details()
+                    return await PRAgent().handle_request(api_url, "/review")
+
+                result = await _dispatch_coalesced(f"{repo}|{api_url}", _invoke)
+                if result is _QUEUED:
+                    get_logger().info(f"Retrigger coalesced into pending rerun: {api_url}")
+                elif result is False:
+                    # A tool that already surfaced its failure (failure comment,
+                    # incomplete-files notice) records command_failed before the
+                    # error propagates; posting the generic notice too would
+                    # double-comment the PR.
+                    if not command_failed():
+                        _publish_retrigger_failure(api_url, repo, pr)
             except Exception as e:
                 get_logger().error(f"Error in retrigger task: {e}")
+                try:
+                    _publish_retrigger_failure(api_url, repo, pr)
+                except Exception:
+                    pass
 
         background_tasks.add_task(_run_retrigger)
         return RedirectResponse(url=f"https://github.com/{repo}/pull/{pr}", status_code=303)

@@ -36,7 +36,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from evals import runner as eval_runner  # noqa: E402  (reuses _run_pipeline_review)
 
-CORPUS_PATH = eval_runner.CORPUS_PATH
+CORPUS_PATH = eval_runner.DEFAULT_CORPUS_PATH
 EXTRA_CASES_PATH = BASE_DIR / "cases" / "extra_cases.json"
 DIMENSION_CASES_PATH = BASE_DIR / "cases" / "dimension_cases.json"
 

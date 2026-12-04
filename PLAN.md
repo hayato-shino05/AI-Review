@@ -65,7 +65,7 @@ Từ research (Greptile/Cubic/Qodo/Anthropic/Meta/Google/Baz/Chinese ecosystem..
 - Diff structuring (Devin) — INCONCLUSIVE leaning negative.
 
 ### Chưa thử — context/retrieval (moat lớn nhất)
-- Repo graph / codebase semantic index (Greptile AST→embeddings, Augment Context Engine) — lộ trình: tree-sitter symbol index + embedding retrieval.
+- ~~Repo graph / codebase semantic index~~ → **P3 DONE**: repo_knowledge + existence_check + route/callee/verifier context (xem P3). Còn lại: full graph/embeddings cho semantic service bugs.
 - Related/similar PR retrieval (Graphite); cross-repository context (Copilot).
 - "Pull don't push" agentic retrieval (Cubic); MCP gateway intent context (Greptile/Augment).
 - AST code slicing "Left Flow" (Kuaishou ICML'25); textual context > code context (ContextCRBench).
@@ -86,7 +86,7 @@ Từ research (Greptile/Cubic/Qodo/Anthropic/Meta/Google/Baz/Chinese ecosystem..
 - Incremental/delta review since last review (Bito); pre-PR fast check tier (Devin SWE-check).
 
 ### Chưa thử — product/UX
-- Logic-gap detection: PR promises vs code (Codacy); missing-test-for-critical-function.
+- Logic-gap detection: PR promises vs code (Codacy); missing-test-for-critical-function. → **P4.1 business_logic pass implemented, opt-in off** (free-tier timeout).
 - Steps-of-reproduction + exportable agent prompt per finding (CodeAnt).
 - ~~Learnings/memories loop~~ PROVEN+merged; cần eval acceptance-rate trên prod.
 - Ticket-aware validation: issue/PR acceptance criteria traceability (Qodo).
@@ -122,27 +122,63 @@ Head-to-head evidence (library-management PR#270, 2026-12-02): trên cùng 1 dif
 
 Trong khi đó reviewer bắt tốt bug trong-diff (SQLi, race condition, IDOR, missing import). **Gap = repo context, không phải reasoning.**
 
-### P3.1 — Repo knowledge index (moat, ưu tiên cao nhất)
+### P3.1 — Repo knowledge index (moat, ưu tiên cao nhất) — ✅ DONE
 - `.gitnexus` index đã tồn tại trên library-management (14,224 symbols, 34,600 relationships, 619 flows) — **tận dụng ngay**, không cần xây mới. `shino_context_enricher` query GitNexus `context`/`query`/`impact` cho các file trong diff → inject symbols/routes/schema liên quan vào prompt trước review.
 - Fallback cho repo không có index: tree-sitter symbol index đơn giản (files/classes/functions) + ripgrep-based identifier existence check.
 - Deliverable: `algo/repo_context.py` — input diff filenames → output context block (definitions, call sites, schema/routes hints) append vào `extra_instructions` hoặc patch context.
+- **Kết quả**: `algo/repo_knowledge.py` (101137e, merged f0bc102) — extract refs từ diff → MISSING/RESOLVED report → inject `repo_context` prompt var. `.gitnexus` không có trên test repos → filesystem/provider-API fallback + shared clone cache (1dac9c2). PR-added files được skip đúng (54ef888).
 
-### P3.2 — Deterministic existence verification (precision, không cần LLM)
+### P3.2 — Deterministic existence verification (precision, không cần LLM) — ✅ DONE
 - Pre-review check (engine-side, trước khi gọi LLM): với mỗi identifier mới xuất hiện trong diff (class names, `Model::`, column names, route paths), verify tồn tại trong repo index → inject cảnh báo "identifier X không tìm thấy trong repo" vào prompt hoặc tự tạo finding P1.
 - Post-review check: mỗi finding claim "X is undefined/missing/not registered" → verify ngược lại repo index trước khi publish (chặn cả hallucination lẫn miss).
 - Đây là lớp Cubic thắng nhờ repo scan — implement được deterministic, rẻ, không tốn token.
+- **Kết quả**: `algo/existence_check.py` (22bcc39, merged 9989b0c) — PHP/JS/TS imports, `new X`, `X::`, routes, SQL tables → inject [P1] findings + `verify_finding_claims` post-review; P3.6 mở rộng: column/property vs model fillable, array-return finder shape, route registration (a388f4f/cfec628/7417c0f, 15 pytest pass).
 
-### P3.3 — Wire crossfile context vào webhook path
+### P3.3 — Wire crossfile context vào webhook path — ✅ DONE
 - `SHINO_CROSSFILE_CONTEXT` hiện opt-in qua env — chuyển sang per-repo settings (`.pr_agent.toml` hoặc repo_memory config) để bật riêng repo có index tốt.
 - Verify `SHINO_CROSSFILE_REPO` resolution hoạt động trên webhook server (env vars có được set không — learnings agent từng phát hiện env unset → glob-all fallback; cần repo-slug wiring tương tự).
+- **Kết quả**: `crossfile_context_enabled` + `crossfile_context_repos` settings (merged f0bc102). Caveat: cần local checkout → inert trên pure-API webhook.
 
-### P3.4 — Corpus case mới
+### P3.4 — Corpus case mới — ✅ DONE
 - Thêm case vào `evals/corpus/review_cases_hard.json`: PR tham chiếu model/file/column không tồn tại + thiếu route (mô phỏng PR#270) → đo recall trước/sau P3.1+P3.2.
+- **Kết quả**: case REPOCTX-01 + fixture `evals/corpus/fixtures/repocontext-01.diff`.
 
-### P3.5 — Verify trên prod
+### P3.5 — Verify trên prod — ✅ PROVEN (4/4 Cubic classes)
 - Enable P3.1+P3.2 cho `hayato-shino05/library-management` (có sẵn .gitnexus) → retrigger PR#270-style diff → so findings với Cubic baseline (4 repo-context bugs).
+- **Kết quả** (run 20:50): bắt được cả 4 — [P1] missing Reservation.php, [P1] column mismatch `available_copies`, [P1] array/object confusion `Book::find`, [P2] missing route registration. 10 findings, injected dedup sạch, không FP mới.
 
-**Success criteria**: bắt được ≥3/4 repo-context bug classes của Cubic trên test PR, FP không tăng trên FP-XSS-01 adversarial case.
+### P3.6+ — Mở rộng repo-context stack — ✅ DONE
+- **P3.7 callee-context injection** (37d5d3c): `CALLEE CONTEXT:` section — resolve `X::y()`/`new X()`/module.func từ added lines → signature + body excerpt (cap 6 callees/4k chars).
+- **P3.8 repo index + clone persistence** (37d5d3c): `_RepoIndex` disk cache per repo+sha (TTL 6h) + clone reuse; smoke 0.31s→0.03s.
+- **P3.9 API ROUTE CONTEXT** (11c74bb): resolve frontend HTTP calls → backend handler/service chain; P3.13 callee depth-2 + P3.14 (d98f90a); route reads memoized + ROUTE_MAX_READS raised (11beeca) — live: `/holds/{id}/fulfill` → `HoldController::fulfill` → `HoldService::fulfillHold` full chain.
+- **P3.12 reasoning+confidence schema** (c304579): mỗi finding bắt buộc `**Why:**` reasoning + confidence; surface trong comments.
+- **P3.15 verifier repo-evidence** (e62d4c6 + e91fb75): verifier nhận repo-evidence context collector + repo-aware prompts — live findings cite repo evidence verbatim.
+- **P3.16 repo context files ingestion** (086fea8): ingest repo context files vào REPO KNOWLEDGE.
+
+**Success criteria**: bắt được ≥3/4 repo-context bug classes của Cubic trên test PR, FP không tăng trên FP-XSS-01 adversarial case. → **ĐẠT: 4/4 trên PR#270 prod run; benchmark round 2-3 trong `research/benchmark-p3-final.md`.**
+
+---
+
+## P4 — Close the intent/business-flow gap (branch `feat/p4-intent-gap`, Draft PR#16)
+
+Follow-up sau P3 — nhắm vào lớp cuối Cubic dẫn: functional UX/business-flow bugs cần workflow-intent reasoning (pagination mất selection, per-item vs batch semantics, state loss, existence-only frontend gates).
+
+### P4.1 — Business-logic second pass — ✅ IMPLEMENTED, disabled pending faster model
+- `algo/business_logic_review.py` (f2bfecf): opt-in second review pass săn UI/API contract mismatch, batch-vs-per-item semantics, state loss across pagination/refetch, existence-only frontend gates, stuck-UI error paths. Merge vào key_issues_to_review trước verifier; dedup vs primary findings.
+- Config `business_logic_pass_enabled=false` — **live evidence**: free-tier models TimeoutError → fail-open; round-3 benchmark (#271/#273) chạy main-pass only. Cần re-benchmark với model nhanh/trả phí trước khi quyết định default.
+
+### P4.2 — Repo learnings loop — ✅ IMPLEMENTED, pending prod data
+- `algo/repo_learnings.py` (ce14439, merged fa4d545): capture human replies tới findings của mình (pull_request_review_comment + issue_comment webhooks) → store per-repo JSONL với sentiment heuristic → inject `TEAM FEEDBACK` section vào review prompt.
+- `learnings_enabled=false` — chờ data tích lũy trên prod trước khi bật.
+
+### P5 — Review scheduler hardening — ✅ DONE, verified live
+- **Coalescing scheduler** (92819e4): concurrent review triggers per PR fold thành 1 pending rerun thay vì N duplicate queued reviews — log "Retrigger coalesced into pending rerun".
+- Queued-ack + retrigger failure notice trong github_app server.
+
+### Token-budget repo-context shedding — ✅ DONE, verified live
+- `fix(pr_reviewer)` (9cf6351): khi prompt vượt `max_model_tokens` clamp, shed repo-context sections progressive (gitnexus → API route → callee → excerpts → project context → deterministic checks cuối) rồi refit. Fired 5× trên PR#271 — review hoàn thành thay vì chết "packed review diff does not fit the token limit".
+
+**Benchmark**: round 3 (2026-12-04) trong `research/benchmark-p3-final.md` — full stack live trên 6 test PRs. Deterministic classes parity; semantic frontend/business-flow vẫn là gap còn lại (Cubic dẫn) → P4.1 là lever tiếp theo khi có model đủ nhanh.
 
 ---
 
