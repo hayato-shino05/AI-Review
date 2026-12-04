@@ -3,31 +3,29 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Shino Review — Ops Ledger</title>
+<title>Shino Review — Console</title>
 <link rel="stylesheet" href="app.css">
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='50' r='42' fill='none' stroke='%23d9480f' stroke-width='10'/></svg>">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' rx='3' fill='%230e0f11'/><path d='M4 11V5l4 4 4-4v6' stroke='%23e8b34b' stroke-width='1.6' fill='none' stroke-linecap='round' stroke-linejoin='round'/></svg>">
 </head>
 <body>
-<header class="masthead">
-  <div class="mast-left">
-    <a class="wordmark" href="#/overview">Shino<span>·</span>Review</a>
-    <span class="mast-tag">operations ledger</span>
-  </div>
-  <nav class="tabs" aria-label="Sections">
+<header class="topbar">
+  <a class="brand" href="#/overview">Shino Review</a>
+  <nav class="nav" aria-label="Sections">
     <a href="#/overview" data-route="overview">Now</a>
     <a href="#/reviews" data-route="reviews">Reviews</a>
     <a href="#/eval" data-route="eval">Eval</a>
     <a href="#/logs" data-route="logs">Stream</a>
   </nav>
-  <div class="mast-right">
-    <span id="conn-pill" class="conn"><i></i><span id="conn-text">linking…</span></span>
+  <div class="topbar-right">
+    <span id="conn" class="conn" title="service link"><i></i><span id="conn-text">linking</span></span>
     <span id="clock" class="clock"></span>
+    <button id="refresh" class="icon-btn" title="Reload view (R)" aria-label="Reload view">⟳</button>
   </div>
 </header>
 
-<main id="view" class="ledger" aria-live="polite"></main>
+<main id="view" class="page"></main>
 
-<div id="toasts" class="toasts" aria-live="assertive"></div>
+<div id="toasts" class="toasts" aria-live="polite"></div>
 <script src="app.js"></script>
 </body>
 </html>
