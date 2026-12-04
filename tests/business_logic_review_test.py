@@ -211,6 +211,133 @@ def test_empty_findings_yaml():
     assert result.stats["raw_findings"] == 0
 
 
+# --- prompt diet: repo_context cap, diff budget, chunking -------------------
+
+def test_repo_context_truncated_to_max_chars():
+    repo_context = "PROJECT HEAD\n" + "x" * 9000 + "\nTAIL MARKER"
+    seen = {}
+
+    def chat(system, user):
+        seen["user"] = user
+        return EMPTY_YAML
+
+    config = dict(_enable_config(), business_logic_pass_repo_context_max_chars=200)
+    blr.collect_business_logic_findings(
+        DIFF, repo_context=repo_context, chat_fn=chat, config=config)
+    assert "PROJECT HEAD" in seen["user"]
+    assert "...(truncated)" in seen["user"]
+    assert "TAIL MARKER" not in seen["user"]
+
+
+def test_repo_context_max_chars_zero_omits_block():
+    seen = {}
+
+    def chat(system, user):
+        seen["user"] = user
+        return EMPTY_YAML
+
+    config = dict(_enable_config(), business_logic_pass_repo_context_max_chars=0)
+    blr.collect_business_logic_findings(
+        DIFF, repo_context="REPO BLOCK", chat_fn=chat, config=config)
+    assert "REPO BLOCK" not in seen["user"]
+
+
+def test_oversized_diff_clipped_on_single_call(monkeypatch):
+    # Tiny resolved window -> small diff budget -> clip_tokens engages.
+    monkeypatch.setattr(blr, "_input_window_tokens", lambda model: 8000)
+    big_diff = "diff --git a/big.py b/big.py\n" + "".join(
+        f"+payload_line_{i:04d} = compute_value({i})\n" for i in range(3000))
+    calls = []
+
+    def chat(system, user):
+        calls.append(user)
+        return EMPTY_YAML
+
+    config = dict(_enable_config(), business_logic_pass_max_chunks=1)
+    result = blr.collect_business_logic_findings(
+        big_diff, chat_fn=chat, config=config)
+    assert len(calls) == 1
+    assert result.stats["chunks"] == 1
+    assert "...(truncated)" in calls[0]
+    assert "payload_line_2999" not in calls[0]
+    assert "payload_line_0000" in calls[0]
+
+
+def _big_file_diff(path, tag):
+    body = "".join(f"+{tag} line {i} = compute({i})\n" for i in range(500))
+    return (f"diff --git a/{path} b/{path}\n"
+            f"--- a/{path}\n"
+            f"+++ b/{path}\n"
+            f"@@ -1,1 +1,501 @@\n ctx\n{body}")
+
+
+PASS_YAML_B = """\
+review:
+  key_issues_to_review:
+    - relevant_file: |
+        src/Pagination.tsx
+      issue_header: |
+        Selection State Lost
+      issue_content: |
+        Page two refetch replaces the items array, so selections made on
+        page one silently disappear from the batch payload.
+      start_line: 77
+      end_line: 80
+      reasoning: |
+        The refetch handler assigns a fresh array without merging prior picks.
+      confidence: 0.7
+"""
+
+
+def test_chunking_merges_and_dedupes_findings(monkeypatch):
+    monkeypatch.setattr(blr, "_input_window_tokens", lambda model: 8000)
+    big_diff = _big_file_diff("src/A.tsx", "AAA") + _big_file_diff("src/B.tsx", "BBB")
+    calls = []
+    responses = iter([PASS_YAML, PASS_YAML_B])
+
+    def chat(system, user):
+        calls.append(user)
+        return next(responses)
+
+    result = blr.collect_business_logic_findings(
+        big_diff, chat_fn=chat, config=_enable_config())  # max_chunks defaults to 2
+    assert len(calls) == 2
+    assert result.stats["chunks"] == 2
+    files = {f["relevant_file"] for f in result.findings}
+    assert files == {"src/ReturnDialog.tsx", "src/Pagination.tsx"}
+    # each chunk saw only its own file's diff section
+    assert "AAA line" in calls[0] and "BBB line" not in calls[0]
+    assert "BBB line" in calls[1] and "AAA line" not in calls[1]
+
+
+def test_chunking_dedupes_across_chunks(monkeypatch):
+    monkeypatch.setattr(blr, "_input_window_tokens", lambda model: 8000)
+    big_diff = _big_file_diff("src/A.tsx", "AAA") + _big_file_diff("src/B.tsx", "BBB")
+
+    result = blr.collect_business_logic_findings(
+        big_diff, chat_fn=lambda s, u: PASS_YAML, config=_enable_config())
+    assert result.stats["chunks"] == 2
+    assert len(result.findings) == 1  # identical finding reported twice -> deduped
+
+
+def test_chunk_failure_keeps_other_chunks(monkeypatch):
+    monkeypatch.setattr(blr, "_input_window_tokens", lambda model: 8000)
+    big_diff = _big_file_diff("src/A.tsx", "AAA") + _big_file_diff("src/B.tsx", "BBB")
+    calls = []
+
+    def chat(system, user):
+        calls.append(user)
+        if len(calls) == 1:
+            raise RuntimeError("chunk one exploded")
+        return PASS_YAML_B
+
+    result = blr.collect_business_logic_findings(
+        big_diff, chat_fn=chat, config=_enable_config())
+    assert result.stats["chunks"] == 2
+    assert result.stats.get("chunk_errors") == 1
+    assert [f["relevant_file"] for f in result.findings] == ["src/Pagination.tsx"]
+
+
 # --- PRReviewer wiring ------------------------------------------------------
 
 def _reviewer():

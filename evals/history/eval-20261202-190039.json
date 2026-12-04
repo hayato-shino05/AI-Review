@@ -1,0 +1,40 @@
+{
+  "run_at": "2026-12-02T19:00:39.027728+00:00",
+  "mode": "real-pipeline",
+  "total_cases": 1,
+  "total_duration_seconds": 305.038,
+  "recall_rate": 0.0,
+  "caught_p1": 0,
+  "total_p1": 1,
+  "false_positives": 0,
+  "average_judge_score": 0.3,
+  "violations": [
+    "Recall 0% < 90%",
+    "Điểm trung bình 0.30 < 3.8"
+  ],
+  "results": [
+    {
+      "case_id": "REPOCTX-01",
+      "severity": "P1",
+      "verdict": "FAIL",
+      "overall": 0.3,
+      "scores": {
+        "accuracy": 0.0,
+        "actionability": 0.0,
+        "hallucination_penalty": 1.0,
+        "overall": 0.3,
+        "verdict": "FAIL",
+        "reason": "Bot bá» sÃ³t 100% lá»i P1 trong Ground truth: (1) thiáº¿u file Reservation.php gÃ¢y fatal error, (2) Book::find tráº£ vá» array nhÆ°ng code dÃ¹ng object access $book->available_copies/$book->id, (3) sai tÃªn cá»t available_copies vs available_quantity, (4) gá»i Book::update() khÃ´ng tá»n táº¡i, (5) thiáº¿u ÄÄng kÃ½ route POST /api/holds, confirm, cancel. NgÆ°á»£c láº¡i, Bot bÃ¡o 5 váº¥n Äá» khÃ´ng cÃ³ trong Ground truth: 3 lá»i vi pháº¡m quy táº¯c 'do NOT flag missing auth, SQLi or input validation' (thiáº¿u phÃ¢n quyá»n staff, validation hold_days, auth bypass), 2 lá»i race condition vÃ  unique constraint khÃ´ng ÄÆ°á»£c Äá» cáº­p. ÄÃ¢y lÃ  false positive há» thá»ng (hallucination) vÃ  miss hoÃ n toÃ n cÃ¡c lá»i blocking thá»±c táº¿."
+      },
+      "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+      "pipeline_error": null,
+      "pipeline_duration_seconds": 265.879,
+      "case_duration_seconds": 305.037,
+      "token_usage": {
+        "prompt_tokens": 23529,
+        "completion_tokens": 3086,
+        "total_tokens": 26615
+      }
+    }
+  ]
+}

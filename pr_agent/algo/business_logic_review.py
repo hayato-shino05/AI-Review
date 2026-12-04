@@ -43,15 +43,39 @@ from pr_agent.log import get_logger
 SETTING_ENABLED = "business_logic_pass_enabled"
 SETTING_MODEL = "business_logic_pass_model"
 SETTING_TIMEOUT = "business_logic_pass_timeout_seconds"
+SETTING_REPO_CONTEXT_MAX_CHARS = "business_logic_pass_repo_context_max_chars"
+SETTING_MAX_CHUNKS = "business_logic_pass_max_chunks"
 ENV_ENABLED = "SHINO_BUSINESS_LOGIC_PASS"
 
 DEFAULT_TIMEOUT_SECONDS = 180.0
 # The pass may add at most the per-review finding allowance on top of what the
 # primary reported; num_max_findings is the same bound the primary advertises.
 DEFAULT_MAX_FINDINGS = 10
+# repo_context is bonus context for a diff-focused pass; cap it so a 10-30k
+# char REPO KNOWLEDGE block cannot dominate the prompt. The head is kept on
+# purpose: PROJECT CONTEXT and the deterministic checks lead the block, while
+# API ROUTE / CALLEE sections are the most diff-derivable and least essential.
+DEFAULT_REPO_CONTEXT_MAX_CHARS = 4000
+# Maximum number of separate model calls the pass may make. 1 = single call
+# (the diff is clipped to the per-call token budget); >1 = when the diff
+# exceeds one call's budget, split it on `diff --git` file boundaries into at
+# most this many chunks and merge the findings.
+DEFAULT_MAX_CHUNKS = 2
 # Cap on the serialized already-reported findings shown to the pass, so a
 # finding-heavy review cannot blow up the prompt.
 _EXISTING_FINDINGS_PROMPT_CHARS = 6000
+# Output headroom reserved inside the model's context window when sizing the
+# diff budget: the pass returns a YAML findings list that can run long.
+_OUTPUT_TOKEN_RESERVE = 4096
+# Never let the computed diff budget drop below this; below it the pass would
+# see almost no diff, which is worse than a slightly oversized prompt.
+_MIN_DIFF_TOKEN_BUDGET = 1024
+# Conservative window used only when the resolved model's context size cannot
+# be determined (get_max_tokens raises for unregistered models).
+_FALLBACK_WINDOW_TOKENS = 24000
+# Char-to-token estimate used ONLY for greedy chunk packing; the hard per-call
+# cap is still enforced by clip_tokens with the real tokenizer.
+_CHARS_PER_TOKEN_ESTIMATE = 4
 
 _SYSTEM_PROMPT = """\
 You are a focused code reviewer specializing in functional correctness and business-flow bugs. A first-pass review of this pull request has already run; your only job is to find workflow-level defects it typically misses. Do not repeat generic style, naming, or line-level bug hunting — the first pass covered those.
@@ -139,6 +163,128 @@ def _float_setting(name: str, default: float) -> float:
         return value if value > 0 else default
     except (TypeError, ValueError):
         return default
+
+
+def _pass_setting(config: Any, name: str, default: Any = None) -> Any:
+    """Read a pass setting: the caller-supplied ``config`` wins, then the
+    global ``[pr_reviewer]`` settings — same precedence ``is_enabled`` uses."""
+    if config is not None:
+        try:
+            value = config.get(name) if isinstance(config, dict) \
+                else getattr(config, name, None)
+        except Exception:
+            value = None
+        if value is not None:
+            return value
+    return _setting(name, default)
+
+
+def _int_pass_setting(config: Any, name: str, default: int) -> int:
+    try:
+        return int(_pass_setting(config, name, default))
+    except (TypeError, ValueError):
+        return default
+
+
+# --- Prompt-size budgeting (slow/free-tier models time out on huge prompts) ---
+
+def _cap_repo_context(repo_context: str, max_chars: int | None) -> str:
+    """Truncate ``repo_context`` to ``max_chars``, keeping the head.
+
+    ``max_chars=None`` leaves the text untouched; ``<=0`` omits it entirely.
+    """
+    text = (repo_context or "").strip()
+    if not text or max_chars is None:
+        return text
+    if max_chars <= 0:
+        return ""
+    if len(text) <= max_chars:
+        return text
+    return text[:max_chars].rstrip() + "\n...(truncated)"
+
+
+def _count_tokens(text: str) -> int:
+    """Token count via the shared encoder; falls back to a char estimate so
+    budgeting can never crash the pass."""
+    try:
+        from pr_agent.algo.token_handler import TokenEncoder
+
+        encoder = TokenEncoder.get_token_encoder()
+        return len(encoder.encode(text, disallowed_special=()))
+    except Exception:
+        return max(1, len(text) // _CHARS_PER_TOKEN_ESTIMATE)
+
+
+def _input_window_tokens(model: str) -> int:
+    """Resolved model's usable input window via ``get_max_tokens`` (which
+    already applies ``config.max_model_tokens``); conservative fallback."""
+    try:
+        from pr_agent.algo.token_budget import get_max_tokens
+
+        window = get_max_tokens(model)
+        if isinstance(window, int) and not isinstance(window, bool) and window > 0:
+            return window
+    except Exception:
+        pass
+    return _FALLBACK_WINDOW_TOKENS
+
+
+def _diff_token_budget(model: str, system_prompt: str, repo_context: str,
+                       existing_findings: Sequence[Any], title: str,
+                       description: str) -> tuple[int, dict[str, Any]]:
+    """Token budget for the diff portion of ONE pass call.
+
+    Target: keep each call's total input near half the model's usable window
+    — large single prompts are what times out on slow free-tier models —
+    while never exceeding the hard capacity (window minus output reserve and
+    fixed prompt overhead).
+    """
+    scaffold = _build_user_prompt("", repo_context, existing_findings or [], title, description)
+    overhead = _count_tokens(system_prompt) + _count_tokens(scaffold)
+    window = _input_window_tokens(model)
+    hard = window - _OUTPUT_TOKEN_RESERVE - overhead
+    target = window // 2 - overhead
+    budget = max(min(hard, target), _MIN_DIFF_TOKEN_BUDGET)
+    return budget, {"window_tokens": window, "overhead_tokens": overhead}
+
+
+def _split_diff_sections(diff_text: str) -> list[str]:
+    """Split a unified diff into per-file sections on `diff --git` boundaries."""
+    sections = re.split(r"(?=^diff --git )", diff_text, flags=re.M)
+    return [section for section in sections if section.strip()]
+
+
+def _plan_diff_chunks(diff_text: str, token_budget: int, max_chunks: int) -> list[str]:
+    """Return the list of diff texts to send, each clipped to ``token_budget``.
+
+    When the diff fits the budget this is a single (unclipped) element. When
+    it does not and ``max_chunks > 1``, sections are greedily packed under
+    the budget into at most ``max_chunks`` groups; overflow lands in the last
+    group and is clipped, so coverage degrades gracefully. ``max_chunks == 1``
+    always yields one clipped call.
+    """
+    from pr_agent.algo.token_budget import clip_tokens
+
+    sections = _split_diff_sections(diff_text)
+    if max_chunks <= 1 or len(sections) <= 1:
+        return [clip_tokens(diff_text, token_budget)]
+
+    groups: list[str] = []
+    current = ""
+    current_est = 0
+    for section in sections:
+        est = max(1, len(section) // _CHARS_PER_TOKEN_ESTIMATE)
+        # Reserve one group slot: once max_chunks-1 groups are committed the
+        # remainder accumulates into the final group (clipped below).
+        if current and current_est + est > token_budget and len(groups) < max_chunks - 1:
+            groups.append(current)
+            current = section
+            current_est = est
+        else:
+            current += section
+            current_est += est
+    groups.append(current)
+    return [clip_tokens(group, token_budget) for group in groups]
 
 
 def _resolve_model(config: Any = None, model: str | None = None) -> str:
@@ -450,7 +596,8 @@ def collect_business_logic_findings(
 
     Fails open: any error returns a result with ``error`` set and no findings.
     """
-    stats: dict[str, Any] = {"model": None, "raw_findings": 0, "kept": 0, "dropped_duplicates": 0}
+    stats: dict[str, Any] = {"model": None, "raw_findings": 0, "kept": 0,
+                             "dropped_duplicates": 0, "chunks": 0}
     if not is_enabled(config):
         return BusinessLogicPassResult(stats=stats, enabled=False)
     diff_text = diff_text if isinstance(diff_text, str) else ""
@@ -480,23 +627,58 @@ def collect_business_logic_findings(
             chat_fn = _default_chat_fn(resolved_model, temperature)
 
     system_prompt = _build_system_prompt(extra_instructions)
-    user_prompt = _build_user_prompt(diff_text, repo_context, existing_findings or [], title, description)
 
-    async def _run() -> str:
-        return await _call_chat_fn(chat_fn, system_prompt, user_prompt, call_timeout)
+    # Prompt diet: cap repo_context, then size the diff against the resolved
+    # model's window and split into at most business_logic_pass_max_chunks
+    # calls when one call cannot carry it. Slow free-tier models time out on
+    # single ~25k-token prompts; several smaller calls complete.
+    repo_context_max_chars = _int_pass_setting(
+        config, SETTING_REPO_CONTEXT_MAX_CHARS, DEFAULT_REPO_CONTEXT_MAX_CHARS)
+    repo_context = _cap_repo_context(repo_context, repo_context_max_chars)
+    max_chunks = max(1, _int_pass_setting(config, SETTING_MAX_CHUNKS, DEFAULT_MAX_CHUNKS))
+    token_budget, budget_stats = _diff_token_budget(
+        resolved_model, system_prompt, repo_context, existing_findings or [], title, description)
+    stats.update(budget_stats)
+    stats["diff_tokens"] = _count_tokens(diff_text)
+    stats["diff_token_budget"] = token_budget
+    if stats["diff_tokens"] <= token_budget:
+        diff_chunks = [diff_text]
+    else:
+        diff_chunks = _plan_diff_chunks(diff_text, token_budget, max_chunks)
+    stats["chunks"] = len(diff_chunks)
 
     started = time.monotonic()
-    try:
-        raw = _await_coroutine(_run())
-    except Exception as e:
-        get_logger().warning(
-            "Business-logic pass call failed; continuing without it",
-            artifact={"model": resolved_model, "error": f"{type(e).__name__}: {e}"})
-        return BusinessLogicPassResult(stats=stats, enabled=True,
-                                       error=f"{type(e).__name__}: {e}")
-    stats["elapsed_s"] = round(time.monotonic() - started, 2)
+    parsed: list[dict] = []
+    chunk_errors = 0
+    last_chunk_error: str | None = None
+    for chunk_index, chunk in enumerate(diff_chunks):
+        user_prompt = _build_user_prompt(chunk, repo_context, existing_findings or [],
+                                         title, description)
 
-    parsed = parse_business_logic_findings(raw)
+        async def _run() -> str:  # noqa: F811
+            return await _call_chat_fn(chat_fn, system_prompt, user_prompt, call_timeout)
+
+        try:
+            raw = _await_coroutine(_run())
+        except Exception as e:
+            chunk_errors += 1
+            last_chunk_error = f"{type(e).__name__}: {e}"
+            get_logger().warning(
+                "Business-logic pass chunk failed; continuing with remaining chunks",
+                artifact={"model": resolved_model, "chunk": chunk_index,
+                          "chunks": len(diff_chunks),
+                          "error": f"{type(e).__name__}: {e}"})
+            continue
+        parsed.extend(parse_business_logic_findings(raw))
+
+    stats["elapsed_s"] = round(time.monotonic() - started, 2)
+    if chunk_errors == len(diff_chunks):
+        return BusinessLogicPassResult(
+            stats=stats, enabled=True,
+            error=f"all {len(diff_chunks)} chunk call(s) failed ({last_chunk_error})")
+    if chunk_errors:
+        stats["chunk_errors"] = chunk_errors
+
     stats["raw_findings"] = len(parsed)
     try:
         max_findings = _int_setting("num_max_findings", DEFAULT_MAX_FINDINGS)
@@ -515,6 +697,7 @@ def collect_business_logic_findings(
 
 
 __all__ = ["BusinessLogicPassResult", "SETTING_ENABLED", "SETTING_MODEL",
-           "SETTING_TIMEOUT", "ENV_ENABLED", "is_enabled",
+           "SETTING_TIMEOUT", "SETTING_REPO_CONTEXT_MAX_CHARS", "SETTING_MAX_CHUNKS",
+           "ENV_ENABLED", "is_enabled",
            "collect_business_logic_findings", "parse_business_logic_findings",
            "dedup_business_logic_findings"]

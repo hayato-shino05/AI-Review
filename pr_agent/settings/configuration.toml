@@ -326,7 +326,16 @@ existence_check_index_cache_ttl_seconds=21600
 # only after benchmarking the recall gain.
 business_logic_pass_enabled=false
 business_logic_pass_model="" # empty = resolve like other second passes (model_weak, then config.model)
-business_logic_pass_timeout_seconds=180 # wall-clock cap for the single pass call
+business_logic_pass_timeout_seconds=400 # per-call wall-clock cap; with chunking each chunk gets this budget
+# repo_context is bonus context for a diff-focused pass: truncated to this many
+# chars, keeping the head (PROJECT CONTEXT + deterministic checks lead the
+# block). 0 omits repo_context entirely.
+business_logic_pass_repo_context_max_chars=4000
+# Max separate model calls when the diff exceeds one call's token budget
+# (window/2 minus prompt overhead). The diff is split on `diff --git` file
+# boundaries and findings merged; 1 = always a single call with the diff
+# clipped to fit. Raise only if recall on huge PRs matters more than latency.
+business_logic_pass_max_chunks=2
 
 [pr_description] # /describe #
 publish_labels=false
