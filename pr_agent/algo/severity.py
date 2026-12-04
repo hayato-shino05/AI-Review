@@ -92,7 +92,6 @@ def classify_issue_severity(header: str, content: str) -> SeverityClassification
     otherwise P0 keywords > security (implies at least P1) > P1 keywords >
     P3 keywords > default P2. A vague hedge-only finding is demoted one tier.
     """
-    header_l = header.lower()
     blob = f"{header}\n{content}"
 
     explicit = _explicit_marker(header)

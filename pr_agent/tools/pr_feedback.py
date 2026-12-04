@@ -10,7 +10,6 @@ from pr_agent.algo.pr_processing import get_pr_diff
 from pr_agent.algo.repo_memory import repo_memory_root
 from pr_agent.algo.token_budget import AttemptTokenBudget
 from pr_agent.algo.token_handler import TokenHandler
-from pr_agent.algo.utils import ModelType, get_model
 from pr_agent.config_loader import get_settings
 from pr_agent.git_providers import get_git_provider_with_context
 from pr_agent.log import get_logger
@@ -333,7 +332,7 @@ class PRFeedback:
             lines.append(f"> {validation.distilled_invariant}")
             lines.append("")
 
-        lines.append(f"### 💡 **Lý Giải**")
+        lines.append("### 💡 **Lý Giải**")
         lines.append(f"> {validation.reasoning}")
         lines.append("")
         lines.append(f"---\n{memory_status}")

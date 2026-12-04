@@ -6,7 +6,6 @@ Run:  PYTHONPATH=<repo-root> python -m pytest tests/existence_check_test.py -v
 Builds a throwaway git fixture repo under tmp_path — no network, no LLM.
 """
 import json
-import os
 import subprocess
 import sys
 import types

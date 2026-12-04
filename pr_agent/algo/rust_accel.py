@@ -215,7 +215,6 @@ def _py_filter_findings(
         "consider checking", "might want to", "could potentially",
         "maybe", "nit:", "cân nhệc kiểm tra",
     ]
-    diff_set = set(diff_files)
     supp = set()
     if suppressed:
         for pair in suppressed:

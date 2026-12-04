@@ -1,8 +1,6 @@
-import base64
 import binascii
 import copy
 import threading
-import requests
 from concurrent.futures import ThreadPoolExecutor, as_completed
 _thread_local = threading.local()
 import difflib

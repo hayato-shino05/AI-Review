@@ -16,7 +16,6 @@ sys.path.insert(0, REPO)
 # static_triage._detect_tools searches.
 os.environ["PATH"] = "/opt/devbox/opt/AI-Review/venv/bin:" + os.environ.get("PATH", "")
 
-import pytest  # noqa: E402
 
 from pr_agent.algo import static_triage  # noqa: E402
 from pr_agent.tools import pr_reviewer  # noqa: E402

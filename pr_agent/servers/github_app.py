@@ -1,10 +1,8 @@
 from pr_agent.servers.review_upgrade import (
     apply_review_upgrade,
-    detect_language,
     preprocess_bot_comment,
     repo_slug_from_url,
 )
-import asyncio
 import copy
 import hmac
 import os

@@ -9,7 +9,7 @@ from urllib.parse import urlparse
 import aiohttp
 
 from pr_agent.algo.pr_processing import OUTPUT_BUFFER_TOKENS_SOFT_THRESHOLD
-from pr_agent.algo.token_budget import AttemptTokenBudget, FallbackEligibleError
+from pr_agent.algo.token_budget import AttemptTokenBudget
 from pr_agent.algo.token_handler import TokenHandler
 from pr_agent.config_loader import get_settings
 from pr_agent.git_providers.git_provider import GitProvider
