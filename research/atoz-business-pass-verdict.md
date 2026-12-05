@@ -89,3 +89,18 @@ Already landed in this change:
 - If lightning degrades: paid fallback is the original recommendation — any
   non-reasoning or fast-reasoning paid model under ~$0.10/Mtok removes the
   constraint entirely; the config keys above need no code change.
+
+## Production evidence update (2026-12-05, codegrove#115 live run)
+
+The lightning recommendation did NOT survive real workloads. Probe inputs were
+~14–18k tokens; the real codegrove diff chunk exceeded that and the call hit
+the 180s wall-clock cap: `Business-logic pass chunk failed; continuing ...
+TimeoutError` → `failed open: all 1 chunk call(s) failed`. Review itself was
+unaffected (fail-open verified end-to-end).
+
+Resolution: `business_logic_pass_model` now points at the proven primary
+`openai/tokenrouter/deepseek/deepseek-v4.1-flash-1017-free` with
+`business_logic_pass_timeout_seconds=240` in `.secrets.toml` (local override,
+not committed). Lesson: free-tier latency probes on small prompts do not
+predict large-diff behavior; reasoning models decode too slowly when the
+prompt + reasoning budget exceeds ~30k tokens.
