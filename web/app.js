@@ -133,6 +133,8 @@ const I18N = {
     "rv.files.none": "No file data — the /pr endpoint is unavailable or the diff is empty.",
     "rv.files.patch_unavailable": "patch unavailable (too large)",
     "rv.files.show_all": "Show all {n} lines", "rv.files.more": "…and {n} more files",
+    "rv.files.expand_all": "Expand all", "rv.files.collapse_all": "Collapse all",
+    "tip.files_expand": "Expand every changed file's diff", "tip.files_collapse": "Collapse every changed file",
     "diff.st.added": "added", "diff.st.modified": "modified", "diff.st.deleted": "deleted", "diff.st.renamed": "renamed",
     "fnd.details": "Details", "fnd.reasoning": "Reasoning", "fnd.suggestion": "Suggestion",
     "fnd.confidence": "Confidence",
@@ -385,6 +387,8 @@ const I18N = {
     "rv.files.none": "Không có dữ liệu file — endpoint /pr chưa có hoặc diff rỗng.",
     "rv.files.patch_unavailable": "không có patch (quá lớn)",
     "rv.files.show_all": "Hiện tất cả {n} dòng", "rv.files.more": "…và {n} file khác",
+    "rv.files.expand_all": "Mở tất cả", "rv.files.collapse_all": "Thu tất cả",
+    "tip.files_expand": "Mở diff của mọi file đã đổi", "tip.files_collapse": "Thu gọn diff của mọi file",
     "diff.st.added": "thêm mới", "diff.st.modified": "đã sửa", "diff.st.deleted": "đã xóa", "diff.st.renamed": "đổi tên",
     "fnd.details": "Chi tiết", "fnd.reasoning": "Lập luận", "fnd.suggestion": "Gợi ý",
     "fnd.confidence": "Độ tin cậy",
@@ -1174,6 +1178,10 @@ async function renderReviewDetail(repo, pr) {
     <div class="panel"><div class="panel-head">
       <span class="panel-title">${t("rv.files.title")}</span>
       <span class="panel-note" id="rvd-files-note"></span>
+      <span class="panel-actions">
+        <button class="btn btn-ghost btn-sm" id="rvd-files-expand" title="${esc(t("tip.files_expand"))}">${t("rv.files.expand_all")}</button>
+        <button class="btn btn-ghost btn-sm" id="rvd-files-collapse" title="${esc(t("tip.files_collapse"))}">${t("rv.files.collapse_all")}</button>
+      </span>
     </div><div id="rvd-files">${skel(3)}</div></div>
     <details class="raw-feed rvd-history"><summary>
       <span class="panel-title">${t("rv.hist.title")}</span>
@@ -1190,6 +1198,12 @@ async function renderReviewDetail(repo, pr) {
       </div><div id="rvd-events">${skel(4)}</div></div>
     </div></details>`;
   $("#rvd-refresh").onclick = () => loadReviewDetail(repo, pr);
+  const eachFileRow = (fn) => document.querySelectorAll("#rvd-files .diff-file").forEach((row) => {
+    const body = row.querySelector(".diff-body");
+    if (body && fn(body.hidden)) row.querySelector(".diff-file-head").click();
+  });
+  $("#rvd-files-expand").onclick = () => eachFileRow((hidden) => hidden);
+  $("#rvd-files-collapse").onclick = () => eachFileRow((hidden) => !hidden);
   pollTimer = pollEvery(() => loadReviewDetail(repo, pr), 20000);
   loadReviewDetail(repo, pr);
 }
@@ -1339,23 +1353,26 @@ const _openDiffFiles = new Set();  // repo|pr|filename — survives the 20s re-p
 
 function parsePatchRows(patch) {
   const rows = [];
-  let newNo = 0, seenHunk = false;
+  let oldNo = 0, newNo = 0, seenHunk = false;
   for (const raw of String(patch || "").split("\n")) {
     if (raw.startsWith("@@")) {
       const m = raw.match(/@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
+      oldNo = m ? +m[1] : 0;
       newNo = m ? +m[2] : 0;
       seenHunk = true;
-      rows.push({ t: "h", text: raw });
+      // GitHub-style: keep the @@ range plus the trailing section context
+      const sec = raw.split("@@").slice(2).join("@@").trim();
+      rows.push({ t: "h", text: raw, sec });
     } else if (!seenHunk) {
       rows.push({ t: "m", text: raw });
     } else if (raw[0] === "+") {
-      rows.push({ t: "a", no: newNo++, text: raw.slice(1) });
+      rows.push({ t: "a", old: "", new: newNo++, text: raw.slice(1) });
     } else if (raw[0] === "-") {
-      rows.push({ t: "d", text: raw.slice(1) });
+      rows.push({ t: "d", old: oldNo++, new: "", text: raw.slice(1) });
     } else if (raw[0] === "\\") {
       rows.push({ t: "x", text: raw.slice(1) });
     } else {
-      rows.push({ t: "c", no: newNo++, text: raw.startsWith(" ") ? raw.slice(1) : raw });
+      rows.push({ t: "c", old: oldNo++, new: newNo++, text: raw.startsWith(" ") ? raw.slice(1) : raw });
     }
   }
   if (rows.length && rows[rows.length - 1].t === "c" && rows[rows.length - 1].text === "") rows.pop();
@@ -1363,13 +1380,15 @@ function parsePatchRows(patch) {
 }
 
 function diffLineHtml(r) {
-  if (r.t === "h")
-    return `<div class="diff-line diff-hunk"><span class="dl-no"></span><span class="dl-sign"></span><span class="dl-txt">${esc(r.text)}</span></div>`;
+  if (r.t === "h") {
+    const label = r.sec ? `${r.text} ${r.sec}` : r.text;
+    return `<div class="diff-hunk-row" title="${esc(r.text)}"><span class="dl-hunk-txt">${esc(label)}</span></div>`;
+  }
   if (r.t === "m" || r.t === "x")
-    return `<div class="diff-line diff-ctx"><span class="dl-no"></span><span class="dl-sign"></span><span class="dl-txt">${esc(r.text)}</span></div>`;
+    return `<div class="diff-line diff-ctx"><span class="dl-old"></span><span class="dl-new"></span><span class="dl-sign"></span><span class="dl-txt">${esc(r.text)}</span></div>`;
   const cls = r.t === "a" ? "diff-add" : r.t === "d" ? "diff-del" : "diff-ctx";
-  const sign = r.t === "a" ? "+" : r.t === "d" ? "-" : " ";
-  return `<div class="diff-line ${cls}"><span class="dl-no">${r.t === "d" ? "" : (r.no || "")}</span><span class="dl-sign">${sign}</span><span class="dl-txt">${esc(r.text) || " "}</span></div>`;
+  const sign = r.t === "a" ? "+" : r.t === "d" ? "−" : "";
+  return `<div class="diff-line ${cls}"><span class="dl-old">${r.old ?? ""}</span><span class="dl-new">${r.new ?? ""}</span><span class="dl-sign">${sign}</span><span class="dl-txt">${esc(r.text) || " "}</span></div>`;
 }
 
 const DIFF_LINE_CAP = 400;
@@ -1392,6 +1411,13 @@ function mountDiffBody(body, patch) {
   body.appendChild(more);
 }
 
+function diffNameHtml(filename) {
+  const name = String(filename || "");
+  const idx = name.lastIndexOf("/");
+  if (idx === -1) return esc(name);
+  return `<span class="diff-dir">${esc(name.slice(0, idx + 1))}</span><span class="diff-base">${esc(name.slice(idx + 1))}</span>`;
+}
+
 function diffFileRow(f, i) {
   const st = String(f.status || "").toUpperCase();
   const stCls = { A: "diff-st-a", M: "diff-st-m", D: "diff-st-d", R: "diff-st-r" }[st] || "";
@@ -1400,7 +1426,7 @@ function diffFileRow(f, i) {
     <div class="diff-file-head" role="button" tabindex="0" title="${esc(t("rv.files.toggle"))}">
       <span class="diff-chev">▸</span>
       <span class="diff-st ${stCls}"${stKey ? ` title="${esc(t(stKey))}"` : ""}>${esc(st || "?")}</span>
-      <span class="diff-name">${esc(f.filename)}</span>
+      <span class="diff-name">${diffNameHtml(f.filename)}</span>
       <span class="diff-nums"><span class="pr-add">+${fmtNum(f.additions)}</span> <span class="pr-del">-${fmtNum(f.deletions)}</span></span>
     </div>
     <div class="diff-body" hidden></div>
