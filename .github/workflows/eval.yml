@@ -37,6 +37,12 @@ jobs:
             # --dry-run: never create GitHub issues from CI.
             # --check-baseline: exit 1 on metric regression vs evals/baseline.json.
             python evals/runner.py --dry-run --check-baseline
+            # Hard corpus (24 cases) runs signal-only on schedule: it is the
+            # realistic quality signal but its absolute thresholds are not yet
+            # baselined, so a failure here must not fail the workflow.
+            if [ "${{ github.event_name }}" = "schedule" ]; then
+              python evals/runner.py --dry-run --corpus evals/corpus/review_cases_hard.json || true
+            fi
           fi
       - name: Upload eval history
         if: always()

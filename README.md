@@ -260,6 +260,7 @@ All flags live in `pr_agent/settings/configuration.toml` — `[pr_reviewer]` for
 | Flag | Default | What it does |
 |---|---|---|
 | `delta_review_enabled` | `false` | On `synchronize`, scope `/review` to files changed since the last-reviewed head SHA via the compare API; watermark in `repo_memory/delta_state.json`; any failure falls back to a full review. |
+| `max_concurrent_reviews` | `3` | Global cap on concurrent LLM command executions across all PRs/repos (the per-PR coalescing only bounds one PR). Excess requests wait in an in-memory queue — never dropped — and log `QUEUE_WAIT`. `<= 0` = unlimited. |
 | `repo_instructions_enabled` | `true` | Inject the repo's `.shino-review.md` / `.github/shino-review.md` / `AGENTS.md` / `CLAUDE.md` (first match, ~8KB) from the PR base ref as untrusted `REPO INSTRUCTIONS` context. |
 | `resolve_fixed_review_threads` | `true` | Auto-resolve GitHub review threads carrying our inline comments for findings a later complete run marks RESOLVED. Batched GraphQL, best-effort. |
 | `resolve_fixed_review_threads_max` | `20` | Cap on thread resolutions per run; `0` disables. |
