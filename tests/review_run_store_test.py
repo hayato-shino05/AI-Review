@@ -328,6 +328,105 @@ def test_run_line_size_bound_with_empty_findings(memory_dir, monkeypatch):
     assert len(run["head_sha"]) <= 200
 
 
+# --- merge-readiness score + enrichment fields --------------------------------
+
+
+def test_compute_review_score_empty_is_perfect():
+    assert rrs.compute_review_score(None) == 5.0
+    assert rrs.compute_review_score([]) == 5.0
+    # Entries without header/content are skipped like the counters skip them.
+    assert rrs.compute_review_score(["junk", {"unrelated": "x"}]) == 5.0
+
+
+def test_compute_review_score_severity_and_confidence_weights():
+    # One P0 at confidence 1.0: 5 - 1.5 * (0.5 + 0.5*1.0) = 3.5
+    issues = [{"issue_header": "[P0] data loss", "issue_content": "drops table",
+               "confidence": 1.0}]
+    assert rrs.compute_review_score(issues) == 3.5
+    # Same finding at confidence 0.0 halves the penalty:
+    # 5 - 1.5 * 0.5 = 4.2 (4.25 rounds to 4.2 under banker's rounding)
+    issues[0]["confidence"] = 0.0
+    assert rrs.compute_review_score(issues) == 4.2
+    # Missing confidence defaults to 0.75: 5 - 1.5 * 0.875 = 3.7
+    del issues[0]["confidence"]
+    assert rrs.compute_review_score(issues) == 3.7
+
+
+def test_compute_review_score_clamps_at_zero():
+    issues = [{"issue_header": f"[P0] critical {i}", "issue_content": "boom",
+               "confidence": 1.0} for i in range(10)]
+    assert rrs.compute_review_score(issues) == 0.0
+    # A single low-severity finding stays near the top.
+    p3 = [{"issue_header": "[P3] nit", "issue_content": "typo"}]
+    assert rrs.compute_review_score(p3) == round(5 - 0.1 * 0.875, 1) == 4.9
+
+
+def test_record_stores_score_author_and_triage(memory_dir):
+    triage = {"count": 2, "items": [
+        {"severity": "warning", "file": "a.py", "title": "unused import"},
+        {"severity": "error", "file": "b.py", "title": "syntax"},
+    ]}
+    record = rrs.record_review_run(
+        "o/r", 1, command="review", outcome="success",
+        score=4.25, author="octocat", triage=triage,
+    )
+    assert record["score"] == 4.2 or record["score"] == 4.3  # rounded 1dp
+    assert record["author"] == "octocat"
+    assert record["triage"] == triage
+    run = _records(memory_dir)[0]
+    assert run["score"] == record["score"]
+    assert run["author"] == "octocat"
+    assert run["triage"]["count"] == 2
+
+
+def test_record_omits_empty_enrichment(memory_dir):
+    record = rrs.record_review_run(
+        "o/r", 1, command="review", outcome="success",
+        score=None, author="  ", triage=None,
+    )
+    assert "score" not in record
+    assert "author" not in record
+    assert "triage" not in record
+    run = _records(memory_dir)[0]
+    assert "score" not in run and "author" not in run and "triage" not in run
+
+
+def test_record_score_clamped_on_store(memory_dir):
+    record = rrs.record_review_run(
+        "o/r", 1, command="review", outcome="success", score=99.0,
+    )
+    assert record["score"] == 5.0
+    record = rrs.record_review_run(
+        "o/r", 2, command="review", outcome="success", score=-3,
+    )
+    assert record["score"] == 0.0
+
+
+def test_summarize_static_triage_compact_shape():
+    class _F:
+        def __init__(self, severity, path, message):
+            self.severity, self.path, self.message = severity, path, message
+
+    class _R:
+        enabled = True
+        findings = [_F("warning", "a.py", "unused import " * 30),
+                    _F("error", "b.py", "syntax error")]
+
+    out = rrs.summarize_static_triage(_R())
+    assert out["count"] == 2
+    assert out["items"][0]["severity"] == "warning"
+    assert out["items"][0]["file"] == "a.py"
+    assert len(out["items"][0]["title"]) <= rrs.TRIAGE_TITLE_CHARS
+    # Disabled / absent results yield None so the field is omitted.
+    assert rrs.summarize_static_triage(None) is None
+    _R.enabled = False
+    assert rrs.summarize_static_triage(_R()) is None
+    _R.enabled = True
+    _R.findings = [_F("info", "c.py", "x")] * 15
+    out = rrs.summarize_static_triage(_R())
+    assert out["count"] == 15 and len(out["items"]) == rrs.TRIAGE_MAX_ITEMS
+
+
 # --- P0-6 alert state -------------------------------------------------------
 
 

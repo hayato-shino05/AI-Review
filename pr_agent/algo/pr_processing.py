@@ -14,6 +14,7 @@ from pathlib import Path
 
 import openai
 
+from pr_agent.algo import repo_review_config
 from pr_agent.algo.chunk_context import semantic_file_order
 from pr_agent.algo.diff_redaction import redact_secrets_with_count
 from pr_agent.algo.git_patch_processing import (
@@ -234,6 +235,56 @@ def scope_diff_files_for_delta(diff_files: list, git_provider: GitProvider):
         return diff_files, None
     get_logger().info(f"Delta review: {len(filtered)}/{len(diff_files)} diff file(s) in scope")
     return filtered, scope
+
+
+def _diff_file_review_paths(file) -> list[str]:
+    """Repo-relative paths to match ``ignorePatterns`` against for one diff file."""
+    paths = []
+    candidates = []
+    if isinstance(file, dict):
+        candidates = [file.get("filename"), file.get("new_path"), file.get("old_path")]
+    else:
+        candidates = [getattr(file, "filename", None),
+                      getattr(file, "old_filename", None)]
+    for value in candidates:
+        if isinstance(value, str) and value:
+            paths.append(value)
+    return paths
+
+
+def apply_repo_review_file_filter(diff_files: list, git_provider: GitProvider) -> list:
+    """Drop diff files matched by the repo's ``.shino-review.json`` ignorePatterns.
+
+    Runs before token budgeting so ignored files never consume prompt budget.
+    Additive to the existing ``[ignore]`` settings — it only removes files.
+    Fully fail-open: any error returns the input unchanged.
+    """
+    try:
+        if not diff_files:
+            return diff_files
+        repo = ""
+        for attr in ("repo_slug", "repo_full_name", "repo"):
+            value = getattr(git_provider, attr, None)
+            if isinstance(value, str) and "/" in value:
+                repo = value.strip().strip("/")
+                break
+        cfg = repo_review_config.load_repo_review_config(repo, git_provider)
+        if not cfg.get("ignorePatterns"):
+            return diff_files
+        kept = [
+            file for file in diff_files
+            if not any(repo_review_config.is_ignored_path(cfg, p)
+                       for p in _diff_file_review_paths(file))
+        ]
+        if len(kept) != len(diff_files):
+            get_logger().info(
+                f"Repo review config ignored {len(diff_files) - len(kept)}/"
+                f"{len(diff_files)} diff file(s)")
+        return kept
+    except Exception as e:
+        get_logger().warning(
+            f"Repo review file filter failed ({type(e).__name__}: {e}); keeping all files")
+        return diff_files
 
 
 def _delta_preamble(scope: DeltaReviewScope | None) -> str:
@@ -466,6 +517,7 @@ def get_pr_diff(git_provider: GitProvider, token_handler: TokenHandler,
         PATCH_EXTRA_LINES_AFTER = cap_and_log_extra_lines(PATCH_EXTRA_LINES_AFTER, "after")
 
     diff_files = git_provider.get_diff_files()
+    diff_files = apply_repo_review_file_filter(diff_files, git_provider)
     diff_files, delta_scope = scope_diff_files_for_delta(diff_files, git_provider)
     delta_header = _delta_preamble(delta_scope)
     filtered_files = getattr(git_provider, "get_filtered_diff_file_names", lambda: [])()
@@ -632,6 +684,7 @@ def get_pr_diff_multiple_patchs(git_provider: GitProvider, token_handler: TokenH
     )
     token_handler = budget.token_handler
     diff_files = git_provider.get_diff_files()
+    diff_files = apply_repo_review_file_filter(diff_files, git_provider)
     diff_files, delta_scope = scope_diff_files_for_delta(diff_files, git_provider)
     delta_header = _delta_preamble(delta_scope)
 
@@ -1366,6 +1419,7 @@ def get_pr_multi_diffs(git_provider: GitProvider,
         )))
 
     diff_files = git_provider.get_diff_files()
+    diff_files = apply_repo_review_file_filter(diff_files, git_provider)
     diff_files, _delta_scope = scope_diff_files_for_delta(diff_files, git_provider)
 
     # Sort files by main language

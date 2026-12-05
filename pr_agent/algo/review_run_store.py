@@ -79,6 +79,22 @@ _SUGGESTION_FIELD_KEYS = (
 _WS_RE = re.compile(r"\s+")
 _BOLD_LINE_RE = re.compile(r"^\*\*(?P<title>[^*\n]+)\*\*\s*$")
 
+# --- Merge-readiness score (0-5, deterministic — no LLM) ---------------------
+# Formula: start at 5.0 and subtract, per surviving finding,
+# ``severity_penalty * (0.5 + 0.5 * confidence)``. Confidence defaults to
+# 0.75 when the finding carries none, so an uncalibrated finding still costs
+# ~87.5% of its severity weight. The result is clamped to [0, 5] and rounded
+# to one decimal. Only findings that survive into the published review
+# (post-verifier) should be passed in — callers feed the same issue list the
+# review summary renders.
+SCORE_BASE = 5.0
+SCORE_SEVERITY_PENALTY = {"P0": 1.5, "P1": 0.8, "P2": 0.3, "P3": 0.1}
+SCORE_DEFAULT_CONFIDENCE = 0.75
+
+# Compact static-triage payload bounds for the run record.
+TRIAGE_MAX_ITEMS = 10
+TRIAGE_TITLE_CHARS = 140
+
 _lock = threading.Lock()
 
 
@@ -256,6 +272,65 @@ def summarize_finding_details(
         except Exception:
             continue
     return details
+
+
+def compute_review_score(issues: Iterable[Any] | None) -> float:
+    """Deterministic 0-5 merge-readiness score from the surviving findings.
+
+    See the module constants for the formula. ``issues`` is the same list
+    ``summarize_findings`` consumes (structured ``key_issues_to_review``
+    entries or persisted finding-state records); malformed entries are
+    skipped exactly like the counters do, so the score always agrees with
+    the recorded severity counts.
+    """
+    score = SCORE_BASE
+    for issue in issues or []:
+        if not isinstance(issue, dict):
+            continue
+        header, content = _issue_header_content(issue)
+        if not header and not content:
+            continue
+        try:
+            p_code = classify_issue_severity(header, content).p_code
+        except Exception:
+            p_code = "P2"
+        penalty = SCORE_SEVERITY_PENALTY.get(
+            str(p_code).upper(), SCORE_SEVERITY_PENALTY["P2"])
+        confidence = _issue_confidence(issue)
+        if confidence is None:
+            confidence = SCORE_DEFAULT_CONFIDENCE
+        score -= penalty * (0.5 + 0.5 * confidence)
+    return round(max(0.0, min(SCORE_BASE, score)), 1)
+
+
+def summarize_static_triage(result, max_items: int = TRIAGE_MAX_ITEMS) -> dict | None:
+    """Compact ``triage`` payload for the run record; None when absent.
+
+    ``result`` is the ``static_triage.TriageResult`` cached on the reviewer
+    tool (``_static_triage_result``). Duck-typed so this module never imports
+    the triage module. Best-effort: any malformed shape yields None rather
+    than breaking run recording.
+    """
+    try:
+        if result is None or not getattr(result, "enabled", False):
+            return None
+        findings = getattr(result, "findings", None) or []
+        items = []
+        for finding in list(findings)[:max_items]:
+            try:
+                item = {
+                    "severity": str(getattr(finding, "severity", "") or ""),
+                    "file": str(getattr(finding, "path", "") or ""),
+                    "title": _clip_text(
+                        getattr(finding, "message", ""), TRIAGE_TITLE_CHARS),
+                }
+            except Exception:
+                continue
+            if item["title"] or item["file"]:
+                items.append(item)
+        return {"count": len(findings), "items": items}
+    except Exception:
+        return None
 
 
 def summarize_findings(issues: Iterable[Any] | None) -> dict[str, int]:
@@ -525,6 +600,9 @@ def record_review_run(
     model: str = "",
     error: str | None = None,
     head_sha: str = "",
+    score: float | None = None,
+    author: str = "",
+    triage: dict | None = None,
     path: Path | None = None,
 ) -> dict | None:
     """Append one run record and update the failure streak; never raises.
@@ -532,8 +610,12 @@ def record_review_run(
     ``findings`` is the dict returned by :func:`summarize_findings` (missing
     keys default to zero). ``finding_details`` is the compact list returned by
     :func:`summarize_finding_details`, stored under ``findings``; pass an empty
-    list or None for non-review commands. ``path`` overrides the runs file
-    location (tests). Returns the recorded dict, or None when the write failed.
+    list or None for non-review commands. ``score`` is the 0-5 merge-readiness
+    score from :func:`compute_review_score` (clamped/rounded on store),
+    ``author`` the PR author login, and ``triage`` the compact dict from
+    :func:`summarize_static_triage` — all optional and omitted when empty.
+    ``path`` overrides the runs file location (tests). Returns the recorded
+    dict, or None when the write failed.
     """
     try:
         findings = findings or {}
@@ -556,6 +638,19 @@ def record_review_run(
             "head_sha": head_sha or "",
             "findings": _coerce_finding_details(finding_details),
         }
+        # Optional enrichment fields: omitted entirely when absent so older
+        # records and non-review commands keep their shape.
+        if score is not None:
+            try:
+                record["score"] = round(
+                    max(0.0, min(SCORE_BASE, float(score))), 1)
+            except (TypeError, ValueError):
+                pass
+        author_text = _clip_text(author, _MAX_TEXT_FIELD_CHARS)
+        if author_text:
+            record["author"] = author_text
+        if isinstance(triage, dict) and triage:
+            record["triage"] = triage
         _bound_record_size(record)
         target = path or runs_path()
         with _lock:

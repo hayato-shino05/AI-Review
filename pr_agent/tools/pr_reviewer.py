@@ -70,6 +70,7 @@ from pr_agent.algo.review_finding_state import (
 )
 from pr_agent.algo.review_json_output import review_json_output_path, write_review_json_output
 from pr_agent.algo.review_merge import all_key_issues, chunk_hit_findings_limit, merge_review_chunks
+from pr_agent.algo.review_run_store import compute_review_score
 from pr_agent.algo.run_details import get_run_details, init_run_details, record_command_failure, record_model_used
 from pr_agent.algo.severity import classify_issue_severity
 from pr_agent.algo.setting_utils import normalize_setting_list
@@ -698,6 +699,10 @@ class PRReviewer:
         self.ai_handler.main_pr_language = self.main_language
         self.patches_diff = None
         self._static_triage_result = None
+        # Deterministic 0-5 merge-readiness score over the verified findings;
+        # set in _prepare_pr_review and reused by the run record so the
+        # comment footer and repo_memory/review_runs.jsonl always agree.
+        self._merge_readiness_score = None
         self.remaining_files_list = []
         self.partial_files_list = []
         self.prediction = None
@@ -3002,6 +3007,15 @@ class PRReviewer:
         self._apply_static_triage(data)
         self._apply_existence_check(data)
 
+        # Merge-readiness score over the post-verification finding list —
+        # the same issues the summary renders, so REFUTED/confidence-gated
+        # findings never lower it. Best-effort; never blocks the review.
+        try:
+            self._merge_readiness_score = compute_review_score(
+                (data.get("review") or {}).get("key_issues_to_review"))
+        except Exception:
+            self._merge_readiness_score = None
+
         structured_publisher = getattr(self.git_provider, "publish_structured_review", None)
         if callable(structured_publisher) or review_json_output_path.get():
             # Deep-copy the data: dict(data) is shallow, so structured_data["review"]
@@ -3128,6 +3142,13 @@ class PRReviewer:
         ac_section = self._ac_traceability_section(data)
         if ac_section:
             markdown_text = (markdown_text or "") + ac_section
+
+        # One-line merge-readiness footer; the same value is stored on the
+        # run record (see pr_agent._record_review_run) for the dashboard.
+        if self._merge_readiness_score is not None:
+            markdown_text = (markdown_text or "") + (
+                f"\n\n<sub>Merge readiness score: "
+                f"{self._merge_readiness_score:.1f}/5</sub>")
 
         if self._review_state_result is not None:
             state_result = self._review_state_result

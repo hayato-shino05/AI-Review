@@ -138,6 +138,11 @@ const I18N = {
     "diff.st.added": "added", "diff.st.modified": "modified", "diff.st.deleted": "deleted", "diff.st.renamed": "renamed",
     "fnd.details": "Details", "fnd.reasoning": "Reasoning", "fnd.suggestion": "Suggestion",
     "fnd.confidence": "Confidence",
+    "fnd.copy_prompt": "Copy as fix prompt", "fnd.copied_prompt": "Fix prompt copied to clipboard",
+    "rv.score": "Merge readiness {score}/5",
+    "tip.score": "Latest review score — merge readiness out of 5",
+    "rv.triage.title": "Static analysis", "rv.triage.note": "{n} triage items",
+    "rv.triage.more": "+{n} more", "tip.triage": "Static-analysis findings reported by the reviewer",
 
     "pal.open": "Command palette", "pal.ph": "Type a command or search…",
     "pal.empty": "No matches.", "pal.hint": "↑↓ move · ↵ select · esc close",
@@ -171,6 +176,14 @@ const I18N = {
     "tip.stats_trend": "Findings emitted per day",
     "tip.stats_repo": "Aggregated per repository",
     "tip.stats_model": "Aggregated per model",
+    "stats.all_findings": "All findings", "stats.all_findings.note": "every recorded finding across runs",
+    "stats.fnd_filter_ph": "Filter findings…", "stats.fnd_filter_aria": "Filter findings",
+    "stats.sev_all": "All", "stats.export_csv": "Export CSV",
+    "stats.fnd_showing": "showing first {shown} of {total}",
+    "stats.per_author": "Per author", "tip.stats_author": "Aggregated per PR author",
+    "stats.author_none": "No author data yet — older runs don't record an author.",
+    "empty.all_findings": "No findings recorded yet.", "empty.fnd_filter": "No findings match the current filters.",
+    "err.findings": "Could not load findings",
 
     "ev.run": "Run evals", "ev.running": "Running…",
     "ev.busy": "An eval run is already in progress",
@@ -392,6 +405,11 @@ const I18N = {
     "diff.st.added": "thêm mới", "diff.st.modified": "đã sửa", "diff.st.deleted": "đã xóa", "diff.st.renamed": "đổi tên",
     "fnd.details": "Chi tiết", "fnd.reasoning": "Lập luận", "fnd.suggestion": "Gợi ý",
     "fnd.confidence": "Độ tin cậy",
+    "fnd.copy_prompt": "Sao chép thành prompt sửa lỗi", "fnd.copied_prompt": "Đã sao chép fix prompt",
+    "rv.score": "Sẵn sàng merge {score}/5",
+    "tip.score": "Điểm review mới nhất — độ sẵn sàng merge trên thang 5",
+    "rv.triage.title": "Phân tích tĩnh", "rv.triage.note": "{n} mục triage",
+    "rv.triage.more": "+{n} mục nữa", "tip.triage": "Findings phân tích tĩnh do reviewer báo cáo",
 
     "pal.open": "Bảng lệnh", "pal.ph": "Nhập lệnh hoặc tìm kiếm…",
     "pal.empty": "Không có kết quả.", "pal.hint": "↑↓ di chuyển · ↵ chọn · esc đóng",
@@ -425,6 +443,14 @@ const I18N = {
     "tip.stats_trend": "Findings phát ra mỗi ngày",
     "tip.stats_repo": "Tổng hợp theo repository",
     "tip.stats_model": "Tổng hợp theo model",
+    "stats.all_findings": "Tất cả findings", "stats.all_findings.note": "mọi finding đã ghi trên các lần chạy",
+    "stats.fnd_filter_ph": "Lọc findings…", "stats.fnd_filter_aria": "Lọc findings",
+    "stats.sev_all": "Tất cả", "stats.export_csv": "Xuất CSV",
+    "stats.fnd_showing": "hiển thị {shown} đầu trong {total}",
+    "stats.per_author": "Theo tác giả", "tip.stats_author": "Tổng hợp theo tác giả PR",
+    "stats.author_none": "Chưa có dữ liệu tác giả — các lần chạy cũ không ghi nhận author.",
+    "empty.all_findings": "Chưa có finding nào được ghi.", "empty.fnd_filter": "Không có finding nào khớp bộ lọc hiện tại.",
+    "err.findings": "Không tải được findings",
 
     "ev.run": "Chạy eval", "ev.running": "Đang chạy…",
     "ev.busy": "Đang có một lần chạy eval",
@@ -1112,16 +1138,37 @@ function ghFindingUrl(run, f) {
   return path ? `https://github.com/${encodeURIComponent(repo)}/tree/HEAD/${path}` : "";
 }
 
-async function copyFinding(text) {
-  try { await navigator.clipboard.writeText(text); toast(t("fnd.copied")); return; }
+async function copyFinding(text, okKey = "fnd.copied") {
+  try { await navigator.clipboard.writeText(text); toast(t(okKey)); return; }
   catch (e) { /* non-secure context — fall through to execCommand */ }
   try {
     const ta = document.createElement("textarea");
     ta.value = text; ta.style.cssText = "position:fixed;opacity:0";
     document.body.appendChild(ta); ta.select();
     document.execCommand("copy"); ta.remove();
-    toast(t("fnd.copied"));
+    toast(t(okKey));
   } catch (e2) { toast(t("fnd.copy_fail"), "err"); }
+}
+
+/* Fuller LLM-ready prompt built from the rich fields newer runs emit. */
+function fixPromptText(f) {
+  if (!f || typeof f !== "object") return "";
+  const body = [f.content, f.reasoning, f.suggestion]
+    .map(x => String(x || "").trim()).filter(Boolean).join("\n\n");
+  if (!body) return "";
+  const file = String(f.file || "").replace(/^\/+/, "");
+  const ln = [f.line, f.end_line].filter(v => v != null && v !== "").map(String);
+  const head = [`File: ${file}`, ln.length ? `Lines: ${ln.join("-")}` : "", `Issue: ${f.title || ""}`]
+    .filter(Boolean).join("\n");
+  return head + "\n\n" + body;
+}
+
+/* ⧉ basic copy · ✎ fix-prompt copy · ↗ GitHub link — shared by both finding rows. */
+function findingButtons(run, f, loc) {
+  const copyText = [loc, f.title].filter(Boolean).join(" ").trim();
+  const ghUrl = ghFindingUrl(run, f);
+  const fp = fixPromptText(f);
+  return `${copyText ? `<button class="btn btn-ghost btn-sm fnd-act" data-copy-finding="${esc(copyText)}" title="${esc(t("fnd.copy"))}" aria-label="${esc(t("fnd.copy"))}">⧉</button>` : ""}${fp ? `<button class="btn btn-ghost btn-sm fnd-act" data-copy-fix="${esc(fp)}" title="${esc(t("fnd.copy_prompt"))}" aria-label="${esc(t("fnd.copy_prompt"))}">✎</button>` : ""}${ghUrl ? `<a class="btn btn-ghost btn-sm fnd-act" href="${esc(ghUrl)}" target="_blank" rel="noopener" title="${esc(t("fnd.open_file"))}" aria-label="${esc(t("fnd.open_file"))}">↗</a>` : ""}`;
 }
 
 function findingItem(r, f) {
@@ -1129,9 +1176,7 @@ function findingItem(r, f) {
     ? String(f.line) + (f.end_line != null && String(f.end_line) !== String(f.line) ? "-" + f.end_line : "")
     : null;
   const loc = [f.file, lineTxt].filter(x => x != null && x !== "").join(":");
-  const copyText = [loc, f.title].filter(Boolean).join(" ").trim();
-  const ghUrl = ghFindingUrl(r, f);
-  return `<li>${sevBadge(f.severity)}<span class="fnd-title" title="${esc(f.title || "")}">${esc(f.title || "—")}</span>${loc ? `<span class="fnd-loc">${esc(loc)}</span>` : ""}${copyText ? `<button class="btn btn-ghost btn-sm fnd-act" data-copy-finding="${esc(copyText)}" title="${esc(t("fnd.copy"))}" aria-label="${esc(t("fnd.copy"))}">⧉</button>` : ""}${ghUrl ? `<a class="btn btn-ghost btn-sm fnd-act" href="${esc(ghUrl)}" target="_blank" rel="noopener" title="${esc(t("fnd.open_file"))}" aria-label="${esc(t("fnd.open_file"))}">↗</a>` : ""}</li>`;
+  return `<li>${sevBadge(f.severity)}<span class="fnd-title" title="${esc(f.title || "")}">${esc(f.title || "—")}</span>${loc ? `<span class="fnd-loc">${esc(loc)}</span>` : ""}${findingButtons(r, f, loc)}</li>`;
 }
 
 function findingsDetailRow(r) {
@@ -1175,6 +1220,7 @@ async function renderReviewDetail(repo, pr) {
       <span class="panel-title">${t("rv.findings.title")}</span>
       <span class="panel-note" id="rvd-fnd-note"></span>
     </div><div id="rvd-findings">${skel(3)}</div></div>
+    <div id="rvd-triage"></div>
     <div class="panel"><div class="panel-head">
       <span class="panel-title">${t("rv.files.title")}</span>
       <span class="panel-note" id="rvd-files-note"></span>
@@ -1210,14 +1256,16 @@ async function renderReviewDetail(repo, pr) {
 
 /* ---------- PR detail: header / findings / diff ---------- */
 
-function renderPrHead(prd, repo, pr) {
+function renderPrHead(prd, repo, pr, score) {
   const el = $("#rvd-head");
   if (!el) return;
   const meta = prd && prd.meta && typeof prd.meta === "object" ? prd.meta : null;
   const ghBtn = `<a class="btn btn-sm" href="${GH_PR_URL(repo, pr)}" target="_blank" rel="noopener">${t("rv.open_gh")}</a>`;
+  const scoreChip = score == null ? "" :
+    `<span class="sev score ${score >= 4 ? "ok" : score >= 3 ? "mid" : "bad"}" title="${esc(t("tip.score"))}">${esc(t("rv.score", { score: score.toFixed(1) }))}</span>`;
   if (!meta) {
     el.innerHTML = `<div class="panel"><div class="pr-head">
-      <div class="pr-title mono">${esc(repo)} <span class="faint">#${esc(pr)}</span></div>
+      <div class="pr-title mono">${esc(repo)} <span class="faint">#${esc(pr)}</span>${scoreChip}</div>
       <div class="pr-meta"><span class="faint">${esc(t("rv.pr.meta_err"))}</span></div>
       <div style="margin-top:10px">${ghBtn}</div>
     </div></div>`;
@@ -1242,7 +1290,7 @@ function renderPrHead(prd, repo, pr) {
   el.innerHTML = `<div class="panel"><div class="pr-head">
     <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
       <span class="pr-title">${esc(meta.title || `${repo} #${pr}`)}</span>
-      <span class="st ${stCls} pr-st">${esc(t(stKey))}</span>
+      <span class="st ${stCls} pr-st">${esc(t(stKey))}</span>${scoreChip}
     </div>
     ${seg.length ? `<div class="pr-meta">${seg.join("")}</div>` : ""}
     <div style="margin-top:10px">${ghBtn}</div>
@@ -1256,8 +1304,7 @@ function fndRichItem(f, run, i) {
     ? "L" + f.line + (f.end_line != null && String(f.end_line) !== String(f.line) ? "-L" + f.end_line : "")
     : null;
   const loc = [f.file, lineTxt].filter(x => x != null && x !== "").join(":");
-  const copyText = [loc, f.title].filter(Boolean).join(" ").trim();
-  const ghUrl = ghFindingUrl(run, f);
+  const acts = findingButtons(run, f, loc);
   let confHtml = "";
   if (f.confidence != null && f.confidence !== "") {
     const cn = typeof f.confidence === "string" && f.confidence.trim().endsWith("%")
@@ -1265,7 +1312,6 @@ function fndRichItem(f, run, i) {
     if (Number.isFinite(cn))
       confHtml = `<span class="fnd-conf mono" title="${esc(t("fnd.confidence"))}">${esc(fmtPct(cn))}</span>`;
   }
-  const acts = `${copyText ? `<button class="btn btn-ghost btn-sm fnd-act" data-copy-finding="${esc(copyText)}" title="${esc(t("fnd.copy"))}" aria-label="${esc(t("fnd.copy"))}">⧉</button>` : ""}${ghUrl ? `<a class="btn btn-ghost btn-sm fnd-act" href="${esc(ghUrl)}" target="_blank" rel="noopener" title="${esc(t("fnd.open_file"))}" aria-label="${esc(t("fnd.open_file"))}">↗</a>` : ""}`;
   const title = `<span class="fnd-title" title="${esc(f.title || "")}">${esc(f.title || "—")}</span>`;
   const locHtml = loc ? `<span class="fnd-loc">${esc(loc)}</span>` : "";
   const secs = [
@@ -1343,8 +1389,26 @@ function renderPrFindings(prd, sorted, repo, pr) {
   bindFndDetails(el);
   el.querySelectorAll("[data-copy-finding]").forEach(b =>
     b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); copyFinding(b.dataset.copyFinding); });
+  el.querySelectorAll("[data-copy-fix]").forEach(b =>
+    b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); copyFinding(b.dataset.copyFix, "fnd.copied_prompt"); });
   el.querySelectorAll(".fndx summary a.fnd-act").forEach(a =>
     a.onclick = (e) => { e.preventDefault(); e.stopPropagation(); window.open(a.href, "_blank", "noopener"); });
+}
+
+/* "Static analysis" panel: triage items from the newest run that emitted
+   any. Injected between Findings and Files changed; empty when absent. */
+function renderPrTriage(sorted) {
+  const host = $("#rvd-triage"); if (!host) return;
+  const run = (sorted || []).find(r => r && r.triage &&
+    Array.isArray(r.triage.items) && r.triage.items.length);
+  if (!run) { host.innerHTML = ""; return; }
+  const tri = run.triage;
+  const items = tri.items.slice(0, 10);
+  const total = Math.max(Number.isFinite(+tri.count) ? +tri.count : 0, tri.items.length);
+  const more = Math.max(0, total - items.length);
+  host.innerHTML = panel(t("rv.triage.title"), t("rv.triage.note", { n: total }),
+    `<ul class="findings-list">${items.map(it => `<li>${sevBadge(it && it.severity)}<span class="fnd-title" title="${esc((it && it.title) || "")}">${esc((it && it.title) || "—")}</span>${it && it.file ? `<span class="fnd-loc">${esc(it.file)}</span>` : ""}</li>`).join("")}</ul>` +
+    (more ? `<div class="faint" style="padding:6px 0;font-size:12px">${esc(t("rv.triage.more", { n: more }))}</div>` : ""));
 }
 
 /* ---------- Diff browser ---------- */
@@ -1482,8 +1546,15 @@ async function loadReviewDetail(repo, pr) {
   ]);
   const evEl = $("#rvd-events"), runEl = $("#rvd-runs");
   if (!evEl || !runEl) return;
-  renderPrHead(prd, repo, pr);
   const sorted = Array.isArray(runs) ? runs.slice().sort((x, y) => runTs(y) - runTs(x)) : [];
+  const numOrNull = (v) => {
+    const n = typeof v === "number" ? v : parseFloat(v);
+    return Number.isFinite(n) ? n : null;
+  };
+  const score = numOrNull(prd && prd.score) ??
+    sorted.map(r => numOrNull(r && r.score)).find(v => v != null) ?? null;
+  renderPrHead(prd, repo, pr, score);
+  renderPrTriage(sorted);
   renderPrFindings(prd, sorted, repo, pr);
   renderPrFiles(prd, repo, pr);
   // runs: authoritative when the endpoint exists; tolerate 404 with an empty state
@@ -1503,6 +1574,8 @@ async function loadReviewDetail(repo, pr) {
     bindFndDetails(runEl);
     runEl.querySelectorAll("[data-copy-finding]").forEach(b =>
       b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); copyFinding(b.dataset.copyFinding); });
+    runEl.querySelectorAll("[data-copy-fix]").forEach(b =>
+      b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); copyFinding(b.dataset.copyFix, "fnd.copied_prompt"); });
   }
   // timeline from log events
   const wantPr = prNum(pr);
@@ -1711,7 +1784,8 @@ async function loadStatsView() {
     return;
   }
   setConn("ok");
-  host.innerHTML = renderStatsData(d);
+  host.innerHTML = renderStatsData(d) + statsFindingsPanel();
+  bindStatsFindings();
 }
 
 const ST_SEV_KEYS = ["p0", "p1", "p2", "p3"];
@@ -1809,6 +1883,31 @@ function renderStatsData(d) {
       </tr>`).join("")}</tbody></table>`
     : `<span class="faint">—</span>`);
 
+  // per author — absent on old backends / runs without author metadata
+  const authors = Array.isArray(d.per_author) ? d.per_author : [];
+  const perAuthor = panel(t("stats.per_author"), "",
+    authors.length ? `<table class="tbl"><thead><tr>
+        <th title="${esc(t("tip.stats_author"))}">${t("rv.pr.author")}</th>
+        <th>${t("an.reviews")}</th><th>${t("an.success")}</th>
+        <th>${t("th.findings")}</th>
+        <th>${t("th.p0")}</th><th>${t("th.p1")}</th><th>${t("th.p2")}</th><th>${t("th.p3")}</th>
+        <th>${t("th.last")}</th>
+      </tr></thead><tbody>${authors.map(a => {
+        const rate = a && a.reviews ? (Number(a.successes) || 0) / Number(a.reviews) : null;
+        return `<tr>
+          <td class="mono" style="font-size:11.5px">${esc((a && a.author) || "—")}</td>
+          <td class="num">${fmtNum(a && a.reviews)}</td>
+          <td class="num">${fmtPct(rate)}</td>
+          <td class="num">${fmtNum(a && a.findings_total)}</td>
+          <td class="num dim">${fmtNum(a && a.p0)}</td>
+          <td class="num dim">${fmtNum(a && a.p1)}</td>
+          <td class="num dim">${fmtNum(a && a.p2)}</td>
+          <td class="num dim">${fmtNum(a && a.p3)}</td>
+          <td class="faint nowrap" style="font-size:11px">${statCell(fmtLastSeen(a && a.last_seen))}</td>
+        </tr>`;
+      }).join("")}</tbody></table>`
+    : `<div class="faint" style="padding:4px 0">${esc(t("stats.author_none"))}</div>`);
+
   const cmds = Array.isArray(d.per_command) ? d.per_command : [];
   const outs = Array.isArray(d.per_outcome) ? d.per_outcome : [];
   const errs = Array.isArray(d.top_errors) ? d.top_errors : [];
@@ -1835,7 +1934,144 @@ function renderStatsData(d) {
       ${stat(t("stats.findings"), fmtNum(d.findings_total))}
     </div>
     ${panel(t("an.findings"), "", findingsBody)}
-    ${perDay}${perRepo}${perModel}${tail}`;
+    ${perDay}${perRepo}${perModel}${perAuthor}${tail}`;
+}
+
+/* ---------- Stats: all-findings table + CSV export ---------- */
+const FND_ROW_CAP = 500;
+const _stf = { q: "", sev: "all", rows: null };  // rows: null = loading/failed
+
+function statsFindingsPanel() {
+  const sevBtn = (s) =>
+    `<button class="btn btn-sm ${s === _stf.sev ? "btn-primary" : "btn-ghost"}" data-sev="${s}">${s === "all" ? esc(t("stats.sev_all")) : "P" + s[1].toUpperCase()}</button>`;
+  return panel(t("stats.all_findings"), t("stats.all_findings.note"),
+    `<div class="toolbar" style="margin-bottom:10px">
+      <input id="stf-q" type="search" placeholder="${esc(t("stats.fnd_filter_ph"))}" value="${esc(_stf.q)}" aria-label="${esc(t("stats.fnd_filter_aria"))}">
+      <span id="stf-sev" style="display:flex;gap:6px">${["all", "p0", "p1", "p2", "p3"].map(sevBtn).join("")}</span>
+      <button class="btn btn-ghost btn-sm" id="stf-csv"${_stf.rows && statsFindingsFiltered().length ? "" : " disabled"}>${t("stats.export_csv")}</button>
+      <span class="t-meta" id="stf-meta"></span>
+    </div>
+    <div id="stf-body">${skel(5)}</div>`);
+}
+
+function flattenRunFindings(runs) {
+  const rows = [];
+  for (const r of runs || []) {
+    if (!r || !Array.isArray(r.findings)) continue;
+    const repo = String(r.repo || "");
+    const pr = prNum(r.pr ?? r.pull_request ?? r.pr_number ?? r.api_url);
+    const ts = runTs(r);
+    const model = String(r.model || "");
+    const outcome = runStatus(r) || String(r.outcome || "");
+    for (const f of r.findings) {
+      if (!f || typeof f !== "object") continue;
+      rows.push({
+        ts, repo, pr,
+        severity: String(f.severity || "").toUpperCase(),
+        file: String(f.file || ""),
+        line: f.line ?? "",
+        title: String(f.title || ""),
+        model, outcome,
+      });
+    }
+  }
+  rows.sort((a, b) => b.ts - a.ts);
+  return rows;
+}
+
+function statsFindingsFiltered() {
+  const q = (_stf.q || "").toLowerCase();
+  const sev = (_stf.sev || "all").toUpperCase();
+  return (_stf.rows || []).filter(r => {
+    if (sev !== "ALL" && r.severity !== sev) return false;
+    if (q && !(r.title + " " + r.file + " " + r.repo).toLowerCase().includes(q)) return false;
+    return true;
+  });
+}
+
+function statsFindingRow(r) {
+  const loc = r.file + (r.line !== "" && r.line != null ? ":" + r.line : "");
+  const href = r.repo && r.pr ? rvHref(r.repo, r.pr) : "";
+  return `<tr>
+    <td class="nowrap faint mono" style="font-size:11px">${r.ts ? esc(fmtClock(r.ts)) : "—"}</td>
+    <td class="mono nowrap" style="font-size:11.5px">${href
+      ? `<a href="${href}" title="${esc(r.repo)}">${esc(r.repo)} <span class="faint">#${esc(r.pr)}</span></a>`
+      : esc(r.repo || "—")}</td>
+    <td>${sevBadge(r.severity)}</td>
+    <td class="mono" style="font-size:11.5px;max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(loc)}">${esc(loc || "—")}</td>
+    <td class="dim" style="max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(r.title)}">${esc(r.title || "—")}</td>
+    <td class="mono dim" style="font-size:11px">${esc(r.model || "—")}</td>
+  </tr>`;
+}
+
+function renderStatsFindings() {
+  const body = $("#stf-body"), meta = $("#stf-meta"), csv = $("#stf-csv");
+  if (!body) return;
+  if (_stf.rows === null) {
+    body.innerHTML = errBox(t("err.findings"));
+    if (meta) meta.textContent = "";
+    if (csv) csv.disabled = true;
+    return;
+  }
+  const rows = statsFindingsFiltered();
+  if (csv) csv.disabled = !rows.length;
+  if (meta) meta.textContent = rows.length > FND_ROW_CAP
+    ? t("stats.fnd_showing", { shown: FND_ROW_CAP, total: rows.length })
+    : t("rv.findings.count", { n: rows.length });
+  if (!rows.length) {
+    body.innerHTML = empty(_stf.rows.length ? t("empty.fnd_filter") : t("empty.all_findings"));
+    return;
+  }
+  body.innerHTML = `<table class="tbl"><thead><tr>
+      <th>${t("th.when")}</th><th>${t("th.repo")}</th><th>${t("th.sev")}</th>
+      <th>${t("th.file")}</th><th>${t("th.title")}</th><th>${t("th.model")}</th>
+    </tr></thead><tbody>${rows.slice(0, FND_ROW_CAP).map(statsFindingRow).join("")}</tbody></table>`;
+}
+
+function bindStatsFindings() {
+  const q = $("#stf-q");
+  if (q) q.oninput = () => { _stf.q = q.value; renderStatsFindings(); };
+  document.querySelectorAll("#stf-sev [data-sev]").forEach(b => b.onclick = () => {
+    _stf.sev = b.dataset.sev;
+    document.querySelectorAll("#stf-sev [data-sev]").forEach(x => {
+      x.classList.toggle("btn-primary", x === b);
+      x.classList.toggle("btn-ghost", x !== b);
+    });
+    renderStatsFindings();
+  });
+  const csv = $("#stf-csv");
+  if (csv) csv.onclick = exportStatsFindingsCsv;
+  loadStatsFindings();
+}
+
+async function loadStatsFindings() {
+  const body = $("#stf-body"); if (!body) return;
+  const runs = await fetchRuns("?limit=2000");
+  _stf.rows = Array.isArray(runs) ? flattenRunFindings(runs) : null;
+  renderStatsFindings();
+}
+
+const csvCell = (v) => {
+  const s = String(v ?? "");
+  return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+};
+
+function exportStatsFindingsCsv() {
+  const rows = statsFindingsFiltered();
+  if (!rows.length) return;
+  const head = ["When", "Repo", "PR", "Severity", "File", "Line", "Title", "Model", "Outcome"];
+  const lines = [head.map(csvCell).join(",")];
+  for (const r of rows) {
+    lines.push([
+      r.ts ? new Date(r.ts * 1000).toISOString() : "",
+      r.repo, r.pr, r.severity, r.file, r.line, r.title, r.model, r.outcome,
+    ].map(csvCell).join(","));
+  }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" }));
+  a.download = "findings.csv";
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
 function renderEvalData(d) {

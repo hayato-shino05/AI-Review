@@ -95,3 +95,69 @@ def test_unknown_command_records_failure(memory_dir, agent_env):
     assert runs[0]["command"] == "zzz_not_a_command"
     assert runs[0]["outcome"] == "failure"
     assert runs[0]["error"] == "unknown_command"
+
+
+# --- run-record enrichment: author / score / triage ---------------------------
+
+
+class _User:
+    login = "octocat"
+
+
+class _FakePR:
+    user = _User()
+
+
+class _FakeProvider:
+    pr = _FakePR()
+
+
+class _TriageFinding:
+    def __init__(self, severity, path, message):
+        self.severity, self.path, self.message = severity, path, message
+
+
+class _TriageResult:
+    enabled = True
+    findings = [_TriageFinding("warning", "a.py", "unused import")]
+
+
+class _RichTool(_Tool):
+    """Tool exposing provider PR metadata, verified findings and triage."""
+
+    git_provider = _FakeProvider()
+    _structured_review_data = {"review": {"key_issues_to_review": [
+        {"issue_header": "[P0] data loss", "issue_content": "drops table",
+         "relevant_file": "a.py", "start_line": 1, "confidence": 1.0},
+        {"issue_header": "[P3] nit", "issue_content": "typo",
+         "relevant_file": "b.py"},
+    ]}}
+    _static_triage_result = _TriageResult()
+
+
+def test_review_run_records_author_score_and_triage(memory_dir, agent_env,
+                                                    monkeypatch):
+    monkeypatch.setitem(pa.command2class, "review", _RichTool)
+    result = asyncio.run(pa.PRAgent().handle_request(PR_URL, "/review"))
+    assert result is True
+    runs = _runs(memory_dir)
+    assert len(runs) == 1
+    run = runs[0]
+    assert run["author"] == "octocat"
+    # P0 @ conf 1.0 -> -1.5; P3 @ default 0.75 -> -0.0875; total 3.4
+    assert run["score"] == 3.4
+    assert run["triage"]["count"] == 1
+    assert run["triage"]["items"] == [
+        {"severity": "warning", "file": "a.py", "title": "unused import"}]
+
+
+def test_failure_run_omits_score(memory_dir, agent_env, monkeypatch):
+    monkeypatch.setitem(pa.command2class, "review", _RichTool)
+    monkeypatch.setattr(_RichTool, "result", False)
+    asyncio.run(pa.PRAgent().handle_request(PR_URL, "/review"))
+    run = _runs(memory_dir)[0]
+    assert run["outcome"] == "failure"
+    assert "score" not in run
+    # author/triage are still recorded on failures — they describe the PR.
+    assert run["author"] == "octocat"
+    assert run["triage"]["count"] == 1

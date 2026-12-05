@@ -381,6 +381,42 @@ def _tool_review_issues(tool) -> list:
     return findings if isinstance(findings, list) else []
 
 
+def _tool_pr_author(tool) -> str:
+    """Best-effort PR author login from the tool's git provider.
+
+    PyGithub exposes ``pr.user.login``; other providers may carry ``author``
+    (a string or an object with ``login``) or a plain ``user`` string. Any
+    shape mismatch yields "" — author is enrichment, never required.
+    """
+    if tool is None:
+        return ""
+    provider = getattr(tool, "git_provider", None)
+    pr = getattr(provider, "pr", None)
+    if pr is None:
+        return ""
+    candidates = []
+    if isinstance(pr, dict):
+        candidates.extend([pr.get("author"), pr.get("user_login")])
+        user = pr.get("user")
+        candidates.append(user.get("login") if isinstance(user, dict) else user)
+    else:
+        for obj in (getattr(pr, "user", None), pr):
+            login = getattr(obj, "login", None)
+            if isinstance(login, str):
+                candidates.append(login)
+            raw = getattr(obj, "author", None)
+            if isinstance(raw, str):
+                candidates.append(raw)
+            elif raw is not None:
+                inner = getattr(raw, "login", None)
+                if isinstance(inner, str):
+                    candidates.append(inner)
+    for candidate in candidates:
+        if isinstance(candidate, str) and candidate.strip():
+            return candidate.strip()[:100]
+    return ""
+
+
 def _record_review_run(action: str, pr_url: str, tool, outcome: str,
                        error: str | None, details) -> None:
     """Append the finished run to the structured store; never raises."""
@@ -389,6 +425,25 @@ def _record_review_run(action: str, pr_url: str, tool, outcome: str,
         issues = _tool_review_issues(tool)
         findings = review_run_store.summarize_findings(issues)
         finding_details = review_run_store.summarize_finding_details(issues)
+        # Merge-readiness score: deterministic, computed only for successful
+        # review-family runs from the same post-verification issue list the
+        # published summary renders. The reviewer caches its score on
+        # ``_merge_readiness_score`` so the comment footer and this record
+        # always agree; other tools fall back to computing it here.
+        score = None
+        if outcome == "success":
+            score = getattr(tool, "_merge_readiness_score", None)
+            if score is None and action in review_run_store.REVIEW_ACTIONS:
+                try:
+                    score = review_run_store.compute_review_score(issues)
+                except Exception:
+                    score = None
+        triage = None
+        try:
+            triage = review_run_store.summarize_static_triage(
+                getattr(tool, "_static_triage_result", None))
+        except Exception:
+            triage = None
         trigger = "auto" if get_settings().get("config.is_auto_command", False) else "command"
         try:
             level = str(get_settings().pr_reviewer.get("review_profile", "balanced") or "balanced")
@@ -416,6 +471,9 @@ def _record_review_run(action: str, pr_url: str, tool, outcome: str,
             duration_s=details.duration_seconds if details is not None else 0.0,
             model=model,
             error=error,
+            score=score,
+            author=_tool_pr_author(tool),
+            triage=triage,
         )
     except Exception as e:
         get_logger().warning(f"Review-run store recording failed: {type(e).__name__}: {e}")

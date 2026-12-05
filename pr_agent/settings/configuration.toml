@@ -243,6 +243,14 @@ ac_traceability_enabled=false
 fix_commit_enabled=false
 extra_instructions = ""
 num_max_findings = 3
+# Repo-level review config: a `.shino-review.json` at the reviewed repo's root
+# (or `.github/shino-review.json`) can tune reviews deterministically — see
+# pr_agent/algo/repo_review_config.py for the schema. `strictness` 1/2/3 maps
+# to per-run overrides of num_max_findings + finding_confidence_threshold
+# (1 = {5, 0.45} lenient; 2 = defaults {3, 0.6}; 3 = {2, 0.75} strict).
+# `/review deep`  -> num_max_findings=6, finding_confidence_threshold=0.5
+# `/review fast`  -> num_max_findings=2, finding_confidence_threshold=0.75
+# Both presets and strictness are request-scoped and restored after the run.
 final_update_message = true
 # review labels
 enable_review_labels_security=true

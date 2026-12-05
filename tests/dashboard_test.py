@@ -501,11 +501,58 @@ def test_analytics_findings_by_file_worst_severity(client):
 
 def test_analytics_new_tables_empty_store(client):
     body = client.get("/api/dashboard/analytics").json()
-    for key in ("per_repo", "per_model", "per_command", "per_outcome",
-                "top_errors", "findings_by_file"):
+    for key in ("per_repo", "per_author", "per_model", "per_command",
+                "per_outcome", "top_errors", "findings_by_file"):
         assert body[key] == [], key
     assert len(body["findings_trend"]) == 14
     assert all(d["count"] == 0 for d in body["findings_trend"])
+
+
+def test_runs_author_and_score_passthrough(client):
+    repo = dashboard._REPO_ROOT
+    _write_runs(repo, [
+        _run_line(pr="1", author="octocat", score=4.2),
+        _run_line(pr="2", author="  ", score="not-a-float"),
+        _run_line(pr="3"),
+    ])
+    body = client.get("/api/dashboard/runs").json()
+    by_pr = {r["pr"]: r for r in body}
+    assert by_pr["1"]["author"] == "octocat"
+    assert by_pr["1"]["score"] == 4.2
+    assert by_pr["2"]["author"] == "  "  # raw passthrough; analytics strips
+    assert by_pr["2"]["score"] is None
+    assert by_pr["3"]["author"] is None and by_pr["3"]["score"] is None
+
+
+def test_analytics_per_author_aggregation(client):
+    repo = dashboard._REPO_ROOT
+    today = time.strftime("%Y-%m-%d", time.gmtime())
+    _write_runs(repo, [
+        _run_line(pr="1", author="octocat", outcome="success",
+                  p0_count=1, p1_count=2, p2_count=0, p3_count=1,
+                  ts=f"{today}T01:00:00Z"),
+        _run_line(pr="2", author="octocat", outcome="failure",
+                  p1_count=1, p2_count=1, p3_count=0,
+                  ts=f"{today}T05:00:00Z"),
+        _run_line(pr="3", author="hubot", outcome="success",
+                  p1_count=0, p2_count=3, p3_count=0,
+                  ts=f"{today}T02:00:00Z"),
+        _run_line(pr="4", author="", outcome="success"),   # skipped
+        _run_line(pr="5", outcome="success"),              # skipped: absent
+    ])
+    body = client.get("/api/dashboard/analytics").json()
+    per_author = {a["author"]: a for a in body["per_author"]}
+    assert set(per_author) == {"octocat", "hubot"}
+    octo = per_author["octocat"]
+    assert octo["reviews"] == 2 and octo["successes"] == 1
+    assert octo["findings_total"] == 6
+    assert (octo["p0"], octo["p1"], octo["p2"], octo["p3"]) == (1, 3, 1, 1)
+    assert octo["last_seen"] == f"{today}T05:00:00Z"
+    hubot = per_author["hubot"]
+    assert hubot["reviews"] == 1 and hubot["successes"] == 1
+    assert hubot["findings_total"] == 3
+    # sorted by reviews desc
+    assert [a["author"] for a in body["per_author"]] == ["octocat", "hubot"]
 
 
 def test_analytics_findings_trend_and_outcome_command(client):
@@ -886,6 +933,37 @@ def test_pr_detail_newest_success_with_findings_wins(client, monkeypatch):
     body = client.get("/api/dashboard/pr",
                       params={"repo": "acme/widgets", "pr": "7"}).json()
     assert [f["title"] for f in body["findings"]] == ["with-findings"]
+
+
+def test_pr_detail_score_from_latest_success(client, monkeypatch):
+    repo = dashboard._REPO_ROOT
+    _write_runs(repo, [
+        _run_line(pr="11", repo="acme/widgets", outcome="failure",
+                  score=1.0),
+        _run_line(pr="11", repo="acme/widgets", outcome="success",
+                  score=2.2, findings=[{"title": "older"}]),
+        # newest success: empty findings, higher score
+        _run_line(pr="11", repo="acme/widgets", outcome="success",
+                  score=4.4, findings=[]),
+    ])
+    _stub_github(monkeypatch, pull=_FakePull([]))
+    body = client.get("/api/dashboard/pr",
+                      params={"repo": "acme/widgets", "pr": "11"}).json()
+    # score comes from the NEWEST success run regardless of findings.
+    assert body["score"] == 4.4
+    # findings still prefer the newest success that actually has findings.
+    assert [f["title"] for f in body["findings"]] == ["older"]
+
+
+def test_pr_detail_score_none_without_success(client, monkeypatch):
+    _write_runs(dashboard._REPO_ROOT, [
+        _run_line(pr="12", repo="acme/widgets", outcome="failure",
+                  score=1.5),
+    ])
+    _stub_github(monkeypatch, pull=_FakePull([]))
+    body = client.get("/api/dashboard/pr",
+                      params={"repo": "acme/widgets", "pr": "12"}).json()
+    assert body["score"] is None
 
 
 def test_pr_detail_fail_soft_on_github_error(client, monkeypatch):

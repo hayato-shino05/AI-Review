@@ -22,7 +22,7 @@ from starlette_context.middleware import RawContextMiddleware
 
 from pr_agent.agent.pr_agent import PRAgent, prepare_command
 from pr_agent.agent.request_policy import RequestOutcome
-from pr_agent.algo import pr_processing, review_run_store
+from pr_agent.algo import pr_processing, repo_review_config, review_run_store
 from pr_agent.algo.run_details import command_failed, init_run_details
 from pr_agent.algo.setting_utils import normalize_setting_list
 from pr_agent.config_loader import get_settings, global_settings
@@ -445,12 +445,24 @@ async def handle_comments_on_pr(body: dict[str, Any],
     with get_logger().contextualize(**log_context):
         if get_identity_provider().verify_eligibility("github", sender_id, api_url) is not Eligibility.NOT_ELIGIBLE:
             get_logger().info(f"Processing comment on PR {api_url=}, comment_body={comment_body}")
+            # /review deep|fast presets become --pr_reviewer.* args; repo
+            # strictness applies per-run. Manual commands always run — repo
+            # prFilters/autoReview gate auto triggers only.
+            request_arg = _expand_review_preset(comment_body)
+            is_review_cmd = _command_action(comment_body) in _REVIEW_PUBLISH_ACTIONS
+            repo_cfg = _load_repo_review_config(api_url) if is_review_cmd else {}
+            override_previous = (_apply_repo_review_overrides(
+                repo_review_config.strictness_to_overrides(repo_cfg))
+                if is_review_cmd else {})
             async with _review_execution_slot(api_url):
-                succeeded = await agent.handle_request(
-                    api_url, comment_body,
-                    notify=lambda: provider.add_eyes_reaction(comment_id, disable_eyes=disable_eyes),
-                    # Preserve compatibility mode while exposing failures to outcome reactions.
-                    propagate_tool_errors=True)
+                try:
+                    succeeded = await agent.handle_request(
+                        api_url, request_arg,
+                        notify=lambda: provider.add_eyes_reaction(comment_id, disable_eyes=disable_eyes),
+                        # Preserve compatibility mode while exposing failures to outcome reactions.
+                        propagate_tool_errors=True)
+                finally:
+                    _restore_repo_review_overrides(override_previous)
             # Optional, and disabled by default: tell the author how the command ended without
             # adding another comment to the thread.
             if succeeded is RequestOutcome.SKIPPED:
@@ -827,6 +839,99 @@ def _command_action(command) -> str:
     return str(tokens[0]).lstrip("/").lower()
 
 
+_REVIEW_PRESET_RE = re.compile(r"^(\s*\S+)\s+(deep|fast)\b(.*)$", re.IGNORECASE | re.DOTALL)
+
+
+def _expand_review_preset(command):
+    """Rewrite ``/review deep`` / ``/review fast`` into settings-override args.
+
+    The preset word is replaced by ``--pr_reviewer.<key>=<value>`` arguments
+    so the overrides flow through the normal CliArgs validation and land on
+    the request-scoped settings object — they cannot leak into later
+    commands. Returns the command unchanged for non-review actions or when
+    the second token is not a known preset. The remainder of the command
+    (``m3``) is preserved verbatim, including quoting.
+    """
+    if not isinstance(command, str):
+        return command
+    match = _REVIEW_PRESET_RE.match(command)
+    if not match:
+        return command
+    action_token, preset, rest = match.groups()
+    if action_token.lstrip("/").lower() not in _REVIEW_PUBLISH_ACTIONS:
+        return command
+    preset_args = repo_review_config.preset_to_args(preset)
+    if not preset_args:
+        return command
+    return f"{action_token} {' '.join(preset_args)}{rest}"
+
+
+def _pr_meta_from_body(body: dict[str, Any]) -> dict[str, Any]:
+    """Extract the fields ``should_review_pr`` needs from a webhook body."""
+    pull_request = body.get("pull_request") or {}
+    user = pull_request.get("user") or {}
+    head = pull_request.get("head") or {}
+    base = pull_request.get("base") or {}
+    labels = [
+        label.get("name")
+        for label in (pull_request.get("labels") or [])
+        if isinstance(label, dict) and label.get("name")
+    ]
+    return {
+        "labels": labels,
+        "author": user.get("login") or "",
+        "head_branch": head.get("ref") or "",
+        "base_branch": base.get("ref") or "",
+        "draft": bool(pull_request.get("draft")),
+        "event": body.get("action") or "",
+    }
+
+
+def _load_repo_review_config(api_url: str, body: dict[str, Any] | None = None) -> dict:
+    """Load ``.shino-review.json`` for the event's repo; ``{}`` on any failure."""
+    try:
+        repo = ""
+        if body:
+            repo = (body.get("repository") or {}).get("full_name") or ""
+        if not repo:
+            repo = _repo_pr_from_api_url(api_url)[0]
+        return repo_review_config.load_repo_review_config(repo, api_url)
+    except Exception as e:
+        get_logger().warning(
+            f"Repo review config load failed for {api_url=}: {type(e).__name__}: {e}")
+        return {}
+
+
+def _apply_repo_review_overrides(overrides: dict) -> dict:
+    """Set ``pr_reviewer.*`` overrides on the request-scoped settings.
+
+    Returns ``{setting_key: previous_value}`` for restoration; the webhook
+    request's settings are already a per-request copy, but restoring keeps
+    coalesced reruns and in-process callers honest.
+    """
+    previous = {}
+    settings = get_settings()
+    for key, value in (overrides or {}).items():
+        setting_key = f"pr_reviewer.{key}"
+        try:
+            previous[setting_key] = settings.get(setting_key)
+            settings.set(setting_key, value)
+        except Exception as e:
+            get_logger().warning(
+                f"Failed to apply repo review override {setting_key}={value}: {e}")
+    return previous
+
+
+def _restore_repo_review_overrides(previous: dict) -> None:
+    settings = get_settings()
+    for setting_key, value in (previous or {}).items():
+        try:
+            settings.set(setting_key, value)
+        except Exception as e:
+            get_logger().warning(
+                f"Failed to restore repo review override {setting_key}: {e}")
+
+
 def _is_review_publish_command(command) -> bool:
     return _command_action(command) in _REVIEW_PUBLISH_ACTIONS
 
@@ -982,14 +1087,25 @@ def _check_pull_request_event(action: str, body: dict, log_context: dict) -> tup
 
 async def _perform_auto_commands_github(commands_conf: str, agent: PRAgent, body: dict, api_url: str,
                                         log_context: dict):
-    feedback_on_draft = get_settings().github_app.feedback_on_draft_pr
-    if commands_conf == "pr_commands" and body.get("action") == "ready_for_review" and feedback_on_draft:
+    # Repo-level .shino-review.json (Greptile-style): loaded once per event.
+    # reviewDrafts overrides feedback_on_draft_pr when present; prFilters /
+    # autoReview gate AUTO-triggered commands only — manual /review always runs.
+    repo_cfg = _load_repo_review_config(api_url, body)
+    review_drafts = (repo_cfg.get("reviewDrafts")
+                     if repo_cfg.get("reviewDrafts") is not None
+                     else get_settings().github_app.feedback_on_draft_pr)
+    if commands_conf == "pr_commands" and body.get("action") == "ready_for_review" and review_drafts:
         get_logger().info(f"Skipping draft-ready commands because draft feedback is enabled: {api_url}")
         return
     is_draft = body.get("pull_request", {}).get("draft", True)
-    if is_draft and not feedback_on_draft:
+    if is_draft and not review_drafts:
         get_logger().info(f"Skipping draft PR {api_url=}")
         return
+    if repo_cfg:
+        allowed, reason = repo_review_config.should_review_pr(repo_cfg, _pr_meta_from_body(body))
+        if not allowed:
+            get_logger().info(f"Repo review config skipping auto commands for {api_url=}: {reason}")
+            return
     if commands_conf in ("pr_commands", "review_commands") and get_settings().config.disable_auto_feedback:
         # auto commands for PR/review, and auto feedback is disabled
         get_logger().info(f"Auto feedback is disabled, skipping auto commands for PR {api_url=}")
@@ -1009,6 +1125,10 @@ async def _perform_auto_commands_github(commands_conf: str, agent: PRAgent, body
     # into a later manual command handled by this process.
     previous_is_auto_command = get_settings().get("config.is_auto_command", False)
     get_settings().set("config.is_auto_command", True)
+    # strictness (1-3) maps to pr_reviewer overrides for this run only; the
+    # request-scoped settings are restored in `finally` below.
+    override_previous = _apply_repo_review_overrides(
+        repo_review_config.strictness_to_overrides(repo_cfg))
     provider = _check_run_provider(api_url)
     try:
         command_provider = get_git_provider_with_context(pr_url=api_url)
@@ -1030,7 +1150,7 @@ async def _perform_auto_commands_github(commands_conf: str, agent: PRAgent, body
                 reset_diff_cache = getattr(command_provider, "reset_diff_cache_for_command", None)
                 if callable(reset_diff_cache):
                     reset_diff_cache()
-                new_command = prepare_command(command)
+                new_command = prepare_command(_expand_review_preset(command))
                 get_logger().info(f"{commands_conf}. Performing auto command '{new_command}', for {api_url=}")
                 def notify_start(new_command=new_command):
                     nonlocal check_run
@@ -1075,6 +1195,7 @@ async def _perform_auto_commands_github(commands_conf: str, agent: PRAgent, body
             _publish_auto_command_failure(command_provider, unreported_failures, api_url=api_url)
         return succeeded
     finally:
+        _restore_repo_review_overrides(override_previous)
         get_settings().set("config.is_auto_command", previous_is_auto_command)
 
 

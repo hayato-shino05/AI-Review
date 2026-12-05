@@ -1,0 +1,471 @@
+"""Greptile-style repo-level review configuration (``.shino-review.json``).
+
+Repos may drop a plain-JSON config at the repository root (or under
+``.github/``) to tune PR-Agent deterministically — no LLM cost:
+
+    {
+      "ignorePatterns": ["docs/**", "*.snap"],
+      "strictness": 1 | 2 | 3,
+      "commentTypes": ["logic", "security", "performance", "style"],
+      "autoReview": ["open", "push", "rebase"],
+      "reviewDrafts": true,
+      "prFilters": {
+        "labels": [], "excludeLabels": [],
+        "authors": [], "excludeAuthors": [],
+        "branches": [], "excludeBranches": []
+      },
+      "statusCheck": true
+    }
+
+Every field is optional; an absent or unreadable file yields ``{}`` and the
+feature degrades silently. The service usually has no local clone of the
+reviewed repo, so the file is fetched through the git provider's
+``get_repo_file_content`` API (same mechanism repo-context files use); a
+local checkout — provider ``repo_path``/``repo_root``/``local_repo_path``
+attributes or ``SHINO_REVIEW_CONFIG_ROOT`` — is preferred when present
+because it is mtime-keyed instead of TTL-keyed.
+
+``commentTypes`` is parsed for forward compatibility but currently has no
+effect: the review prompt has no per-type sections and there is no existing
+severity/type filter knob in ``configuration.toml`` to map it onto, so
+silently dropping finding classes would be dishonest. ``statusCheck`` is
+likewise parsed but unused (reserved for status-check publishing).
+"""
+
+from __future__ import annotations
+
+import fnmatch
+import json
+import os
+import time
+from pathlib import Path
+from typing import Any
+
+from pr_agent.log import get_logger
+
+CONFIG_FILE_CANDIDATES = (".shino-review.json", ".github/shino-review.json")
+
+# Remote (provider-API) fetches cannot be keyed on mtime, so they refresh on
+# a short TTL instead. Local files re-stat on every call and are free.
+_REMOTE_CACHE_TTL_SECONDS = 300.0
+# Hard cap on entries so a busy multi-repo server cannot grow the cache
+# without bound; oldest entries are evicted first.
+_CACHE_MAX_ENTRIES = 256
+
+# Local-checkout discovery mirrors repo_knowledge._local_repo_root.
+_ENV_ROOT = "SHINO_REVIEW_CONFIG_ROOT"
+
+_COMMENT_TYPES = frozenset({"logic", "security", "performance", "style"})
+_AUTO_REVIEW_EVENTS = frozenset({"open", "push", "rebase"})
+_PR_FILTER_LISTS = (
+    "labels", "excludeLabels", "authors", "excludeAuthors",
+    "branches", "excludeBranches",
+)
+
+_cache: dict[str, dict[str, Any]] = {}
+
+
+def clear_cache() -> None:
+    """Drop all cached configs (tests and explicit invalidation)."""
+    _cache.clear()
+
+
+def _repo_slug_from_provider(provider: Any) -> str:
+    for attr in ("repo_slug", "repo_full_name", "repo"):
+        value = getattr(provider, attr, None)
+        if isinstance(value, str) and "/" in value:
+            return value.strip().strip("/")
+    pr_url = ""
+    try:
+        pr_url = provider.get_pr_url() or ""
+    except Exception:
+        pass
+    if not pr_url:
+        pr_url = getattr(getattr(provider, "pr", None), "url", "") or ""
+    if not pr_url:
+        return ""
+    try:
+        from pr_agent.servers.review_upgrade import repo_slug_from_url
+
+        return repo_slug_from_url(pr_url)
+    except Exception:
+        return ""
+
+
+def _resolve_provider(source: Any) -> Any:
+    """Accept a provider instance, a PR/api URL string, or None."""
+    if source is None or isinstance(source, str):
+        if source is None:
+            return None
+        if source.strip():
+            try:
+                from pr_agent.git_providers import get_git_provider_with_context
+
+                return get_git_provider_with_context(pr_url=source)
+            except Exception as e:
+                get_logger().debug(
+                    f"repo_review_config: no provider for {source!r}: {type(e).__name__}")
+        return None
+    # Anything else is treated as a provider-like object; file access is
+    # duck-typed and every failure path degrades to "no config".
+    return source
+
+
+def _local_repo_root(provider: Any) -> Path | None:
+    override = os.environ.get(_ENV_ROOT, "").strip()
+    candidates = []
+    if override:
+        candidates.append(Path(override).expanduser())
+    if provider is not None:
+        for attr in ("repo_path", "repo_root", "local_repo_path"):
+            value = getattr(provider, attr, None)
+            if value:
+                candidates.append(Path(value))
+    for candidate in candidates:
+        try:
+            if candidate.is_dir():
+                return candidate.resolve()
+        except OSError:
+            continue
+    return None
+
+
+def _file_signature(path: Path) -> tuple[int, int] | None:
+    try:
+        stat = path.stat()
+        return (stat.st_size, stat.st_mtime_ns)
+    except OSError:
+        return None
+
+
+def _read_local_config(root: Path) -> tuple[str, str] | None:
+    """Return ``(candidate_path, raw_text)`` for the first local config found."""
+    for candidate in CONFIG_FILE_CANDIDATES:
+        path = root / candidate
+        try:
+            if not path.is_file() or path.stat().st_size > 1_000_000:
+                continue
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        return candidate, text
+    return None
+
+
+def _fetch_remote_config(provider: Any) -> tuple[str, str] | None:
+    """Return ``(candidate_path, raw_text)`` via the provider file API."""
+    fetch = getattr(provider, "get_repo_file_content", None)
+    if not callable(fetch):
+        return None
+    # Only providers that actually override the base no-op are useful; the
+    # base implementation returns "" for every path, which would mask the
+    # second candidate path.
+    from pr_agent.git_providers.git_provider import GitProvider
+
+    if getattr(type(provider), "get_repo_file_content", None) is GitProvider.get_repo_file_content:
+        return None
+    for candidate in CONFIG_FILE_CANDIDATES:
+        try:
+            content = fetch(candidate)
+        except Exception as e:
+            get_logger().debug(
+                f"repo_review_config: fetch failed for {candidate}: {type(e).__name__}")
+            content = ""
+        if isinstance(content, str) and content.strip():
+            return candidate, content
+    return None
+
+
+def _parse_config(raw: str, source_desc: str) -> dict:
+    try:
+        data = json.loads(raw)
+    except (json.JSONDecodeError, ValueError) as e:
+        get_logger().warning(
+            f"repo_review_config: invalid JSON in {source_desc}: {e}; ignoring")
+        return {}
+    if not isinstance(data, dict):
+        get_logger().warning(
+            f"repo_review_config: {source_desc} is not a JSON object; ignoring")
+        return {}
+    return _sanitize(data)
+
+
+def _str_list(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [str(item) for item in value if isinstance(item, str) and item.strip()]
+
+
+def _sanitize(data: dict) -> dict:
+    """Keep only known keys with sane types; drop the rest silently."""
+    cfg: dict[str, Any] = {}
+
+    ignore = _str_list(data.get("ignorePatterns"))
+    if ignore:
+        cfg["ignorePatterns"] = ignore
+
+    strictness = data.get("strictness")
+    if isinstance(strictness, bool):
+        pass  # bool is an int subclass; reject it explicitly
+    elif isinstance(strictness, int) and strictness in (1, 2, 3):
+        cfg["strictness"] = strictness
+    elif strictness is not None:
+        get_logger().warning(
+            f"repo_review_config: strictness must be 1, 2 or 3, got {strictness!r}; ignored")
+
+    comment_types = _str_list(data.get("commentTypes"))
+    if comment_types:
+        cfg["commentTypes"] = [t for t in comment_types if t in _COMMENT_TYPES]
+
+    auto_review = _str_list(data.get("autoReview"))
+    if auto_review:
+        cfg["autoReview"] = [e for e in auto_review if e in _AUTO_REVIEW_EVENTS]
+
+    if isinstance(data.get("reviewDrafts"), bool):
+        cfg["reviewDrafts"] = data["reviewDrafts"]
+
+    filters = data.get("prFilters")
+    if isinstance(filters, dict):
+        cfg["prFilters"] = {
+            key: _str_list(filters.get(key)) for key in _PR_FILTER_LISTS
+        }
+
+    if isinstance(data.get("statusCheck"), bool):
+        cfg["statusCheck"] = data["statusCheck"]
+
+    return cfg
+
+
+def _cache_get(key: str) -> dict | None:
+    entry = _cache.get(key)
+    if entry is None:
+        return None
+    if entry["kind"] == "local":
+        # Re-stat cheaply; a changed file busts the entry.
+        sig = _file_signature(Path(entry["path"]))
+        if sig != entry["sig"]:
+            return None
+    elif time.monotonic() - entry["fetched_at"] > _REMOTE_CACHE_TTL_SECONDS:
+        return None
+    return entry["cfg"]
+
+
+def _cache_put(key: str, entry: dict) -> None:
+    if len(_cache) >= _CACHE_MAX_ENTRIES:
+        oldest = min(_cache, key=lambda k: _cache[k]["fetched_at"])
+        _cache.pop(oldest, None)
+    _cache[key] = entry
+
+
+def load_repo_review_config(repo: str = "", source: Any = None) -> dict:
+    """Load and cache the repo's ``.shino-review.json``; ``{}`` when absent.
+
+    ``repo`` is the ``owner/name`` slug used for the cache key (derived from
+    ``source`` when empty). ``source`` is a git provider instance or a PR/api
+    URL string; local checkout roots on the provider win over the file API.
+    """
+    provider = _resolve_provider(source)
+    if not repo and provider is not None:
+        repo = _repo_slug_from_provider(provider)
+    if not repo:
+        return {}
+    repo = repo.strip().strip("/")
+
+    root = _local_repo_root(provider)
+    if root is not None:
+        found = _read_local_config(root)
+        if found is not None:
+            rel_path, raw = found
+            key = f"{repo}|local|{rel_path}"
+            cached = _cache_get(key)
+            if cached is not None:
+                return cached
+            cfg = _parse_config(raw, f"{root / rel_path}")
+            sig = _file_signature(root / rel_path)
+            _cache_put(key, {
+                "kind": "local", "path": str(root / rel_path),
+                "sig": sig, "cfg": cfg, "fetched_at": time.monotonic(),
+            })
+            return cfg
+        # A local checkout without the file means the repo has no config;
+        # do not fall through to the API (the checkout is authoritative).
+        return {}
+
+    if provider is None:
+        return {}
+
+    absent_key = f"{repo}|api|absent"
+    if _cache_get(absent_key) is not None:
+        return {}
+    for candidate in CONFIG_FILE_CANDIDATES:
+        key = f"{repo}|api|{candidate}"
+        cached = _cache_get(key)
+        if cached is not None:
+            return cached
+
+    found = _fetch_remote_config(provider)
+    if found is None:
+        # Cache the negative result too — a repo without the file would
+        # otherwise cost one API call per review event.
+        if _cache_get(absent_key) is None:
+            _cache_put(absent_key, {
+                "kind": "remote", "cfg": {},
+                "fetched_at": time.monotonic(),
+            })
+        return {}
+    rel_path, raw = found
+    key = f"{repo}|api|{rel_path}"
+    cfg = _parse_config(raw, f"{repo}:{rel_path}")
+    _cache_put(key, {
+        "kind": "remote", "cfg": cfg, "fetched_at": time.monotonic(),
+    })
+    return cfg
+
+
+def _match_any(filename: str, patterns: list[str]) -> bool:
+    name = filename.replace("\\", "/").lstrip("/")
+    base = name.rsplit("/", 1)[-1]
+    for pattern in patterns:
+        pat = pattern.replace("\\", "/").lstrip("/")
+        if not pat:
+            continue
+        if fnmatch.fnmatchcase(name, pat) or fnmatch.fnmatchcase(base, pat):
+            return True
+        # fnmatch '*' already crosses '/', so "docs/**" matches nested paths
+        # while "*.snap" also matches on the basename anywhere in the tree.
+    return False
+
+
+def is_ignored_path(cfg: dict, filename: str) -> bool:
+    """True when ``filename`` matches any ``ignorePatterns`` glob.
+
+    Matching is fnmatch-style against the repo-relative path AND the bare
+    basename, so ``*.snap`` ignores the file anywhere while ``docs/**`` is
+    anchored at the repo root.
+    """
+    if not cfg or not filename:
+        return False
+    patterns = cfg.get("ignorePatterns") or []
+    return _match_any(str(filename), patterns)
+
+
+def _norm(value: Any) -> str:
+    return str(value or "").strip().lower()
+
+
+def webhook_action_to_review_event(action: Any) -> str:
+    """Map a GitHub PR webhook action to an ``autoReview`` event name.
+
+    ``opened``/``reopened``/``ready_for_review`` -> ``open``;
+    ``synchronize`` -> ``push``. Anything else (``edited``, unknown actions)
+    returns ``""`` and callers must not filter on ``autoReview`` — only what
+    is determinable is enforced.
+    """
+    a = _norm(action)
+    if a in ("opened", "reopened", "ready_for_review"):
+        return "open"
+    if a == "synchronize":
+        return "push"
+    return ""
+
+
+def should_review_pr(cfg: dict, pr_meta: dict) -> tuple[bool, str]:
+    """Decide whether an AUTO-triggered review should run for this PR.
+
+    ``pr_meta`` keys (all optional): ``labels``, ``author``, ``head_branch``,
+    ``base_branch``, ``draft``, ``event`` (an ``autoReview`` event name or a
+    raw webhook action, normalized via :func:`webhook_action_to_review_event`).
+    Returns ``(allowed, reason)``; ``reason`` is "" when allowed.
+    """
+    if not cfg:
+        return True, ""
+
+    filters = cfg.get("prFilters") or {}
+    labels = {_norm(v) for v in _as_list(pr_meta.get("labels"))}
+    include_labels = {_norm(v) for v in filters.get("labels", [])}
+    if include_labels and not (labels & include_labels):
+        return False, "prFilters.labels: PR lacks a required label"
+    exclude_labels = {_norm(v) for v in filters.get("excludeLabels", [])}
+    if exclude_labels and (labels & exclude_labels):
+        return False, "prFilters.excludeLabels: PR has an excluded label"
+
+    author = _norm(pr_meta.get("author"))
+    if author:
+        authors = {_norm(v) for v in filters.get("authors", [])}
+        if authors and author not in authors:
+            return False, "prFilters.authors: author not in allowlist"
+        if author in {_norm(v) for v in filters.get("excludeAuthors", [])}:
+            return False, "prFilters.excludeAuthors: author excluded"
+    # No author in pr_meta: author filters cannot be evaluated, fail open.
+
+    head = _norm(pr_meta.get("head_branch"))
+    base = _norm(pr_meta.get("base_branch"))
+    # Branch filters are fnmatch globs so "release/*" works; labels and
+    # authors stay exact (case-insensitive) matches.
+    def _branch_match(patterns: list[str], branch: str) -> bool:
+        return bool(branch) and any(
+            fnmatch.fnmatchcase(branch, _norm(p)) for p in patterns)
+
+    branches = filters.get("branches", [])
+    exclude_branches = filters.get("excludeBranches", [])
+    if branches and not (_branch_match(branches, head) or _branch_match(branches, base)):
+        return False, "prFilters.branches: neither head nor base branch matches"
+    if _branch_match(exclude_branches, head) or _branch_match(exclude_branches, base):
+        return False, "prFilters.excludeBranches: branch excluded"
+
+    if pr_meta.get("draft") and cfg.get("reviewDrafts") is False:
+        return False, "reviewDrafts=false: draft PR"
+
+    auto_review = cfg.get("autoReview") or []
+    if auto_review:
+        event = pr_meta.get("event", "")
+        # Only determinable mappings filter; raw event names that are not
+        # webhook actions (e.g. "open"/"push" passed directly) still match.
+        mapped = webhook_action_to_review_event(event)
+        if not mapped and _norm(event) in _AUTO_REVIEW_EVENTS:
+            mapped = _norm(event)
+        if mapped and mapped not in {_norm(e) for e in auto_review}:
+            return False, f"autoReview: event {mapped!r} not enabled"
+
+    return True, ""
+
+
+def _as_list(value: Any) -> list:
+    if isinstance(value, (list, tuple, set)):
+        return list(value)
+    return []
+
+
+def strictness_to_overrides(cfg: dict) -> dict:
+    """Map ``strictness`` to ``pr_reviewer`` setting overrides.
+
+    Returns ``{}`` for strictness 2 / absent (defaults). The caller applies
+    the keys (they are ``pr_reviewer`` section field names).
+    """
+    level = (cfg or {}).get("strictness")
+    if level == 1:
+        return {"num_max_findings": 5, "finding_confidence_threshold": 0.45}
+    if level == 3:
+        return {"num_max_findings": 2, "finding_confidence_threshold": 0.75}
+    return {}
+
+
+# Review effort presets for ``/review deep`` and ``/review fast``. These are
+# translated into ``--pr_reviewer.<key>=<value>`` command arguments so they
+# flow through the normal settings-override path (CliArgs validation +
+# request-scoped settings) and never leak into other requests.
+#
+#   deep: surface more findings — raise the cap and lower the confidence bar.
+#   fast: quick pass — fewer findings, higher confidence bar.
+REVIEW_PRESETS: dict[str, dict] = {
+    "deep": {"num_max_findings": 6, "finding_confidence_threshold": 0.5},
+    "fast": {"num_max_findings": 2, "finding_confidence_threshold": 0.75},
+}
+
+
+def preset_to_args(preset: str) -> list[str]:
+    """Render a preset name as ``--pr_reviewer.<key>=<value>`` arg strings."""
+    overrides = REVIEW_PRESETS.get((preset or "").strip().lower())
+    if not overrides:
+        return []
+    return [f"--pr_reviewer.{key}={value}" for key, value in overrides.items()]

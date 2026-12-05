@@ -429,7 +429,7 @@ _RUNS_REL_PATH = Path("repo_memory") / "review_runs.jsonl"
 _RUNS_TAIL_LINES = 500
 _RUNS_TAIL_BYTES = 512 * 1024
 _RUN_TEXT_FIELDS = ("ts", "repo", "pr", "level", "trigger", "command",
-                    "outcome", "model", "error", "head_sha")
+                    "outcome", "model", "error", "head_sha", "author")
 _RUN_COUNT_FIELDS = ("findings_count", "p0_count", "p1_count", "p2_count",
                      "p3_count")
 _FINDING_KEYS = ("severity", "file", "line", "title", "finding_id",
@@ -520,12 +520,45 @@ def _sanitize_findings(v) -> list:
     return out
 
 
+_TRIAGE_ITEM_KEYS = ("severity", "file", "title")
+_TRIAGE_MAX_ITEMS = 10
+_TRIAGE_FIELD_MAX = 300
+
+
+def _sanitize_triage(v) -> dict | None:
+    """Whitelist the compact triage payload stored on run records."""
+    if not isinstance(v, dict):
+        return None
+    items = v.get("items")
+    if not isinstance(items, list):
+        return None
+    out_items = []
+    for item in items[:_TRIAGE_MAX_ITEMS]:
+        if not isinstance(item, dict):
+            continue
+        it = {}
+        for k in _TRIAGE_ITEM_KEYS:
+            val = item.get(k)
+            if val is None or isinstance(val, bool):
+                continue
+            if not isinstance(val, (str, int, float)):
+                continue
+            it[k] = str(val)[:_TRIAGE_FIELD_MAX]
+        if it:
+            out_items.append(it)
+    count = _coerce_int(v.get("count"))
+    return {"count": count if count is not None else len(out_items),
+            "items": out_items}
+
+
 def _normalize_run(d: dict) -> dict:
     rec = {k: d.get(k) for k in _RUN_TEXT_FIELDS}
     for k in _RUN_COUNT_FIELDS:
         rec[k] = _coerce_int(d.get(k))
     rec["duration_s"] = _coerce_float(d.get("duration_s"))
+    rec["score"] = _coerce_float(d.get("score"))
     rec["findings"] = _sanitize_findings(d.get("findings"))
+    rec["triage"] = _sanitize_triage(d.get("triage"))
     # Keep the documented field order stable for consumers.
     return {
         "ts": rec["ts"], "repo": rec["repo"], "pr": rec["pr"],
@@ -536,7 +569,8 @@ def _normalize_run(d: dict) -> dict:
         "p3_count": rec["p3_count"],
         "duration_s": rec["duration_s"], "model": rec["model"],
         "error": rec["error"], "head_sha": rec["head_sha"],
-        "findings": rec["findings"],
+        "author": rec["author"], "score": rec["score"],
+        "findings": rec["findings"], "triage": rec["triage"],
     }
 
 
@@ -685,15 +719,21 @@ def _fetch_pr_detail(repo: str, pr_number: int):
     return meta, files
 
 
-def _latest_pr_findings(repo: str, pr: str) -> list:
-    """Findings from the newest successful run for repo+pr (newest first)."""
+def _latest_pr_success_runs(repo: str, pr: str) -> list:
+    """Successful run records for repo+pr, newest first."""
     want_repo = repo.lower()
     matched = [
         r for r in _read_review_runs()
         if str(r.get("repo") or "").lower() == want_repo
         and str(r.get("pr") or "") == pr
+        and _run_is_success(r)
     ]
-    successes = [r for r in matched if _run_is_success(r)]
+    return matched
+
+
+def _latest_pr_findings(repo: str, pr: str) -> list:
+    """Findings from the newest successful run for repo+pr (newest first)."""
+    successes = _latest_pr_success_runs(repo, pr)
     for r in successes:
         findings = r.get("findings")
         if isinstance(findings, list) and findings:
@@ -702,6 +742,15 @@ def _latest_pr_findings(repo: str, pr: str) -> list:
         findings = successes[0].get("findings")
         return findings if isinstance(findings, list) else []
     return []
+
+
+def _latest_pr_score(repo: str, pr: str):
+    """Merge-readiness score of the newest successful run, or None."""
+    successes = _latest_pr_success_runs(repo, pr)
+    if not successes:
+        return None
+    score = successes[0].get("score")
+    return score if isinstance(score, (int, float)) and not isinstance(score, bool) else None
 
 
 @router.get("/api/dashboard/pr")
@@ -726,6 +775,7 @@ async def pr_detail(repo: str = "", pr: str = ""):
         "meta": meta,
         "files": files,
         "findings": findings,
+        "score": _latest_pr_score(repo, pr),
         "error": error,
         "time": time.time(),
     })
@@ -855,6 +905,43 @@ async def analytics():
     per_repo.sort(key=lambda a: (-a["reviews"], a["repo"]))
     per_repo = per_repo[:20]
 
+    # Per-PR-author rollup. Runs recorded before the author field existed
+    # (or from providers that don't expose a login) are skipped.
+    per_author_map: dict[str, dict] = {}
+    for r in runs:
+        author = str(r.get("author") or "").strip()
+        if not author:
+            continue
+        agg = per_author_map.get(author)
+        if agg is None:
+            agg = {"author": author, "reviews": 0, "successes": 0,
+                   "findings_total": 0,
+                   "p0": 0, "p1": 0, "p2": 0, "p3": 0,
+                   "last_seen": None}
+            per_author_map[author] = agg
+        agg["reviews"] += 1
+        if _run_is_success(r):
+            agg["successes"] += 1
+        for i, k in enumerate(_SEVERITY_COUNT_KEYS):
+            v = r.get(k)
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                agg[f"p{i}"] += int(v)
+                agg["findings_total"] += int(v)
+        ts = r.get("ts")
+        if isinstance(ts, str) and ts and (
+                agg["last_seen"] is None or ts > agg["last_seen"]):
+            agg["last_seen"] = ts
+    per_author = [{
+        "author": a["author"],
+        "reviews": a["reviews"],
+        "successes": a["successes"],
+        "findings_total": a["findings_total"],
+        "p0": a["p0"], "p1": a["p1"], "p2": a["p2"], "p3": a["p3"],
+        "last_seen": a["last_seen"],
+    } for a in per_author_map.values()]
+    per_author.sort(key=lambda a: (-a["reviews"], a["author"]))
+    per_author = per_author[:20]
+
     per_model_map: dict[str, dict] = {}
     for r in runs:
         model = str(r.get("model") or "").strip()
@@ -944,6 +1031,7 @@ async def analytics():
                       for k, v in repo_counts.most_common(10)],
         "model_usage": dict(model_counts.most_common()),
         "per_repo": per_repo,
+        "per_author": per_author,
         "per_model": per_model,
         "per_command": per_command,
         "per_outcome": per_outcome,
