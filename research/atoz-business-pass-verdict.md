@@ -104,3 +104,23 @@ Resolution: `business_logic_pass_model` now points at the proven primary
 not committed). Lesson: free-tier latency probes on small prompts do not
 predict large-diff behavior; reasoning models decode too slowly when the
 prompt + reasoning budget exceeds ~30k tokens.
+
+## Final verdict (2026-12-05): NOT VIABLE on free tier — disabled
+
+Four consecutive production attempts on codegrove#115 all hit the per-chunk
+wall-clock cap (elapsed_s=240.0 each): lightning@180s, deepseek-primary@240s
+(twice, before and after the chunk-ceiling fix), mimo-v2.6-flash@240s. Direct
+gateway probes the same day: deepseek answered a minimal pass prompt in
+~90-105s; mimo in 73s; ernie/gemma/oclocal-deepseek all timed out >75s.
+
+Root cause is decode latency, not prompt size: stats showed diff_tokens=2780
+(tiny) yet every call exceeded 240s — free-tier reasoning models cannot serve
+a ~12k-token structured pass inside the timeout, and provider congestion is
+bursty (3/4 probe candidates dead at probe time). Each failed attempt also
+burns the full timeout of dead latency per review.
+
+Resolution: `business_logic_pass_enabled=false` in `.secrets.toml` (local,
+uncommitted). Shipped improvements remain for a future paid/fast model:
+`business_logic_pass_max_chunk_tokens` ceiling (default 12000), pass stats in
+the failure log, +2 tests. Re-enable requires a model that answers a ~12k
+token YAML prompt in <60s — none on the current 9Router free tier qualifies.
