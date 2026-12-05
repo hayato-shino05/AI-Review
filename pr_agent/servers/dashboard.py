@@ -426,9 +426,10 @@ async def benchmarks():
 _RUNS_REL_PATH = Path("repo_memory") / "review_runs.jsonl"
 _RUNS_TAIL_LINES = 500
 _RUNS_TAIL_BYTES = 512 * 1024
-_RUN_TEXT_FIELDS = ("ts", "repo", "pr", "level", "trigger", "outcome",
-                    "model", "error")
-_RUN_COUNT_FIELDS = ("findings_count", "p1_count", "p2_count", "p3_count")
+_RUN_TEXT_FIELDS = ("ts", "repo", "pr", "level", "trigger", "command",
+                    "outcome", "model", "error", "head_sha")
+_RUN_COUNT_FIELDS = ("findings_count", "p0_count", "p1_count", "p2_count",
+                     "p3_count")
 _FINDING_KEYS = ("severity", "file", "line", "title", "finding_id")
 _FINDING_MAX_ITEMS = 20
 _FINDING_FIELD_MAX = 500
@@ -515,11 +516,13 @@ def _normalize_run(d: dict) -> dict:
     return {
         "ts": rec["ts"], "repo": rec["repo"], "pr": rec["pr"],
         "level": rec["level"], "trigger": rec["trigger"],
-        "outcome": rec["outcome"],
-        "findings_count": rec["findings_count"], "p1_count": rec["p1_count"],
-        "p2_count": rec["p2_count"], "p3_count": rec["p3_count"],
+        "command": rec["command"], "outcome": rec["outcome"],
+        "findings_count": rec["findings_count"], "p0_count": rec["p0_count"],
+        "p1_count": rec["p1_count"], "p2_count": rec["p2_count"],
+        "p3_count": rec["p3_count"],
         "duration_s": rec["duration_s"], "model": rec["model"],
-        "error": rec["error"], "findings": rec["findings"],
+        "error": rec["error"], "head_sha": rec["head_sha"],
+        "findings": rec["findings"],
     }
 
 
@@ -586,6 +589,31 @@ def _run_date(ts) -> str | None:
     return head
 
 
+_SEVERITY_COUNT_KEYS = ("p0_count", "p1_count", "p2_count", "p3_count")
+_SEVERITY_RANK = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
+_SEVERITY_NAME = {v: k for k, v in _SEVERITY_RANK.items()}
+
+
+def _run_is_success(r: dict) -> bool:
+    return str(r.get("outcome") or "").strip().lower() == "success"
+
+
+def _run_findings_total(r: dict) -> int:
+    """Sum of the per-severity finding counts, matching findings_by_severity."""
+    total = 0
+    for k in _SEVERITY_COUNT_KEYS:
+        v = r.get(k)
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            total += int(v)
+    return total
+
+
+def _avg_duration(values: list) -> float | None:
+    vals = [v for v in values
+            if isinstance(v, (int, float)) and not isinstance(v, bool)]
+    return round(sum(vals) / len(vals), 2) if vals else None
+
+
 @router.get("/api/dashboard/analytics")
 async def analytics():
     key = ("analytics", str(_runs_path()))
@@ -594,8 +622,7 @@ async def analytics():
         return Response(content=hit, media_type="application/json")
     runs = _read_review_runs()
     total = len(runs)
-    successes = sum(1 for r in runs
-                    if str(r.get("outcome") or "").lower() == "success")
+    successes = sum(1 for r in runs if _run_is_success(r))
     severity = {"p1": 0, "p2": 0, "p3": 0}
     for r in runs:
         for k in severity:
@@ -610,17 +637,143 @@ async def analytics():
     today = datetime.now(timezone.utc).date()
     per_day = { (today - timedelta(days=i)).isoformat(): 0
                 for i in range(13, -1, -1) }
+    findings_per_day = {d: 0 for d in per_day}
     for r in runs:
         d = _run_date(r.get("ts"))
         if d in per_day:
             per_day[d] += 1
+            findings_per_day[d] += _run_findings_total(r)
     reviews_per_day = [{"date": d, "count": c}
                        for d, c in sorted(per_day.items())]
+    findings_trend = [{"date": d, "count": c}
+                      for d, c in sorted(findings_per_day.items())]
 
     repo_counts = Counter(
         str(r.get("repo")) for r in runs if r.get("repo"))
     model_counts = Counter(
         str(r.get("model")) for r in runs if r.get("model"))
+
+    # --- Rich table aggregates (all derived from the same `runs` tail) ---
+    per_repo_map: dict[str, dict] = {}
+    for r in runs:
+        repo = str(r.get("repo") or "").strip()
+        if not repo:
+            continue
+        agg = per_repo_map.get(repo)
+        if agg is None:
+            agg = {"repo": repo, "reviews": 0, "successes": 0,
+                   "durations": [], "findings_total": 0,
+                   "p0": 0, "p1": 0, "p2": 0, "p3": 0,
+                   "last_seen": None}
+            per_repo_map[repo] = agg
+        agg["reviews"] += 1
+        if _run_is_success(r):
+            agg["successes"] += 1
+        d = r.get("duration_s")
+        if isinstance(d, (int, float)) and not isinstance(d, bool):
+            agg["durations"].append(d)
+        for i, k in enumerate(_SEVERITY_COUNT_KEYS):
+            v = r.get(k)
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                agg[f"p{i}"] += int(v)
+                agg["findings_total"] += int(v)
+        ts = r.get("ts")
+        if isinstance(ts, str) and ts and (
+                agg["last_seen"] is None or ts > agg["last_seen"]):
+            agg["last_seen"] = ts
+    per_repo = []
+    for agg in per_repo_map.values():
+        reviews = agg["reviews"]
+        per_repo.append({
+            "repo": agg["repo"],
+            "reviews": reviews,
+            "successes": agg["successes"],
+            "success_rate": round(agg["successes"] / reviews, 4)
+            if reviews else None,
+            "avg_duration_s": _avg_duration(agg["durations"]),
+            "findings_total": agg["findings_total"],
+            "p0": agg["p0"], "p1": agg["p1"], "p2": agg["p2"],
+            "p3": agg["p3"],
+            "last_seen": agg["last_seen"],
+        })
+    per_repo.sort(key=lambda a: (-a["reviews"], a["repo"]))
+    per_repo = per_repo[:20]
+
+    per_model_map: dict[str, dict] = {}
+    for r in runs:
+        model = str(r.get("model") or "").strip()
+        if not model:
+            continue
+        agg = per_model_map.get(model)
+        if agg is None:
+            agg = {"model": model, "calls": 0, "successes": 0,
+                   "durations": [], "findings_total": 0}
+            per_model_map[model] = agg
+        agg["calls"] += 1
+        if _run_is_success(r):
+            agg["successes"] += 1
+        d = r.get("duration_s")
+        if isinstance(d, (int, float)) and not isinstance(d, bool):
+            agg["durations"].append(d)
+        agg["findings_total"] += _run_findings_total(r)
+    per_model = [{
+        "model": a["model"],
+        "calls": a["calls"],
+        "failures": a["calls"] - a["successes"],
+        "avg_duration_s": _avg_duration(a["durations"]),
+        "findings_total": a["findings_total"],
+    } for a in per_model_map.values()]
+    per_model.sort(key=lambda a: (-a["calls"], a["model"]))
+    per_model = per_model[:20]
+
+    command_counts = Counter(
+        str(r.get("command") or "").strip()
+        for r in runs if str(r.get("command") or "").strip())
+    per_command = [{"command": c, "count": n}
+                   for c, n in sorted(command_counts.items(),
+                                      key=lambda kv: (-kv[1], kv[0]))]
+
+    outcome_counts = Counter(
+        (str(r.get("outcome") or "").strip().lower() or "unknown")
+        for r in runs)
+    per_outcome = [{"outcome": o, "count": n}
+                   for o, n in sorted(outcome_counts.items(),
+                                      key=lambda kv: (-kv[1], kv[0]))]
+
+    error_counts = Counter()
+    for r in runs:
+        err = str(r.get("error") or "").strip()
+        if err:
+            error_counts[err[:160]] += 1
+    top_errors = [{"error": e, "count": n}
+                  for e, n in sorted(error_counts.items(),
+                                     key=lambda kv: (-kv[1], kv[0]))[:10]]
+
+    file_stats: dict[str, list] = {}
+    for r in runs:
+        findings = r.get("findings")
+        if not isinstance(findings, list):
+            continue
+        for f in findings:
+            if not isinstance(f, dict):
+                continue
+            fname = str(f.get("file") or "").strip() or "(unknown)"
+            stat = file_stats.get(fname)
+            if stat is None:
+                stat = [0, len(_SEVERITY_RANK)]
+                file_stats[fname] = stat
+            stat[0] += 1
+            sev = str(f.get("severity") or "").strip().upper()
+            rank = _SEVERITY_RANK.get(sev)
+            if rank is not None and rank < stat[1]:
+                stat[1] = rank
+    findings_by_file = [{
+        "file": fn,
+        "count": st[0],
+        "worst_severity": _SEVERITY_NAME.get(st[1]),
+    } for fn, st in file_stats.items()]
+    findings_by_file.sort(key=lambda a: (-a["count"], a["file"]))
+    findings_by_file = findings_by_file[:15]
 
     payload = {
         "reviews_total": total,
@@ -634,6 +787,13 @@ async def analytics():
         "top_repos": [{"repo": k, "count": v}
                       for k, v in repo_counts.most_common(10)],
         "model_usage": dict(model_counts.most_common()),
+        "per_repo": per_repo,
+        "per_model": per_model,
+        "per_command": per_command,
+        "per_outcome": per_outcome,
+        "top_errors": top_errors,
+        "findings_by_file": findings_by_file,
+        "findings_trend": findings_trend,
         "time": time.time(),
     }
     resp = JSONResponse(payload)

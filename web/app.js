@@ -4,18 +4,19 @@
 const API = "/api/dashboard";
 const $ = (s, el = document) => el.querySelector(s);
 const view = $("#view");
-const titles = { overview: 1, reviews: 1, eval: 1, benchmark: 1, logs: 1, settings: 1 };
+const titles = { overview: 1, reviews: 1, stats: 1, eval: 1, benchmark: 1, logs: 1, settings: 1 };
 
 /* ---------- i18n ---------- */
 const I18N = {
   en: {
-    "nav.overview": "Now", "nav.reviews": "Reviews", "nav.eval": "Eval",
+    "nav.overview": "Now", "nav.reviews": "Reviews", "nav.stats": "Stats", "nav.eval": "Eval",
     "nav.benchmark": "Benchmark", "nav.logs": "Stream", "nav.settings": "Settings",
     "conn.ok": "linked", "conn.err": "offline", "conn.wait": "linking",
     "conn.title": "service link", "refresh.title": "Reload view (R)",
 
     "page.overview": "Now", "page.overview.note": "service state",
     "page.reviews": "Reviews", "page.reviews.note": "events parsed from the service log",
+    "page.stats": "Stats", "page.stats.note": "aggregated review runs & findings",
     "page.eval": "Eval", "page.eval.note": "benchmarks & verifier history",
     "page.benchmark": "Benchmark", "page.benchmark.note": "eval runs, compared",
     "page.logs": "Stream", "page.logs.note": "live service log",
@@ -120,6 +121,8 @@ const I18N = {
     "th.outcome": "Outcome", "th.trigger": "Trigger", "th.model": "Model", "th.error": "Error",
     "th.sev": "P1/P2/P3",
     "rv.fnd.none": "No findings recorded for this run.",
+    "rv.findings.title": "Findings", "rv.findings.note": "from the latest completed run",
+    "rv.findings.latest": "latest run", "rv.findings.pending": "Findings appear here when the review completes.",
 
     "pal.open": "Command palette", "pal.ph": "Type a command or search…",
     "pal.empty": "No matches.", "pal.hint": "↑↓ move · ↵ select · esc close",
@@ -130,8 +133,8 @@ const I18N = {
     "kbd.title": "Keyboard shortcuts", "kbd.help": "Keyboard shortcuts",
     "kbd.help_toggle": "Show / hide this help",
     "kbd.filter_focus": "Focus the filter box on this page",
-    "kbd.tabs": "Jump to a section (1–6)",
-    "kbd.go": "Go to a section — press G then the letter (o r e b l s)",
+    "kbd.tabs": "Jump to a section (1–7)",
+    "kbd.go": "Go to a section — press G then the letter (o r s e b l t)",
     "kbd.close": "Close the topmost overlay",
 
     "an.title": "Review analytics", "an.note": "aggregated review runs",
@@ -139,6 +142,20 @@ const I18N = {
     "an.findings": "Findings by severity", "an.per_day": "Reviews per day",
     "an.findings_none": "No findings recorded yet.",
     "an.top_repos": "Top repositories", "an.models": "Model usage",
+
+    "stats.findings": "Findings", "stats.trend": "Findings per day",
+    "stats.by_file": "Findings by file", "stats.by_file.note": "files flagged most often",
+    "stats.per_repo": "Per repository", "stats.per_model": "Per model",
+    "stats.commands": "Commands", "stats.outcomes": "Outcomes",
+    "stats.top_errors": "Top errors", "stats.count": "Count",
+    "stats.calls": "Calls", "stats.failures": "Failures",
+    "stats.empty": "No analytics data yet.",
+    "err.stats": "Could not load analytics",
+    "th.p0": "P0", "th.p2": "P2", "th.p3": "P3",
+    "tip.stats_by_file": "Files with the most findings — worst severity seen",
+    "tip.stats_trend": "Findings emitted per day",
+    "tip.stats_repo": "Aggregated per repository",
+    "tip.stats_model": "Aggregated per model",
 
     "ev.run": "Run evals", "ev.running": "Running…",
     "ev.busy": "An eval run is already in progress",
@@ -171,6 +188,7 @@ const I18N = {
 
     "nav.tip.overview": "Service health, queue, breakers",
     "nav.tip.reviews": "Review inbox, run history, raw events",
+    "nav.tip.stats": "Aggregated review statistics & breakdowns",
     "nav.tip.eval": "Eval runner history & verifier stats",
     "nav.tip.benchmark": "Benchmark runs vs previous",
     "nav.tip.logs": "Live service log",
@@ -230,13 +248,14 @@ const I18N = {
     "set.hint.max_skills_tokens": "Token budget for skills context",
   },
   vi: {
-    "nav.overview": "Hiện tại", "nav.reviews": "Đánh giá", "nav.eval": "Eval",
+    "nav.overview": "Hiện tại", "nav.reviews": "Đánh giá", "nav.stats": "Thống kê", "nav.eval": "Eval",
     "nav.benchmark": "Benchmark", "nav.logs": "Luồng log", "nav.settings": "Cài đặt",
     "conn.ok": "đã kết nối", "conn.err": "mất kết nối", "conn.wait": "đang kết nối",
     "conn.title": "liên kết dịch vụ", "refresh.title": "Tải lại (R)",
 
     "page.overview": "Hiện tại", "page.overview.note": "trạng thái dịch vụ",
     "page.reviews": "Đánh giá", "page.reviews.note": "sự kiện đọc từ log dịch vụ",
+    "page.stats": "Thống kê", "page.stats.note": "tổng hợp các lần chạy review & findings",
     "page.eval": "Eval", "page.eval.note": "benchmark & lịch sử verifier",
     "page.benchmark": "Benchmark", "page.benchmark.note": "các lần chạy eval, so sánh",
     "page.logs": "Luồng log", "page.logs.note": "log dịch vụ trực tiếp",
@@ -341,6 +360,8 @@ const I18N = {
     "th.outcome": "Kết quả", "th.trigger": "Trigger", "th.model": "Model", "th.error": "Lỗi",
     "th.sev": "P1/P2/P3",
     "rv.fnd.none": "Lần chạy này chưa ghi nhận finding nào.",
+    "rv.findings.title": "Findings", "rv.findings.note": "từ lần chạy hoàn tất gần nhất",
+    "rv.findings.latest": "lần chạy gần nhất", "rv.findings.pending": "Findings sẽ xuất hiện ở đây khi review hoàn tất.",
 
     "pal.open": "Bảng lệnh", "pal.ph": "Nhập lệnh hoặc tìm kiếm…",
     "pal.empty": "Không có kết quả.", "pal.hint": "↑↓ di chuyển · ↵ chọn · esc đóng",
@@ -351,8 +372,8 @@ const I18N = {
     "kbd.title": "Phím tắt", "kbd.help": "Phím tắt",
     "kbd.help_toggle": "Hiện / ẩn trợ giúp này",
     "kbd.filter_focus": "Đưa con trỏ vào ô lọc của trang này",
-    "kbd.tabs": "Nhảy tới một mục (1–6)",
-    "kbd.go": "Đi tới mục — nhấn G rồi phím chữ (o r e b l s)",
+    "kbd.tabs": "Nhảy tới một mục (1–7)",
+    "kbd.go": "Đi tới mục — nhấn G rồi phím chữ (o r s e b l t)",
     "kbd.close": "Đóng lớp phủ trên cùng",
 
     "an.title": "Phân tích review", "an.note": "tổng hợp các lần chạy review",
@@ -360,6 +381,20 @@ const I18N = {
     "an.findings": "Findings theo mức độ", "an.per_day": "Review mỗi ngày",
     "an.findings_none": "Chưa có finding nào được ghi.",
     "an.top_repos": "Repo được review nhiều nhất", "an.models": "Model đã dùng",
+
+    "stats.findings": "Findings", "stats.trend": "Findings mỗi ngày",
+    "stats.by_file": "Findings theo file", "stats.by_file.note": "file bị gắn cờ nhiều nhất",
+    "stats.per_repo": "Theo repository", "stats.per_model": "Theo model",
+    "stats.commands": "Lệnh", "stats.outcomes": "Kết quả",
+    "stats.top_errors": "Lỗi thường gặp", "stats.count": "Số lượng",
+    "stats.calls": "Lượt gọi", "stats.failures": "Thất bại",
+    "stats.empty": "Chưa có dữ liệu phân tích.",
+    "err.stats": "Không tải được dữ liệu phân tích",
+    "th.p0": "P0", "th.p2": "P2", "th.p3": "P3",
+    "tip.stats_by_file": "File có nhiều findings nhất — mức độ nặng nhất đã gặp",
+    "tip.stats_trend": "Findings phát ra mỗi ngày",
+    "tip.stats_repo": "Tổng hợp theo repository",
+    "tip.stats_model": "Tổng hợp theo model",
 
     "ev.run": "Chạy eval", "ev.running": "Đang chạy…",
     "ev.busy": "Đang có một lần chạy eval",
@@ -392,6 +427,7 @@ const I18N = {
 
     "nav.tip.overview": "Sức khỏe dịch vụ, hàng đợi, circuit",
     "nav.tip.reviews": "Hộp thư review, lịch sử chạy, sự kiện thô",
+    "nav.tip.stats": "Thống kê review tổng hợp & phân tích chi tiết",
     "nav.tip.eval": "Lịch sử eval & thống kê verifier",
     "nav.tip.benchmark": "So sánh các lần chạy benchmark",
     "nav.tip.logs": "Log dịch vụ trực tiếp",
@@ -589,8 +625,8 @@ function route() {
   _resumePoll = null;
   closeSSE();
   if (detail) { renderReviewDetail(detail.repo, detail.pr); return; }
-  ({ overview: renderOverview, reviews: () => renderReviews(params), eval: renderEval,
-     benchmark: renderBenchmark, logs: renderLogs, settings: renderSettings })[name]();
+  ({ overview: renderOverview, reviews: () => renderReviews(params), stats: renderStatsView,
+     eval: renderEval, benchmark: renderBenchmark, logs: renderLogs, settings: renderSettings })[name]();
 }
 window.addEventListener("hashchange", route);
 
@@ -1052,6 +1088,13 @@ async function copyFinding(text) {
   } catch (e2) { toast(t("fnd.copy_fail"), "err"); }
 }
 
+function findingItem(r, f) {
+  const loc = [f.file, f.line].filter(x => x != null && x !== "").join(":");
+  const copyText = [loc, f.title].filter(Boolean).join(" ").trim();
+  const ghUrl = ghFindingUrl(r, f);
+  return `<li>${sevBadge(f.severity)}<span class="fnd-title" title="${esc(f.title || "")}">${esc(f.title || "—")}</span>${loc ? `<span class="fnd-loc">${esc(loc)}</span>` : ""}${copyText ? `<button class="btn btn-ghost btn-sm fnd-act" data-copy-finding="${esc(copyText)}" title="${esc(t("fnd.copy"))}" aria-label="${esc(t("fnd.copy"))}">⧉</button>` : ""}${ghUrl ? `<a class="btn btn-ghost btn-sm fnd-act" href="${esc(ghUrl)}" target="_blank" rel="noopener" title="${esc(t("fnd.open_file"))}" aria-label="${esc(t("fnd.open_file"))}">↗</a>` : ""}</li>`;
+}
+
 function findingsDetailRow(r) {
   if (!Array.isArray(r.findings)) return "";
   const items = r.findings;
@@ -1060,12 +1103,7 @@ function findingsDetailRow(r) {
   if (!items.length && runStatus(r) !== "done") return "";
   const key = [r.repo || "", r.pr || "", r.ts || "", r.model || ""].join("|");
   const body = items.length
-    ? `<ul class="findings-list">${items.map(f => {
-        const loc = [f.file, f.line].filter(x => x != null && x !== "").join(":");
-        const copyText = [loc, f.title].filter(Boolean).join(" ").trim();
-        const ghUrl = ghFindingUrl(r, f);
-        return `<li>${sevBadge(f.severity)}<span class="fnd-title" title="${esc(f.title || "")}">${esc(f.title || "—")}</span>${loc ? `<span class="fnd-loc">${esc(loc)}</span>` : ""}${copyText ? `<button class="btn btn-ghost btn-sm fnd-act" data-copy-finding="${esc(copyText)}" title="${esc(t("fnd.copy"))}" aria-label="${esc(t("fnd.copy"))}">⧉</button>` : ""}${ghUrl ? `<a class="btn btn-ghost btn-sm fnd-act" href="${esc(ghUrl)}" target="_blank" rel="noopener" title="${esc(t("fnd.open_file"))}" aria-label="${esc(t("fnd.open_file"))}">↗</a>` : ""}</li>`;
-      }).join("")}</ul>`
+    ? `<ul class="findings-list">${items.map(f => findingItem(r, f)).join("")}</ul>`
     : `<div class="faint" style="padding:6px 0">${esc(t("rv.fnd.none"))}</div>`;
   return `<tr class="fnd-row"><td colspan="7"><details class="fnd" data-key="${esc(key)}">
     <summary><span class="fnd-sum">${t("th.findings")}</span> <span class="faint mono">${items.length}</span></summary>
@@ -1095,6 +1133,10 @@ async function renderReviewDetail(repo, pr) {
       <button class="btn btn-ghost btn-sm" id="rvd-refresh">${t("btn.reload")}</button>
     </div>
     <div class="panel"><div class="panel-head">
+      <span class="panel-title">${t("rv.findings.title")}</span>
+      <span class="panel-note" id="rvd-fnd-note"></span>
+    </div><div id="rvd-findings">${skel(3)}</div></div>
+    <div class="panel"><div class="panel-head">
       <span class="panel-title">${t("rv.runs")}</span>
       <span class="panel-note" id="rvd-run-note"></span>
     </div><div id="rvd-runs">${skel(3)}</div></div>
@@ -1105,6 +1147,31 @@ async function renderReviewDetail(repo, pr) {
   $("#rvd-refresh").onclick = () => loadReviewDetail(repo, pr);
   pollTimer = pollEvery(() => loadReviewDetail(repo, pr), 20000);
   loadReviewDetail(repo, pr);
+}
+
+/* Top "Findings" panel: surfaces the newest completed run's findings
+   without digging into the per-run collapsibles below. */
+function renderLatestFindings(sorted) {
+  const el = $("#rvd-findings"), note = $("#rvd-fnd-note");
+  if (!el) return;
+  const done = (sorted || []).filter(r => runStatus(r) === "done");
+  const run = done.find(r => Array.isArray(r.findings) && r.findings.length) || null;
+  if (run) {
+    const ts = runTs(run);
+    if (note) note.textContent = t("rv.findings.note");
+    const meta = [t("rv.findings.latest"), run.model, fmtDur(run.duration_s),
+                  ts ? fmtClock(ts) : ""].filter(Boolean).join(" · ");
+    el.innerHTML = `<div class="faint mono" style="font-size:11px;margin-bottom:6px">${esc(meta)}</div>` +
+      `<ul class="findings-list">${run.findings.map(f => findingItem(run, f)).join("")}</ul>`;
+    el.querySelectorAll("[data-copy-finding]").forEach(b =>
+      b.onclick = () => copyFinding(b.dataset.copyFinding));
+  } else if (done.length) {
+    if (note) note.textContent = t("rv.findings.note");
+    el.innerHTML = empty(t("rv.fnd.none"));
+  } else {
+    if (note) note.textContent = "";
+    el.innerHTML = empty(t("rv.findings.pending"));
+  }
 }
 
 async function loadReviewDetail(repo, pr) {
@@ -1121,8 +1188,10 @@ async function loadReviewDetail(repo, pr) {
     runEl.innerHTML = empty(t("empty.runs"),
       `<div class="e-hint">${esc(t("empty.runs.hint"))}</div>`);
     if (runNote) runNote.textContent = "";
+    renderLatestFindings([]);
   } else {
     const sorted = runs.slice().sort((x, y) => runTs(y) - runTs(x));
+    renderLatestFindings(sorted);
     if (runNote) runNote.textContent = t("ev.ledger.note", { n: sorted.length });
     runEl.innerHTML = sorted.length ? `<table class="tbl"><thead><tr>
         <th>${t("th.when")}</th><th>${t("th.outcome")}</th><th title="${esc(t("tip.run_findings"))}">${t("th.sev")}</th>
@@ -1324,6 +1393,151 @@ function renderAnalytics(d) {
         ${models.length ? `<div class="chain">${models.map(([m, c]) => `<span class="link" title="${esc(m)}">${esc(m)} <span class="faint">×${fmtNum(c)}</span></span>`).join("")}</div>` : '<span class="faint">—</span>'}
       </div>
     </div>`);
+}
+
+/* ---------- Stats ---------- */
+async function renderStatsView() {
+  view.innerHTML = head(t("page.stats"), t("page.stats.note")) +
+    `<div id="st-body">${skel(6)}</div>`;
+  pollTimer = pollEvery(loadStatsView, 30000);
+  loadStatsView();
+}
+
+async function loadStatsView() {
+  const host = $("#st-body"); if (!host) return;
+  let d = null;
+  try { d = await api("/analytics"); } catch (e) { d = null; }
+  if (!d) {
+    setConn("err");
+    host.innerHTML = errBox(t("err.stats")) + empty(t("stats.empty"));
+    return;
+  }
+  setConn("ok");
+  host.innerHTML = renderStatsData(d);
+}
+
+const ST_SEV_KEYS = ["p0", "p1", "p2", "p3"];
+const statCell = (v) => v == null ? '<span class="faint">—</span>' : `<span class="mono">${esc(v)}</span>`;
+const fmtLastSeen = (v) => {
+  if (v == null) return null;
+  if (typeof v === "number") return fmtClock(v);
+  const s = String(v);
+  const p = Date.parse(s);
+  return Number.isNaN(p) ? s.slice(0, 16) : new Date(p).toISOString().slice(0, 16).replace("T", " ");
+};
+
+function statsSparkline(trend) {
+  if (!trend.length) return "";
+  const max = Math.max(...trend.map(x => x.count || 0), 1);
+  const step = Math.ceil(trend.length / 10) || 1;
+  return `<div class="faint" style="font-size:12px;margin-bottom:6px" title="${esc(t("tip.stats_trend"))}">${t("stats.trend")}</div>
+    <div class="bars" style="height:48px">${trend.map((x, i) =>
+      `<div class="bar-col" title="${esc(x.date)}: ${fmtNum(x.count)}"><div class="bar ${i === trend.length - 1 ? "latest" : ""}" style="height:${Math.max(2, ((x.count || 0) / max) * 100)}%"></div><span class="bar-x">${i % step === 0 ? esc(String(x.date || "").slice(5)) : ""}</span></div>`).join("")}</div>`;
+}
+
+function renderStatsData(d) {
+  const stat = (label, val, sub) =>
+    `<div class="stat"><span class="s-label">${label}</span><span class="s-num" style="font-size:20px">${val}</span><span class="s-sub">${sub || ""}</span></div>`;
+  const sev = d.findings_by_severity || {};
+  const sevItems = ST_SEV_KEYS.filter(k => Number(sev[k]) > 0);
+  const sevSummary = sevItems.length
+    ? `<div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center">${sevItems.map(k =>
+        `<span style="display:inline-flex;gap:6px;align-items:center">${sevBadge(k)}<b class="mono">${fmtNum(sev[k])}</b></span>`).join("")}</div>`
+    : `<span class="faint">${esc(t("an.findings_none"))}</span>`;
+
+  // findings panel: trend sparkline + per-file table, severity summary as fallback
+  const trend = Array.isArray(d.findings_trend) ? d.findings_trend : [];
+  const byFile = Array.isArray(d.findings_by_file) ? d.findings_by_file : [];
+  const findingsBody = statsSparkline(trend) +
+    (byFile.length
+      ? `<table class="tbl" style="margin-top:${trend.length ? "10px" : "0"}"><thead><tr>
+          <th>${t("th.file")}</th><th>${t("stats.count")}</th>
+          <th title="${esc(t("tip.stats_by_file"))}">${t("th.sev")}</th>
+        </tr></thead><tbody>${byFile.map(f => `<tr>
+          <td class="mono" style="font-size:11.5px" title="${esc(f.file)}">${esc(f.file)}</td>
+          <td class="num">${fmtNum(f.count)}</td>
+          <td>${sevBadge(f.worst_severity)}</td>
+        </tr>`).join("")}</tbody></table>`
+      : (trend.length ? `<div style="margin-top:10px">${sevSummary}</div>` : sevSummary));
+
+  // reviews per day — full series, monospace dates
+  const days = Array.isArray(d.reviews_per_day) ? d.reviews_per_day : [];
+  const perDay = panel(t("an.per_day"), "",
+    days.length ? `<table class="tbl"><thead><tr>
+        <th>${t("th.when")}</th><th>${t("stats.count")}</th>
+      </tr></thead><tbody>${days.map(x => `<tr>
+        <td class="mono nowrap">${esc(x.date)}</td>
+        <td class="num">${fmtNum(x.count)}</td>
+      </tr>`).join("")}</tbody></table>`
+    : `<span class="faint">—</span>`);
+
+  // per repository — new per_repo rows, minimal fallback from top_repos
+  const repos = Array.isArray(d.per_repo) && d.per_repo.length ? d.per_repo
+    : (Array.isArray(d.top_repos) ? d.top_repos : []).map(r => ({ repo: r.repo, reviews: r.count }));
+  const perRepo = panel(t("stats.per_repo"), "",
+    repos.length ? `<table class="tbl"><thead><tr>
+        <th title="${esc(t("tip.stats_repo"))}">${t("th.repo")}</th>
+        <th>${t("an.reviews")}</th><th>${t("an.success")}</th><th>${t("an.avg_dur")}</th>
+        <th>${t("th.findings")}</th><th>${t("th.p0")}</th><th>${t("th.p1")}</th>
+        <th>${t("th.p2")}</th><th>${t("th.p3")}</th><th>${t("th.last")}</th>
+      </tr></thead><tbody>${repos.map(r => `<tr>
+        <td class="mono nowrap" style="font-size:11.5px" title="${esc(r.repo)}">${esc(r.repo)}</td>
+        <td class="num">${fmtNum(r.reviews)}</td>
+        <td class="num">${fmtPct(r.success_rate)}</td>
+        <td class="num dim nowrap">${fmtDur(r.avg_duration_s)}</td>
+        <td class="num">${fmtNum(r.findings_total)}</td>
+        <td class="num dim">${fmtNum(r.p0)}</td>
+        <td class="num dim">${fmtNum(r.p1)}</td>
+        <td class="num dim">${fmtNum(r.p2)}</td>
+        <td class="num dim">${fmtNum(r.p3)}</td>
+        <td class="faint nowrap" style="font-size:11px">${statCell(fmtLastSeen(r.last_seen))}</td>
+      </tr>`).join("")}</tbody></table>`
+    : `<span class="faint">—</span>`);
+
+  // per model — new per_model rows, fallback to model_usage counts
+  const models = Array.isArray(d.per_model) && d.per_model.length ? d.per_model
+    : Object.entries(d.model_usage || {}).map(([model, calls]) => ({ model, calls }));
+  const perModel = panel(t("stats.per_model"), "",
+    models.length ? `<table class="tbl"><thead><tr>
+        <th title="${esc(t("tip.stats_model"))}">${t("th.model")}</th>
+        <th>${t("stats.calls")}</th><th>${t("stats.failures")}</th>
+        <th>${t("an.avg_dur")}</th><th>${t("th.findings")}</th>
+      </tr></thead><tbody>${models.map(m => `<tr>
+        <td class="mono" style="font-size:11.5px" title="${esc(m.model)}">${esc(m.model)}</td>
+        <td class="num">${fmtNum(m.calls)}</td>
+        <td class="num">${fmtNum(m.failures)}</td>
+        <td class="num dim nowrap">${fmtDur(m.avg_duration_s)}</td>
+        <td class="num">${fmtNum(m.findings_total)}</td>
+      </tr>`).join("")}</tbody></table>`
+    : `<span class="faint">—</span>`);
+
+  const cmds = Array.isArray(d.per_command) ? d.per_command : [];
+  const outs = Array.isArray(d.per_outcome) ? d.per_outcome : [];
+  const errs = Array.isArray(d.top_errors) ? d.top_errors : [];
+  const smallTbl = (title, rows, cols) => rows.length
+    ? panel(title, "", `<table class="tbl"><thead><tr>${cols.map(c =>
+        `<th${c.tip ? ` title="${esc(t(c.tip))}"` : ""}>${t(c.label)}</th>`).join("")}</tr></thead><tbody>${rows.map(r =>
+        `<tr>${cols.map(c => `<td class="${c.num ? "num" : ""}">${c.html(r)}</td>`).join("")}</tr>`).join("")}</tbody></table>`)
+    : "";
+  const tail =
+    smallTbl(t("stats.commands"), cmds, [
+      { label: "th.command", html: r => statCell(r.command) },
+      { label: "stats.count", num: true, html: r => fmtNum(r.count) }]) +
+    smallTbl(t("stats.outcomes"), outs, [
+      { label: "rv.outcome", html: r => esc(r.outcome || "—") },
+      { label: "stats.count", num: true, html: r => fmtNum(r.count) }]) +
+    smallTbl(t("stats.top_errors"), errs, [
+      { label: "th.error", html: r => `<span class="dim" style="display:inline-block;max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom" title="${esc(r.error)}">${esc(r.error)}</span>` },
+      { label: "stats.count", num: true, html: r => fmtNum(r.count) }]);
+
+  return `<div class="panel"><div class="stats" style="border-bottom:1px solid var(--line)">
+      ${stat(t("an.reviews"), fmtNum(d.reviews_total))}
+      ${stat(t("an.success"), fmtPct(d.success_rate))}
+      ${stat(t("an.avg_dur"), fmtDur(d.avg_duration_s))}
+      ${stat(t("stats.findings"), fmtNum(d.findings_total))}
+    </div>
+    ${panel(t("an.findings"), "", findingsBody)}
+    ${perDay}${perRepo}${perModel}${tail}`;
 }
 
 function renderEvalData(d) {
@@ -1656,7 +1870,7 @@ let _pal = null, _palItems = [], _palSel = 0;
 
 function paletteItems() {
   const items = [];
-  for (const k of ["overview", "reviews", "eval", "benchmark", "logs", "settings"])
+  for (const k of ["overview", "reviews", "stats", "eval", "benchmark", "logs", "settings"])
     items.push({ label: t("nav." + k), hint: "#/" + k, run: () => { location.hash = "#/" + k; } });
   items.push({ label: t("act.refresh"), hint: "R", run: () => route() });
   items.push({ label: t("act.lang"), hint: lang.toUpperCase(),
@@ -1735,10 +1949,10 @@ function onPalKey(e) {
 $("#palette-btn")?.addEventListener("click", openPalette);
 
 /* ---------- keyboard shortcuts ---------- */
-const SECTION_KEYS = { "1": "overview", "2": "reviews", "3": "eval",
-                       "4": "benchmark", "5": "logs", "6": "settings" };
-const G_KEYS = { o: "overview", r: "reviews", e: "eval",
-                 b: "benchmark", l: "logs", s: "settings" };
+const SECTION_KEYS = { "1": "overview", "2": "reviews", "3": "stats", "4": "eval",
+                       "5": "benchmark", "6": "logs", "7": "settings" };
+const G_KEYS = { o: "overview", r: "reviews", s: "stats", e: "eval",
+                 b: "benchmark", l: "logs", t: "settings" };
 let _gPending = false, _gTimer = null;
 
 function goSection(name) {

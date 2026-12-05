@@ -396,6 +396,139 @@ def test_analytics_math(client):
     assert sum(per_day.values()) == 2  # 2020 run outside window
 
 
+def test_analytics_per_repo_aggregation(client):
+    repo = dashboard._REPO_ROOT
+    today = time.strftime("%Y-%m-%d", time.gmtime())
+    _write_runs(repo, [
+        _run_line(repo="acme/a", outcome="success", p0_count=1, p1_count=2,
+                  p2_count=0, p3_count=1, duration_s=10.0,
+                  ts=f"{today}T01:00:00Z"),
+        _run_line(repo="acme/a", outcome="failure", p0_count=0, p1_count=1,
+                  p2_count=3, p3_count=0, duration_s=30.0,
+                  ts=f"{today}T05:00:00Z"),
+        _run_line(repo="acme/b", outcome="success", duration_s=None,
+                  p1_count=0, p2_count=0, p3_count=0,
+                  ts=f"{today}T03:00:00Z"),
+        _run_line(repo="", outcome="success"),  # skipped: empty repo
+    ])
+    body = client.get("/api/dashboard/analytics").json()
+    per_repo = {r["repo"]: r for r in body["per_repo"]}
+    assert set(per_repo) == {"acme/a", "acme/b"}
+    a = per_repo["acme/a"]
+    assert a["reviews"] == 2 and a["successes"] == 1
+    assert a["success_rate"] == 0.5
+    assert a["avg_duration_s"] == 20.0
+    assert a["findings_total"] == 8
+    assert (a["p0"], a["p1"], a["p2"], a["p3"]) == (1, 3, 3, 1)
+    assert a["last_seen"] == f"{today}T05:00:00Z"
+    b = per_repo["acme/b"]
+    assert b["reviews"] == 1 and b["success_rate"] == 1.0
+    assert b["avg_duration_s"] is None and b["findings_total"] == 0
+    # sorted by reviews desc
+    assert [r["repo"] for r in body["per_repo"]] == ["acme/a", "acme/b"]
+
+
+def test_analytics_per_model_failures(client):
+    repo = dashboard._REPO_ROOT
+    _write_runs(repo, [
+        _run_line(model="m1", outcome="success"),
+        _run_line(model="m1", outcome="failure"),
+        _run_line(model="m1", outcome="error"),   # non-success counts as failure
+        _run_line(model="m2", outcome="success"),
+        _run_line(model="", outcome="success"),   # skipped: empty model
+    ])
+    body = client.get("/api/dashboard/analytics").json()
+    per_model = {m["model"]: m for m in body["per_model"]}
+    assert set(per_model) == {"m1", "m2"}
+    assert per_model["m1"]["calls"] == 3
+    assert per_model["m1"]["failures"] == 2
+    assert per_model["m2"]["calls"] == 1
+    assert per_model["m2"]["failures"] == 0
+    assert [m["model"] for m in body["per_model"]] == ["m1", "m2"]
+
+
+def test_analytics_top_errors_truncation_and_order(client):
+    repo = dashboard._REPO_ROOT
+    long_err = "x" * 200
+    _write_runs(repo, [
+        _run_line(outcome="failure", error="boom"),
+        _run_line(outcome="failure", error="boom"),
+        _run_line(outcome="failure", error="bang"),
+        _run_line(outcome="failure", error=long_err),
+        _run_line(outcome="success", error=None),
+        _run_line(outcome="success", error="   "),  # blank -> skipped
+    ])
+    body = client.get("/api/dashboard/analytics").json()
+    top = body["top_errors"]
+    assert top[0] == {"error": "boom", "count": 2}
+    assert top[1]["error"] == "bang" and top[1]["count"] == 1
+    truncated = [e for e in top if e["error"].startswith("xxx")]
+    assert len(truncated) == 1 and len(truncated[0]["error"]) == 160
+    assert all(len(e["error"]) <= 160 for e in top)
+
+
+def test_analytics_findings_by_file_worst_severity(client):
+    repo = dashboard._REPO_ROOT
+    findings_run1 = [
+        {"severity": "P2", "file": "src/a.py", "line": 1, "title": "t"},
+        {"severity": "P0", "file": "src/a.py", "line": 2, "title": "t"},
+        {"severity": "P1", "file": "src/b.py", "line": 3, "title": "t"},
+        {"severity": "P3", "file": "", "line": 4, "title": "t"},  # -> (unknown)
+    ]
+    findings_run2 = [
+        {"severity": "P1", "file": "src/a.py", "line": 5, "title": "t"},
+        {"severity": "bogus", "file": "src/c.py", "line": 6, "title": "t"},
+    ]
+    _write_runs(repo, [
+        _run_line(pr="1", findings=findings_run1),
+        _run_line(pr="2", findings=findings_run2),
+        _run_line(pr="3", findings="not-a-list"),
+    ])
+    body = client.get("/api/dashboard/analytics").json()
+    by_file = {f["file"]: f for f in body["findings_by_file"]}
+    assert by_file["src/a.py"]["count"] == 3
+    assert by_file["src/a.py"]["worst_severity"] == "P0"
+    assert by_file["src/b.py"]["worst_severity"] == "P1"
+    assert by_file["(unknown)"]["count"] == 1
+    assert by_file["(unknown)"]["worst_severity"] == "P3"
+    assert by_file["src/c.py"]["worst_severity"] is None
+    # sorted by count desc
+    counts = [f["count"] for f in body["findings_by_file"]]
+    assert counts == sorted(counts, reverse=True)
+
+
+def test_analytics_new_tables_empty_store(client):
+    body = client.get("/api/dashboard/analytics").json()
+    for key in ("per_repo", "per_model", "per_command", "per_outcome",
+                "top_errors", "findings_by_file"):
+        assert body[key] == [], key
+    assert len(body["findings_trend"]) == 14
+    assert all(d["count"] == 0 for d in body["findings_trend"])
+
+
+def test_analytics_findings_trend_and_outcome_command(client):
+    repo = dashboard._REPO_ROOT
+    today = time.strftime("%Y-%m-%d", time.gmtime())
+    _write_runs(repo, [
+        _run_line(outcome="SUCCESS", command="review", p1_count=2,
+                  p2_count=1, p3_count=0, ts=f"{today}T01:00:00Z"),
+        _run_line(outcome="failure", command="review", p0_count=1,
+                  p1_count=0, p2_count=0, p3_count=0,
+                  ts=f"{today}T02:00:00Z"),
+        _run_line(outcome="", command="", ts="2020-01-01T00:00:00Z"),
+    ])
+    body = client.get("/api/dashboard/analytics").json()
+    trend = {d["date"]: d["count"] for d in body["findings_trend"]}
+    assert trend[today] == 4  # 2+1 severity counts + 1 p0
+    assert sum(trend.values()) == 4  # 2020 run outside window
+    assert body["per_outcome"] == [
+        {"outcome": "failure", "count": 1},
+        {"outcome": "success", "count": 1},
+        {"outcome": "unknown", "count": 1},
+    ]
+    assert body["per_command"] == [{"command": "review", "count": 2}]
+
+
 # ---------------------------------------------------------------------------
 # /api/dashboard/eval/run + /api/dashboard/eval/jobs
 # ---------------------------------------------------------------------------
