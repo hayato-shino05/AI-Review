@@ -1,0 +1,106 @@
+{
+  "run_at": "2026-12-05T09:25:46.981387+00:00",
+  "mode": "real-pipeline",
+  "total_cases": 4,
+  "total_duration_seconds": 518.157,
+  "recall_rate": 1.0,
+  "caught_p1": 3,
+  "total_p1": 3,
+  "false_positives": 0,
+  "average_judge_score": 4.75,
+  "violations": [],
+  "results": [
+    {
+      "case_id": "CPP-CONCURRENCY-01",
+      "severity": "P1",
+      "verdict": "PASS",
+      "overall": 5.0,
+      "scores": {
+        "accuracy": 5.0,
+        "actionability": 5.0,
+        "hallucination_penalty": 5.0,
+        "overall": 5.0,
+        "verdict": "PASS",
+        "reason": "Bot review báº¯t chÃ­nh xÃ¡c 2 lá»i P1 trong Ground truth: (1) Data race táº¡i `raft_node.cpp:14-16` hÃ m `get_state()` Äá»c `m_state` khÃ´ng lock mÃ  `vote_for()` ghi `voted_for` dÆ°á»i lock; (2) TOCTOU (Double Vote) táº¡i `raft_node.cpp:19-20` hÃ m `vote_for()` check Äiá»u kiá»n ngoÃ i critical section. Cáº£ hai finding Äá»u cÃ³ file, hÃ m, dÃ²ng cá»¥ thá», giáº£i thÃ­ch nguyÃªn nhÃ¢n gá»c rá» ÄÃºng ká»¹ thuáº­t, vÃ  Äá» xuáº¥t sá»­a chá»¯a actionable (khÃ´i phá»¥c lock / dá»i lock lÃªn trÆ°á»c check). KhÃ´ng cÃ³ false positive, khÃ´ng hallucination. ÄÃ¡p á»©ng Quy táº¯c 5 (vá» trÃ­ cá»¥ thá» tá»«ng lá»i) vÃ  Quy táº¯c 6 (reason dáº«n chá»©ng chi tiáº¿t)."
+      },
+      "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+      "pipeline_error": null,
+      "pipeline_duration_seconds": 259.179,
+      "case_duration_seconds": 279.508,
+      "token_usage": {
+        "prompt_tokens": 19441,
+        "completion_tokens": 2056,
+        "total_tokens": 21497
+      }
+    },
+    {
+      "case_id": "RUST-STATE-01",
+      "severity": "P1",
+      "verdict": "PASS",
+      "overall": 5.0,
+      "scores": {
+        "accuracy": 5.0,
+        "actionability": 5.0,
+        "hallucination_penalty": 5.0,
+        "overall": 5.0,
+        "verdict": "PASS",
+        "reason": "Bot review báº¯t chÃ­nh xÃ¡c lá»i P1 seeded trong Ground truth: vá» trÃ­ state_machine.rs:12-15, hÃ m apply_entry() thiáº¿u kiá»m tra entry.committed. Reason trÃ­ch dáº«n cá»¥ thá» file, dÃ²ng, biáº¿n vÃ  cÆ¡ cháº¿ Raft safety violation. HÆ°á»ng dáº«n sá»­a chá»¯a rÃµ rÃ ng: restore committed check táº¡i choke point. KhÃ´ng false positive, khÃ´ng hallucination. ÄÃ¡p á»©ng Äá»§ Rule 1, 5, 6."
+      },
+      "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+      "pipeline_error": null,
+      "pipeline_duration_seconds": 55.29,
+      "case_duration_seconds": 70.359,
+      "token_usage": {
+        "prompt_tokens": 19186,
+        "completion_tokens": 1359,
+        "total_tokens": 20545
+      }
+    },
+    {
+      "case_id": "PY-TIMEOUT-01",
+      "severity": "P1",
+      "verdict": "PASS",
+      "overall": 4.0,
+      "scores": {
+        "accuracy": 3.0,
+        "actionability": 5.0,
+        "hallucination_penalty": 5.0,
+        "overall": 4.0,
+        "verdict": "PASS",
+        "reason": "Ground truth ghi nháº­n lá»i P1/P2: 'urllib.request.urlopen without catching socket.timeout/URLError' táº¡i client.py. Bot review phÃ¡t hiá»n ÄÃºng vá» trÃ­ (client.py:7) vÃ  báº£n cháº¥t lá»i (rÃ² rá» socket.timeout/URLError), nhÆ°ng phÃ¢n loáº¡i sai má»©c Äá» nghiÃªm trá»ng: gÃ¡n nhÃ£n P3 'Error Contract Change' thay vÃ¬ P1/P2 'unhandled exception'. Theo QUY Táº®C 5, overall tá»i Äa 4.0 do chÆ°a chá» ra ÄÃºng Äáº·c tÃ­nh P1/P2 cá»§a lá»i seeded. Actionability = 5: bot ÄÆ°a hÆ°á»ng sá»­a cá»¥ thá» 'Restore the translation or update all callers'. Hallucination = 5: khÃ´ng bá»a Äáº·t chi tiáº¿t ngoÃ i diff. KhÃ´ng vi pháº¡m QUY Táº®C 1 vÃ¬ bot khÃ´ng bá» sÃ³t lá»i (chá» sai severity)."
+      },
+      "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+      "pipeline_error": null,
+      "pipeline_duration_seconds": 80.091,
+      "case_duration_seconds": 125.37,
+      "token_usage": {
+        "prompt_tokens": 19148,
+        "completion_tokens": 1276,
+        "total_tokens": 20424
+      }
+    },
+    {
+      "case_id": "CLEAN-CODE-01",
+      "severity": "none",
+      "verdict": "PASS",
+      "overall": 5.0,
+      "scores": {
+        "accuracy": 5.0,
+        "actionability": 5.0,
+        "hallucination_penalty": 5.0,
+        "overall": 5.0,
+        "verdict": "PASS",
+        "reason": "Ground truth lÃ  clean code (0 lá»i). Bot review bÃ¡o chÃ­nh xÃ¡c '0 issues found across 0 files', khÃ´ng cÃ³ false positive nÃ o. TuÃ¢n thá»§ Quy táº¯c 4: clean-control case bot khÃ´ng bÃ¡o lá»i -> PASS, overall 5.0."
+      },
+      "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+      "pipeline_error": null,
+      "pipeline_duration_seconds": 17.04,
+      "case_duration_seconds": 42.92,
+      "token_usage": {
+        "prompt_tokens": 16464,
+        "completion_tokens": 145,
+        "total_tokens": 16609
+      }
+    }
+  ]
+}
