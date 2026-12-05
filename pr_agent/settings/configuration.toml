@@ -371,8 +371,12 @@ existence_check_index_cache_ttl_seconds=21600
 # against existing findings. Adds one model call of latency + cost per review; enable
 # only after benchmarking the recall gain.
 business_logic_pass_enabled=false
-business_logic_pass_model="" # empty = resolve like other second passes (model_weak, then config.model)
-business_logic_pass_timeout_seconds=400 # per-call wall-clock cap; with chunking each chunk gets this budget
+# Verified 2026-12 (research/atoz-business-pass-verdict.md): nemotron-3.5-lightning
+# completes a ~18k-token pass prompt in ~10s (1.7s with reasoning_effort=none) vs
+# deepseek-v4.1-flash timing out >300s. Keep "" only if you want model_weak
+# resolution; on the 9Router free tier always pin the lightning model.
+business_logic_pass_model="openai/openrouter/nvidia/nemotron-3.5-lightning:free"
+business_logic_pass_timeout_seconds=180 # per-call wall-clock cap; with chunking each chunk gets this budget
 # repo_context is bonus context for a diff-focused pass: truncated to this many
 # chars, keeping the head (PROJECT CONTEXT + deterministic checks lead the
 # block). 0 omits repo_context entirely.

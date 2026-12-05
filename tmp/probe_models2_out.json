@@ -1,0 +1,42 @@
+[
+  {
+    "model": "openrouter/nvidia/nemotron-3.5-lightning:free",
+    "extra": null,
+    "status": 200,
+    "elapsed_s": 6.1,
+    "finish_reason": "length",
+    "prompt_tokens": 83,
+    "completion_tokens": 800,
+    "reasoning_tokens": 800,
+    "content_len": 0,
+    "reasoning_len": 0,
+    "content_head": ""
+  },
+  {
+    "model": "openrouter/google/gemma-4-26b-a4b-it:free",
+    "extra": null,
+    "status": null,
+    "elapsed_s": 90.1,
+    "error": "ReadTimeout: HTTPConnectionPool(host='127.0.0.1', port=20128): Read timed out. (read timeout=90.0)"
+  },
+  {
+    "model": "openrouter/baidu/ernie-5.5-flash-preview:free",
+    "extra": null,
+    "status": null,
+    "elapsed_s": 90.0,
+    "error": "ReadTimeout: HTTPConnectionPool(host='127.0.0.1', port=20128): Read timed out. (read timeout=90.0)"
+  },
+  {
+    "model": "tokenrouter/deepseek/deepseek-v4.1-flash-1017-free",
+    "extra": null,
+    "status": 200,
+    "elapsed_s": 19.3,
+    "finish_reason": "stop",
+    "prompt_tokens": 99,
+    "completion_tokens": 266,
+    "reasoning_tokens": 182,
+    "content_len": 342,
+    "reasoning_len": 814,
+    "content_head": "review:   key_issues_to_review:     - \"Persisting user.name.upper() changes stored identifiers; case"
+  }
+]

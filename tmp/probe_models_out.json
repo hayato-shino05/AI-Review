@@ -1,0 +1,41 @@
+[
+  {
+    "model": "openrouter/nvidia/nemotron-3.5-lightning:free",
+    "status": 200,
+    "elapsed_s": 3.4,
+    "prompt_tokens": null,
+    "completion_tokens": null,
+    "content_head": "",
+    "error": null
+  },
+  {
+    "model": "openrouter/google/gemma-4-26b-a4b-it:free",
+    "status": null,
+    "elapsed_s": 150.1,
+    "error": "ReadTimeout: HTTPConnectionPool(host='127.0.0.1', port=20128): Read timed out. (read timeout=150.0)"
+  },
+  {
+    "model": "openrouter/google/gemma-4-31b-it:free",
+    "status": null,
+    "elapsed_s": 150.1,
+    "error": "ReadTimeout: HTTPConnectionPool(host='127.0.0.1', port=20128): Read timed out. (read timeout=150.0)"
+  },
+  {
+    "model": "openrouter/baidu/ernie-5.5-flash-preview:free",
+    "status": 200,
+    "elapsed_s": 140.4,
+    "prompt_tokens": null,
+    "completion_tokens": null,
+    "content_head": "",
+    "error": null
+  },
+  {
+    "model": "tokenrouter/deepseek/deepseek-v4.1-flash-1017-free",
+    "status": 200,
+    "elapsed_s": 12.4,
+    "prompt_tokens": null,
+    "completion_tokens": null,
+    "content_head": "",
+    "error": null
+  }
+]
