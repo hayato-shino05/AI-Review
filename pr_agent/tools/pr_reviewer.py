@@ -1754,7 +1754,9 @@ class PRReviewer:
             new_findings = getattr(result, "findings", None) or []
             if not new_findings:
                 if getattr(result, "error", None):
-                    get_logger().warning(f"Business-logic pass failed open: {result.error}")
+                    get_logger().warning(
+                        f"Business-logic pass failed open: {result.error}",
+                        artifact={"stats": getattr(result, "stats", {})})
                 return
             issues.extend(new_findings)
             review["key_issues_to_review"] = issues

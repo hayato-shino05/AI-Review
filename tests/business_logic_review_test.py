@@ -61,9 +61,12 @@ def _enable_config():
 # --- module-level behavior -------------------------------------------------
 
 def test_disabled_by_default():
-    assert blr.is_enabled({}) is False
+    # Explicit disabled config keeps this hermetic: the live .secrets.toml may
+    # enable the pass for production while the shipped default stays off.
+    assert blr.is_enabled({"business_logic_pass_enabled": False}) is False
     result = blr.collect_business_logic_findings(
-        DIFF, chat_fn=lambda s, u: (_ for _ in ()).throw(AssertionError("must not be called")))
+        DIFF, chat_fn=lambda s, u: (_ for _ in ()).throw(AssertionError("must not be called")),
+        config={"business_logic_pass_enabled": False})
     assert result.enabled is False
     assert result.findings == []
 
@@ -308,6 +311,39 @@ def test_chunking_merges_and_dedupes_findings(monkeypatch):
     # each chunk saw only its own file's diff section
     assert "AAA line" in calls[0] and "BBB line" not in calls[0]
     assert "BBB line" in calls[1] and "AAA line" not in calls[1]
+
+
+def test_max_chunk_tokens_ceiling_forces_chunking(monkeypatch):
+    # Huge window -> window-derived budget would allow a single call; the
+    # absolute ceiling must still split the diff into per-file chunks.
+    monkeypatch.setattr(blr, "_input_window_tokens", lambda model: 200000)
+    big_diff = _big_file_diff("src/A.tsx", "AAA") + _big_file_diff("src/B.tsx", "BBB")
+    calls = []
+
+    def chat(system, user):
+        calls.append(user)
+        return EMPTY_YAML
+
+    config = dict(_enable_config(), business_logic_pass_max_chunk_tokens=4000)
+    result = blr.collect_business_logic_findings(big_diff, chat_fn=chat, config=config)
+    assert result.stats["chunks"] == 2
+    assert len(calls) == 2
+    assert result.stats["diff_token_budget"] <= 4000
+
+
+def test_max_chunk_tokens_zero_disables_ceiling(monkeypatch):
+    monkeypatch.setattr(blr, "_input_window_tokens", lambda model: 200000)
+    diff = _big_file_diff("src/A.tsx", "AAA")
+    calls = []
+
+    def chat(system, user):
+        calls.append(user)
+        return EMPTY_YAML
+
+    config = dict(_enable_config(), business_logic_pass_max_chunk_tokens=0)
+    result = blr.collect_business_logic_findings(diff, chat_fn=chat, config=config)
+    assert result.stats["chunks"] == 1
+    assert len(calls) == 1
 
 
 def test_chunking_dedupes_across_chunks(monkeypatch):

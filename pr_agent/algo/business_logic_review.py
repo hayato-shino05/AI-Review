@@ -45,6 +45,7 @@ SETTING_MODEL = "business_logic_pass_model"
 SETTING_TIMEOUT = "business_logic_pass_timeout_seconds"
 SETTING_REPO_CONTEXT_MAX_CHARS = "business_logic_pass_repo_context_max_chars"
 SETTING_MAX_CHUNKS = "business_logic_pass_max_chunks"
+SETTING_MAX_CHUNK_TOKENS = "business_logic_pass_max_chunk_tokens"
 ENV_ENABLED = "SHINO_BUSINESS_LOGIC_PASS"
 
 DEFAULT_TIMEOUT_SECONDS = 180.0
@@ -61,6 +62,13 @@ DEFAULT_REPO_CONTEXT_MAX_CHARS = 4000
 # exceeds one call's budget, split it on `diff --git` file boundaries into at
 # most this many chunks and merge the findings.
 DEFAULT_MAX_CHUNKS = 2
+# Absolute ceiling on diff tokens per call, independent of the model's window.
+# The window-derived budget targets ~half the context (tens of thousands of
+# tokens on large-window models), but free-tier models cannot decode a
+# ~50k-token prompt inside the timeout — production evidence: both
+# nemotron-3.5-lightning and deepseek-v4.1-flash timed out on a single chunk
+# of a large diff. Capping forces more, smaller calls via max_chunks.
+DEFAULT_MAX_CHUNK_TOKENS = 12000
 # Cap on the serialized already-reported findings shown to the pass, so a
 # finding-heavy review cannot blow up the prompt.
 _EXISTING_FINDINGS_PROMPT_CHARS = 6000
@@ -638,7 +646,12 @@ def collect_business_logic_findings(
     max_chunks = max(1, _int_pass_setting(config, SETTING_MAX_CHUNKS, DEFAULT_MAX_CHUNKS))
     token_budget, budget_stats = _diff_token_budget(
         resolved_model, system_prompt, repo_context, existing_findings or [], title, description)
+    max_chunk_tokens = _int_pass_setting(
+        config, SETTING_MAX_CHUNK_TOKENS, DEFAULT_MAX_CHUNK_TOKENS)
+    if max_chunk_tokens > 0:
+        token_budget = max(_MIN_DIFF_TOKEN_BUDGET, min(token_budget, max_chunk_tokens))
     stats.update(budget_stats)
+    stats["max_chunk_tokens"] = max_chunk_tokens
     stats["diff_tokens"] = _count_tokens(diff_text)
     stats["diff_token_budget"] = token_budget
     if stats["diff_tokens"] <= token_budget:
@@ -698,6 +711,7 @@ def collect_business_logic_findings(
 
 __all__ = ["BusinessLogicPassResult", "SETTING_ENABLED", "SETTING_MODEL",
            "SETTING_TIMEOUT", "SETTING_REPO_CONTEXT_MAX_CHARS", "SETTING_MAX_CHUNKS",
+           "SETTING_MAX_CHUNK_TOKENS",
            "ENV_ENABLED", "is_enabled",
            "collect_business_logic_findings", "parse_business_logic_findings",
            "dedup_business_logic_findings"]
