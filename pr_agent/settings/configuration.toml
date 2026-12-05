@@ -227,6 +227,13 @@ review_status_check_enabled=false
 # Outdated-rate footer (P1-7, default off): append the resolved-fraction
 # metric to the published review. The OUTDATED_RATE log line is emitted either way.
 outdated_rate_footer_enabled=false
+# Ticket-aware validation (P2-10, default off): when the PR links an issue that
+# declares acceptance criteria, append a deterministic "Acceptance Criteria
+# Traceability" table to the published review — each AC item marked COVERED or
+# UNCOVERED by keyword-overlap against the changed file paths and published
+# finding texts. No extra model call; UNCOVERED is informational, never a
+# defect. Requires the linked-issue enrichment context (Closes/Fixes #N).
+ac_traceability_enabled=false
 # Suggested fixes → one-click fix (P1-8, default off, GitHub only): when a
 # review finding's issue_content already contains a well-formed ```suggestion
 # block, keep the fence in the inline review comment instead of downgrading it
@@ -271,6 +278,12 @@ finding_verification_total_timeout_seconds=180 # wall-clock cap across all verif
 # [Informational] or dropped. Missing confidence always keeps the finding (fail-open).
 finding_confidence_threshold=0.6 # 0.0-1.0 cutoff; findings below it are gated (sweep on verifier history: TPs >=0.80, FPs median 0.60)
 finding_confidence_action="demote" # "demote" = [Informational] label, "drop" = remove finding
+# Optional per-severity override of finding_confidence_threshold (unset = flat threshold for all).
+# Higher severities get a LOWER bar (recall protection for P0/P1); lower severities tolerate a
+# HIGHER bar (FP suppression where it hurts least). TOML inline table or JSON string; a severity
+# missing from the map falls back to the flat threshold. Suggested shape (values are illustrative —
+# the n=30 verifier-history sweep showed no per-severity confidence split, so no defaults are set):
+# finding_confidence_thresholds={"P0"=0.5,"P1"=0.6,"P2"=0.7,"P3"=0.7}
 # Pre-existing tier (opt-in, also SHINO_PREEXISTING_TIER=1): the review prompt asks
 # each finding for a calibrated `confidence` and an `origin` of
 # introduced|pre_existing|uncertain, and the verifier re-classifies origin while

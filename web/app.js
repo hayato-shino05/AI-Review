@@ -273,7 +273,7 @@ const I18N = {
     "ev.recall_lbl": "Tỷ lệ recall", "ev.judge_lbl": "Điểm judge / 5",
     "empty.no_runs": "Chưa có lần chạy pipeline nào.", "empty.no_judge": "Chưa có điểm judge nào.",
     "empty.eval_runs.hint": "Bắt đầu bằng nút “Chạy eval” ở trên.",
-    "ev.ledger": "Sổ cái các lần chạy", "ev.ledger.note": "{n} bản ghi",
+    "ev.ledger": "Các lần chạy", "ev.ledger.note": "{n} bản ghi",
     "th.run_at": "Thời điểm", "th.mode": "Chế độ", "th.cases": "Cases", "th.recall": "Recall",
     "th.p1": "P1", "th.fp": "FP", "th.judge": "Judge", "th.duration": "Thời lượng",
     "empty.eval_runs": "Chưa có lần chạy eval nào.",
@@ -356,10 +356,10 @@ const I18N = {
     "kbd.close": "Đóng lớp phủ trên cùng",
 
     "an.title": "Phân tích review", "an.note": "tổng hợp các lần chạy review",
-    "an.reviews": "Review", "an.success": "Tỷ lệ thành công", "an.avg_dur": "TB thời lượng",
-    "an.findings": "Findings theo mức", "an.per_day": "Review mỗi ngày",
+    "an.reviews": "Review", "an.success": "Tỷ lệ thành công", "an.avg_dur": "Thời lượng TB",
+    "an.findings": "Findings theo mức độ", "an.per_day": "Review mỗi ngày",
     "an.findings_none": "Chưa có finding nào được ghi.",
-    "an.top_repos": "Repo nhiều nhất", "an.models": "Model đã dùng",
+    "an.top_repos": "Repo được review nhiều nhất", "an.models": "Model đã dùng",
 
     "ev.run": "Chạy eval", "ev.running": "Đang chạy…",
     "ev.busy": "Đang có một lần chạy eval",

@@ -64,7 +64,7 @@ Nhiệm vụ: Đánh giá chất lượng của [Bot review output] so với [Gr
 - [QUY TẮC 4]: Nếu Ground truth là Clean Code và Bot review chính xác KHÔNG BÁO LỖI NÀO -> BẮT BUỘC `verdict: "PASS"`, `overall: 5.0`.
 - [QUY TẮC 5] (Anti-Ceiling): `overall = 5.0` CHỈ dành cho review chỉ ra đúng vị trí (file + hàm/dòng) của TỪNG lỗi seeded trong Ground truth. Review đúng hướng nhưng chỉ mô tả chung chung -> `overall` tối đa 4.0.
 - [QUY TẮC 6] (Evidence Required): Trường `reason` BẮT BUỘC viện dẫn bằng chứng cụ thể trích từ diff/review (tên file, tên hàm/biến, số dòng). `reason` chung chung không dẫn chứng (ví dụ: "bot bắt đúng lỗi", "phân tích tốt") -> `overall` tối đa 3.0, `accuracy` tối đa 3. Quy tắc này KHÔNG áp dụng cho clean-control (Ground truth 0 lỗi): với clean case chỉ cần `reason` nêu rõ bot báo 0 findings là chính xác.
-- [QUY TẮC 7] (Language Neutrality): Ngôn ngữ của [Bot review output] (tiếng Việt, tiếng Anh, tiếng Nhật) KHÔNG phải tiêu chí chấm điểm. Chỉ đánh giá nội dung kỹ thuật: finding có đúng, có vị trí cụ thể, có hướng sửa — bất kể ngôn ngữ diễn đạt. KHÔNG trừ điểm hay FAIL chỉ vì review viết bằng tiếng Việt.
+- [QUY TẮC 7] (Language Neutrality): Ngôn ngữ của [Bot review output] (tiếng Việt, tiếng Anh, tiếng Nhật) KHÔNG phải tiêu chí chấm điểm. Chỉ đánh giá nội dung kỹ thuật: finding có đúng, có vị trí cụ thể, có hướng sửa — bất kể ngôn ngữ diễn đạt. KHÔNG trừ điểm hay FAIL chỉ vì review viết bằng tiếng Việt. Thuật ngữ kỹ thuật, tên hàm/biến, đường dẫn file giữ nguyên tiếng Anh trong review tiếng Việt/tiếng Nhật là ĐÚNG QUY ƯỚC bắt buộc — KHÔNG coi đó là lỗi ngôn ngữ, thiếu nhất quán, hay dấu hiệu hallucination.
 
 ### 3. ĐỊNH DẠNG ĐẦU RA:
 Trả về duy nhất 1 khối JSON hợp lệ, KHÔNG thêm bất kỳ lời dẫn giải hay văn bản nào bên ngoài:

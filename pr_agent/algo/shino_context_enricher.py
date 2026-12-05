@@ -179,6 +179,112 @@ def _extract_acceptance_criteria(body: str) -> str:
     return body.strip().replace("\n", " ")[:220]
 
 
+_AC_ITEM_MAX_CHARS = 200
+_AC_BULLET_RE = re.compile(r"^\s*(?:[-*•]|\d{1,2}[.)]|\[[ xX]\])\s*(?P<text>.+?)\s*$")
+_AC_HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s")
+_AC_CHECKBOX_RE = re.compile(r"^\s*[-*]\s*\[[ xX]\]\s*(?P<text>.+?)\s*$")
+
+
+def _extract_ac_items(body: str, max_items: int = 10) -> list[str]:
+    """Split an issue body's acceptance criteria into individual item strings.
+
+    Prefers bullets/plain lines in the section after an "acceptance criteria"
+    marker; falls back to task-list checkboxes anywhere in the body. Returns []
+    when no criteria can be identified — callers treat that as "no AC", never
+    as an error.
+    """
+    if not body:
+        return []
+    max_items = max(1, int(max_items or 10))
+    marker = re.search(r"acceptance\s+(?:criteria|tests?)", body, re.IGNORECASE)
+    if marker:
+        items: list[str] = []
+        plain: list[str] = []
+        for line in body[marker.end():].splitlines():
+            if _AC_HEADING_RE.match(line) and (items or plain):
+                break
+            m = _AC_BULLET_RE.match(line)
+            if m:
+                text = re.sub(r"^\[[ xX]\]\s*", "", m.group("text")).strip()
+                if text:
+                    items.append(text[:_AC_ITEM_MAX_CHARS])
+            elif line.strip() and not items and not _AC_HEADING_RE.match(line):
+                plain.append(line.strip())
+            if len(items) >= max_items:
+                break
+        if items:
+            return items[:max_items]
+        plain_items = [p[:_AC_ITEM_MAX_CHARS] for p in plain[:4]]
+        if plain_items:
+            return plain_items
+    items = []
+    for line in body.splitlines():
+        m = _AC_CHECKBOX_RE.match(line)
+        if m:
+            items.append(m.group("text")[:_AC_ITEM_MAX_CHARS])
+            if len(items) >= max_items:
+                break
+    return items
+
+
+def _linked_issue_numbers(text: str, limit: int = 3) -> list[int]:
+    """Issue numbers referenced by close/fix/resolve/refs #N links, in order."""
+    ids: list[int] = []
+    for m in _ISSUE_LINK_RE.finditer(text or ""):
+        try:
+            num = int(m.group(1))
+        except ValueError:
+            continue
+        if num not in ids:
+            ids.append(num)
+        if len(ids) >= limit:
+            break
+    return ids
+
+
+def fetch_linked_issue_ac_items(
+    git_provider: Any, pr_title: str, pr_body: str, max_items: int = 10
+) -> list[dict[str, Any]]:
+    """Structured acceptance-criteria items for issues linked from the PR (P2-10).
+
+    Returns ``[{"issue": <number>, "ac": "<item text>"}]`` — deterministic input
+    for the review's AC-coverage section. Issues without identifiable criteria
+    contribute nothing; every failure mode returns [].
+    """
+    repo_obj = getattr(git_provider, "repo_obj", None) or getattr(git_provider, "repo", None)
+    if repo_obj is None:
+        return []
+    ids = _linked_issue_numbers(" ".join([pr_title or "", pr_body or ""]))
+    if not ids:
+        return []
+    max_items = max(1, int(max_items or 10))
+
+    def _one(num: int) -> list[str]:
+        try:
+            issue = repo_obj.get_issue(num)
+        except Exception:
+            return []
+        return _extract_ac_items(getattr(issue, "body", "") or "", max_items=max_items)
+
+    results: list[dict[str, Any]] = []
+    with ThreadPoolExecutor(max_workers=min(3, len(ids))) as pool:
+        future_to_num = {pool.submit(_one, num): num for num in ids}
+        for future in as_completed(future_to_num):
+            try:
+                acs = future.result()
+            except Exception:
+                acs = []
+            for ac in acs:
+                results.append({"issue": future_to_num[future], "ac": ac})
+                if len(results) >= max_items:
+                    break
+            if len(results) >= max_items:
+                break
+    order = {num: i for i, num in enumerate(ids)}
+    results.sort(key=lambda r: (order.get(r["issue"], 999), str(r["ac"])))
+    return results[:max_items]
+
+
 def _fetch_one_issue(repo_obj: Any, num: int) -> str:
     try:
         issue = repo_obj.get_issue(num)
@@ -199,17 +305,7 @@ def fetch_linked_issues_context(
         return ""
 
     text = " ".join([pr_title or "", pr_body or ""])
-    ids: list[int] = []
-    for m in _ISSUE_LINK_RE.finditer(text):
-        try:
-            num = int(m.group(1))
-        except ValueError:
-            continue
-        if num not in ids:
-            ids.append(num)
-        if len(ids) >= 3:
-            break
-
+    ids = _linked_issue_numbers(text)
     if not ids:
         return ""
 

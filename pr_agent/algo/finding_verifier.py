@@ -40,6 +40,7 @@ import json
 import os
 import re
 import time
+import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -65,6 +66,10 @@ SETTING_TOTAL_TIMEOUT = "finding_verification_total_timeout_seconds"
 # and verdict schema stay byte-identical to the pre-tier behavior.
 SETTING_PREEXISTING_TIER = "preexisting_tier_enabled"
 ENV_PREEXISTING_TIER = "SHINO_PREEXISTING_TIER"
+# Optional per-severity confidence thresholds (see resolve_confidence_threshold).
+SETTING_CONFIDENCE_THRESHOLD = "finding_confidence_threshold"
+SETTING_CONFIDENCE_THRESHOLDS = "finding_confidence_thresholds"
+DEFAULT_CONFIDENCE_THRESHOLD = 0.4
 
 # Opt-in verifier framing: SHINO_VERIFIER_MODE=reflector switches the second
 # pass from "does the diff support this finding?" to an independent-reflector
@@ -229,6 +234,110 @@ def _float_setting(name: str, default: float) -> float:
         return value if value > 0 else default
     except (TypeError, ValueError):
         return default
+
+
+# --- Per-severity confidence thresholds ---
+
+_SEVERITY_TOKEN_RE = re.compile(r"\b(P[0-3])\b", re.IGNORECASE)
+
+
+def _section_value(section: Any, name: str, default: Any = None) -> Any:
+    """Read ``name`` from a settings section (dict or dynconf-style object)."""
+    if section is None:
+        return default
+    try:
+        if isinstance(section, dict):
+            return section.get(name, default)
+        getter = getattr(section, "get", None)
+        if callable(getter):
+            return getter(name, default)
+        return getattr(section, name, default)
+    except Exception:
+        return default
+
+
+def _severity_key(severity: Any) -> str | None:
+    """Normalize a severity to ``"P0"``-``"P3"`` (accepts str, ``[P1]``, objects
+    with ``p_code``); ``None`` when no severity token is present."""
+    if severity is None:
+        return None
+    if hasattr(severity, "p_code"):
+        try:
+            severity = severity.p_code
+        except Exception:
+            return None
+    match = _SEVERITY_TOKEN_RE.search(str(severity).strip())
+    return match.group(1).upper() if match else None
+
+
+def _parse_threshold_map(value: Any) -> dict[str, float]:
+    """Parse ``finding_confidence_thresholds`` into ``{"P0": 0.5, ...}``.
+
+    Accepts an already-parsed dict (TOML inline table via tomllib), a TOML
+    inline-table string (``{"P0"=0.5, "P1"=0.6}``), or a JSON string
+    (``{"P0": 0.5}``). Malformed input, non-dict results, unknown severity
+    keys, and out-of-range values are skipped — the map never raises.
+    """
+    if value is None:
+        return {}
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return {}
+        parsed: Any = None
+        try:
+            parsed = tomllib.loads(f"__thresholds__ = {text}")["__thresholds__"]
+        except Exception:
+            try:
+                parsed = json.loads(text)
+            except Exception:
+                parsed = None
+        if not isinstance(parsed, dict):
+            return {}
+        items = parsed.items()
+    elif isinstance(value, dict):
+        items = value.items()
+    else:
+        return {}
+    thresholds: dict[str, float] = {}
+    for key, raw in items:
+        sev = _severity_key(key)
+        if sev is None:
+            continue
+        try:
+            threshold = float(raw)
+        except (TypeError, ValueError):
+            continue
+        if 0.0 < threshold <= 1.0:
+            thresholds[sev] = threshold
+    return thresholds
+
+
+def resolve_confidence_threshold(severity: Any = None, settings: Any = None) -> float:
+    """Resolve the confidence-gating cutoff for one finding.
+
+    ``[pr_reviewer].finding_confidence_thresholds`` (TOML inline table or JSON
+    string) may set a per-severity cutoff; a hit wins, otherwise the flat
+    ``finding_confidence_threshold`` applies (default 0.4). Rationale: higher
+    severities get a lower bar for recall protection, lower severities a
+    higher bar for FP suppression where it hurts least. ``settings`` is the
+    ``pr_reviewer`` config section; when omitted the live settings are read.
+    Out-of-range flat values are returned as-is — the caller's gating decides
+    how to treat them, matching existing ``pr_reviewer`` behavior.
+    """
+    section = settings if settings is not None \
+        else getattr(get_settings(), "pr_reviewer", None)
+    key = _severity_key(severity)
+    if key is not None:
+        mapped = _parse_threshold_map(
+            _section_value(section, SETTING_CONFIDENCE_THRESHOLDS))
+        if key in mapped:
+            return mapped[key]
+    try:
+        return float(_section_value(
+            section, SETTING_CONFIDENCE_THRESHOLD, DEFAULT_CONFIDENCE_THRESHOLD))
+    except (TypeError, ValueError):
+        return DEFAULT_CONFIDENCE_THRESHOLD
 
 
 def _model(config: Any = None, model: str | None = None) -> str:

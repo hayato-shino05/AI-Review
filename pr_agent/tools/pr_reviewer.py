@@ -36,6 +36,7 @@ from pr_agent.algo.finding_verifier import (
     ORIGIN_PRE_EXISTING,
     normalize_finding_origin,
     preexisting_tier_enabled,
+    resolve_confidence_threshold,
     verify_findings,
 )
 from pr_agent.algo.output_models import PRReview, parse_failure_modes
@@ -126,11 +127,13 @@ try:
     from pr_agent.algo.shino_context_enricher import (
         collect_path_based_rules,
         fetch_linked_issues_context,
+        fetch_linked_issue_ac_items,
         extract_developer_suppressions,
     )
 except Exception:  # shino module may not be importable in some environments
     collect_path_based_rules = None  # type: ignore[assignment]
     fetch_linked_issues_context = None  # type: ignore[assignment]
+    fetch_linked_issue_ac_items = None  # type: ignore[assignment]
     extract_developer_suppressions = None  # type: ignore[assignment]
 
 MAX_REVIEW_COVERAGE_FILES = 50
@@ -335,6 +338,94 @@ def compute_outdated_rate(state) -> tuple[float, int, int] | None:
         if isinstance(finding, dict) and finding.get("state") == "RESOLVED"
     )
     return resolved / len(findings), resolved, len(findings)
+
+
+# --- P2-10 ticket-aware validation: AC traceability -------------------------
+# Deterministic keyword-overlap matching between each linked-issue acceptance
+# criterion and the changed file paths + published finding texts. No model
+# call; UNCOVERED is informational, never a defect.
+_AC_TRACE_MAX_ITEMS = 10
+_AC_TRACE_THRESHOLD = 0.3
+_AC_TRACE_TOKEN_RE = re.compile(r"[a-z0-9]+")
+_AC_TRACE_STOPWORDS = frozenset({
+    "a", "an", "the", "and", "or", "of", "to", "in", "for", "on", "with", "is",
+    "are", "be", "been", "being", "by", "as", "at", "from", "that", "this",
+    "it", "its", "when", "if", "not", "no", "should", "must", "can", "could",
+    "will", "would", "has", "have", "had", "via", "per", "all", "any", "each",
+    "into", "than", "then", "them", "they", "their", "there", "which", "who",
+    "what", "how", "do", "does", "did", "done", "shall", "may", "might", "we",
+    "you", "he", "she", "i", "also", "only", "just", "about", "after",
+    "before", "during", "over", "under", "again", "once", "here", "where",
+    "why", "because", "while", "until", "both", "more", "most", "other",
+    "some", "such", "own", "same", "so", "too", "very", "user", "users",
+})
+
+
+def _ac_trace_tokens(text: str) -> set:
+    return {
+        t for t in _AC_TRACE_TOKEN_RE.findall((text or "").lower())
+        if t not in _AC_TRACE_STOPWORDS and len(t) > 1
+    }
+
+
+def _ac_trace_score(ac_tokens: set, doc_tokens: set) -> float:
+    """Token-containment score: fraction of AC tokens present in the document."""
+    if not ac_tokens or not doc_tokens:
+        return 0.0
+    return len(ac_tokens & doc_tokens) / len(ac_tokens)
+
+
+def _ac_trace_table_cell(text: str, limit: int = 160) -> str:
+    cell = re.sub(r"\s+", " ", str(text or "")).strip().replace("|", "\\|")
+    return cell[:limit]
+
+
+def _ac_traceability_markdown(ac_items, file_paths, findings,
+                              max_items: int = _AC_TRACE_MAX_ITEMS) -> str:
+    """Render the deterministic AC-coverage table; "" when nothing to show."""
+    items = [
+        it for it in (ac_items or [])
+        if isinstance(it, dict) and str(it.get("ac") or "").strip()
+    ][:max_items]
+    if not items:
+        return ""
+
+    docs: list[tuple[str, set]] = []
+    for path in file_paths or []:
+        path = str(path or "").strip()
+        if path:
+            docs.append((f"`{_ac_trace_table_cell(path, 120)}`", _ac_trace_tokens(path)))
+    for finding in findings or []:
+        if not isinstance(finding, dict):
+            continue
+        label = str(
+            finding.get("issue_header") or finding.get("relevant_file") or "finding"
+        ).strip() or "finding"
+        text = " ".join(str(finding.get(k) or "") for k in (
+            "issue_header", "issue_content", "relevant_file"))
+        docs.append((_ac_trace_table_cell(label, 80), _ac_trace_tokens(text)))
+
+    rows = []
+    for item in items:
+        ac_text = _ac_trace_table_cell(item["ac"])
+        issue_num = item.get("issue")
+        prefix = f"Issue #{issue_num}: " if issue_num else ""
+        ac_tokens = _ac_trace_tokens(str(item["ac"]))
+        best_label, best_score = "", 0.0
+        for label, doc_tokens in docs:
+            score = _ac_trace_score(ac_tokens, doc_tokens)
+            if score > best_score:
+                best_label, best_score = label, score
+        if best_score >= _AC_TRACE_THRESHOLD and best_label:
+            rows.append(f"| {prefix}{ac_text} | COVERED | {best_label} |")
+        else:
+            rows.append(f"| {prefix}{ac_text} | UNCOVERED | — |")
+
+    return (
+        "\n\n<hr>\n\n## Acceptance Criteria Traceability\n\n"
+        "| AC item | Status | Evidence |\n| --- | --- | --- |\n"
+        + "\n".join(rows)
+    )
 
 
 # --- P1-3 conservative auto-approve -----------------------------------------
@@ -619,6 +710,9 @@ class PRReviewer:
         self._pending_sink_output = None
         self._shino_review_profile = get_settings().pr_reviewer.get("review_profile", "balanced")
         self._shino_suppressions = None
+        # Structured AC items for the P2-10 traceability footer; populated by
+        # _attach_shino_context when pr_reviewer.ac_traceability_enabled is on.
+        self._ac_traceability_items = None
         previous_findings = self._load_previous_findings_context()
         question_str, answer_str = self._get_user_answers()
         self.pr_description, self.pr_description_files = (
@@ -1906,6 +2000,25 @@ class PRReviewer:
                 "Pre-existing tier demoted findings",
                 artifact={"demoted": demoted})
 
+    @staticmethod
+    def _finding_confidence_threshold(finding, default_threshold: float) -> float:
+        """Per-severity confidence cutoff; falls back to the flat threshold.
+
+        ``[pr_reviewer].finding_confidence_thresholds`` may map P0-P3 to their
+        own cutoffs (higher severities a lower bar for recall, lower severities
+        a higher bar for FP suppression). Any failure resolves to the flat
+        threshold so gating never breaks a review.
+        """
+        try:
+            header = str(finding.get("issue_header") if isinstance(finding, dict)
+                         else getattr(finding, "issue_header", "") or "")
+            content = str(finding.get("issue_content") if isinstance(finding, dict)
+                          else getattr(finding, "issue_content", "") or "")
+            severity = classify_issue_severity(header, content)
+            return resolve_confidence_threshold(getattr(severity, "p_code", None))
+        except Exception:
+            return default_threshold
+
     def _apply_finding_confidence_gating(self, issues: list, result, review: dict) -> None:
         """Demote or drop findings whose calibrated confidence is below threshold.
 
@@ -1947,7 +2060,8 @@ class PRReviewer:
                 confidence = float(confidence)
             except (TypeError, ValueError):
                 continue
-            if not 0.0 <= confidence < threshold:
+            finding_threshold = self._finding_confidence_threshold(finding, threshold)
+            if not 0.0 <= confidence < finding_threshold:
                 continue
             gated += 1
             if action == "drop":
@@ -1996,6 +2110,48 @@ class PRReviewer:
             or "No major issues detected" not in pr_review
         )
 
+    def _ac_traceability_section(self, data) -> str:
+        """Build the '## Acceptance Criteria Traceability' footer (P2-10).
+
+        Gated by ``pr_reviewer.ac_traceability_enabled`` (default off). Uses the
+        AC items cached by ``_attach_shino_context`` (lazy-fetching only when
+        that step never ran), the PR's changed file paths, and the finalized
+        ``key_issues_to_review`` findings. Fails open — any error returns "".
+        """
+        try:
+            if not _as_bool(get_settings().pr_reviewer.get("ac_traceability_enabled", False)):
+                return ""
+            items = getattr(self, "_ac_traceability_items", None)
+            if items is None and fetch_linked_issue_ac_items is not None:
+                try:
+                    pr = getattr(self.git_provider, "pr", None)
+                    items = fetch_linked_issue_ac_items(
+                        self.git_provider,
+                        getattr(pr, "title", "") or "",
+                        getattr(self, "pr_description", "") or "",
+                        max_items=_AC_TRACE_MAX_ITEMS,
+                    ) or []
+                except Exception:
+                    items = []
+            if not items:
+                return ""
+            file_paths = []
+            try:
+                for f in self.git_provider.get_diff_files() or []:
+                    name = f.get("filename") if isinstance(f, dict) else getattr(f, "filename", "")
+                    if name:
+                        file_paths.append(str(name))
+            except Exception:
+                file_paths = []
+            findings = []
+            review = data.get("review") if isinstance(data, dict) else None
+            if isinstance(review, dict):
+                findings = review.get("key_issues_to_review") or []
+            return _ac_traceability_markdown(items, file_paths, findings)
+        except Exception as e:
+            get_logger().warning(f"AC traceability skipped: {type(e).__name__}: {e}")
+            return ""
+
     def _attach_shino_context(self) -> None:
         """Gộp an toàn ngữ cảnh Shino vào extra_instructions (không bao giờ vỡ luồng review).
 
@@ -2018,6 +2174,18 @@ class PRReviewer:
             ) or ""
         except Exception:
             linked_issues = ""
+        # P2-10: fetch structured AC items once here so the review footer can
+        # render the coverage table without a second issue-API roundtrip.
+        try:
+            if (
+                fetch_linked_issue_ac_items is not None
+                and _as_bool(get_settings().pr_reviewer.get("ac_traceability_enabled", False))
+            ):
+                self._ac_traceability_items = fetch_linked_issue_ac_items(
+                    self.git_provider, pr_title, pr_body, max_items=_AC_TRACE_MAX_ITEMS
+                ) or []
+        except Exception:
+            self._ac_traceability_items = []
         extra = self.vars.get("extra_instructions", "") or ""
         chunks = [c for c in [path_rules, linked_issues] if c]
         if chunks:
@@ -2887,6 +3055,13 @@ class PRReviewer:
                 markdown_text = (markdown_text or "") + (
                     f"\n\n<sub>Outdated findings rate: {resolved}/{total} resolved "
                     f"({rate * 100:.0f}%)</sub>")
+
+        # P2-10: deterministic acceptance-criteria coverage table for linked
+        # issues; "" (and therefore no section) when the flag is off or the
+        # linked issue declares no AC items.
+        ac_section = self._ac_traceability_section(data)
+        if ac_section:
+            markdown_text = (markdown_text or "") + ac_section
 
         if self._review_state_result is not None:
             state_result = self._review_state_result
