@@ -292,8 +292,12 @@ finding_confidence_action="demote" # "demote" = [Informational] label, "drop" = 
 # they do not count toward blocking. Off by default.
 preexisting_tier_enabled=false
 # Static-analysis triage (opt-in): run configured linters (ruff/bandit/eslint/semgrep/...)
-# on the changed files and annotate LLM findings a linter also flags. Also enabled by
-# SHINO_STATIC_TRIAGE=1. Fails open — linter problems never block a review.
+# on the changed files. Two consumers share one linter run per review: the top
+# findings are injected into the review prompt as an untrusted
+# STATIC_ANALYSIS_FINDINGS block (pre-review, ~30s budget, top 10), and LLM
+# findings a linter also flags are annotated with corroboration evidence
+# (post-review). Also enabled by SHINO_STATIC_TRIAGE=1. Fails open — linter
+# problems never block a review.
 static_triage_enabled=false
 # Repo knowledge (P3.1, default on): deterministic existence checks of the files,
 # imports, classes, and route registrations referenced by the changed files,

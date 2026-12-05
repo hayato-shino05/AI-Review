@@ -968,6 +968,26 @@ def format_for_prompt(result: TriageResult,
     return cut + notice + "\n" + _CLOSE
 
 
+def format_context_block(result: TriageResult,
+                         max_findings: int = 10,
+                         max_chars: Optional[int] = 1500) -> str:
+    """Render the top-N linter findings as a bounded pre-review context block.
+
+    Same delimiter-safe ``<STATIC_ANALYSIS_FINDINGS>`` block as
+    ``format_for_prompt`` but limited to ``max_findings`` entries (errors
+    first, then path/line) and a smaller char budget, sized for injection
+    into ``repo_context`` before the LLM call.  Returns "" when the feature
+    is disabled or produced no findings so callers can inject unconditionally.
+    """
+    if result is None or not result.enabled or not result.findings:
+        return ""
+    ordered = sorted(result.findings,
+                     key=lambda f: (-_SEVERITY_ORDER.get(f.severity, 0),
+                                    f.path, f.line))
+    trimmed = TriageResult(enabled=True, findings=ordered[:max_findings])
+    return format_for_prompt(trimmed, max_chars=max_chars)
+
+
 __all__ = [
     "StaticFinding",
     "TriageResult",
@@ -975,4 +995,5 @@ __all__ = [
     "triage_changed_files",
     "match_llm_finding",
     "format_for_prompt",
+    "format_context_block",
 ]

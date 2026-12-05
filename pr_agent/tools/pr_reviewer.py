@@ -697,6 +697,7 @@ class PRReviewer:
         self.ai_handler = ai_handler()
         self.ai_handler.main_pr_language = self.main_language
         self.patches_diff = None
+        self._static_triage_result = None
         self.remaining_files_list = []
         self.partial_files_list = []
         self.prediction = None
@@ -1871,9 +1872,13 @@ class PRReviewer:
             cfg = self._static_triage_config()
             if cfg is None or not cfg.enabled:
                 return
-            result = _static_triage.triage_changed_files(
-                self.git_provider.get_diff_files(), cfg)
-            self._static_triage_result = result
+            # Reuse the pre-review run when _attach_static_triage_context
+            # already executed the linters for this review.
+            result = getattr(self, "_static_triage_result", None)
+            if result is None or not getattr(result, "enabled", False):
+                result = _static_triage.triage_changed_files(
+                    self.git_provider.get_diff_files(), cfg)
+                self._static_triage_result = result
             get_logger().info(
                 "Static triage completed",
                 artifact={
@@ -2290,6 +2295,64 @@ class PRReviewer:
         existing = _REPO_INSTRUCTIONS_SECTION_RE.sub("", existing).rstrip()
         self.vars["repo_context"] = f"{existing}\n\n{block}" if existing else block
 
+    def _attach_static_triage_context(self) -> None:
+        """Append top linter findings to ``repo_context`` before the LLM call.
+
+        Opt-in (``pr_reviewer.static_triage_enabled`` / ``SHINO_STATIC_TRIAGE``):
+        runs the configured linters on the changed files with a ~30s wall-clock
+        budget and injects the top findings as an untrusted
+        ``STATIC_ANALYSIS_FINDINGS`` block so the reviewer can weigh them
+        instead of re-deriving style findings itself. The run is cached on
+        ``self._static_triage_result`` and reused by ``_apply_static_triage``
+        for post-review corroboration, so linters execute at most once per
+        review. Idempotent across model fallbacks like the sibling attach
+        methods; fails open.
+        """
+        try:
+            if _static_triage is None:
+                return
+            cfg = self._static_triage_config()
+            if cfg is None or not cfg.enabled:
+                return
+            # Pre-review pass is latency-sensitive: cap the wall-clock budget
+            # well below the module default (120s) regardless of env config.
+            cfg.total_budget_s = min(cfg.total_budget_s, 30.0)
+            # Let linters fall back to on-disk files for incomplete diff
+            # content when a local checkout is available.
+            try:
+                from pr_agent.algo import repo_knowledge as _rk
+                root = _rk._local_repo_root(self.git_provider)
+            except Exception:
+                root = None
+            if root is not None:
+                cfg.workdir = str(root)
+            result = getattr(self, "_static_triage_result", None)
+            if result is None or not getattr(result, "enabled", False):
+                result = _static_triage.triage_changed_files(
+                    self.git_provider.get_diff_files(), cfg)
+                self._static_triage_result = result
+            get_logger().info(
+                "Static triage pre-review context",
+                artifact={
+                    "tools": result.tools_used,
+                    "files_linted": result.files_linted,
+                    "findings": len(result.findings),
+                    "warnings": result.warnings[:5],
+                    "elapsed_s": round(result.elapsed_s, 2),
+                })
+            block = _static_triage.format_context_block(result)
+            if not block:
+                return
+            existing = self.vars.get("repo_context", "") or ""
+            existing = re.sub(
+                r"<STATIC_ANALYSIS_FINDINGS>.*?</STATIC_ANALYSIS_FINDINGS>",
+                "", existing, flags=re.DOTALL,
+            ).rstrip()
+            self.vars["repo_context"] = f"{existing}\n\n{block}" if existing else block
+        except Exception as e:
+            get_logger().warning(
+                f"Static triage context skipped: {type(e).__name__}: {e}")
+
     def _repo_knowledge_paths(self) -> list[str]:
         try:
             paths = self.git_provider.get_pr_file_paths()
@@ -2395,6 +2458,7 @@ class PRReviewer:
             self._attach_repo_knowledge()
             self._attach_team_learnings()
             self._attach_repo_instructions()
+            self._attach_static_triage_context()
         if chunking_enabled and (self.remaining_files_list or has_incomplete_chunk_plan):
             prepared_diff = output if isinstance(output, PreparedPRDiff) else None
             if await self._prepare_chunked_prediction(model, prepared_diff):
