@@ -230,3 +230,44 @@ def test_reflector_default_labels_unchanged(monkeypatch):
     assert "may be CONFIRMED or REFUTED when the REPO EVIDENCE" not in system
     assert "ADDITIONAL CONTEXT (weaker evidence than the diff)" in user
     assert "=== DIFF (your only evidence) ===" in user
+
+
+def test_evidence_mode_prompt_and_drop(monkeypatch):
+    monkeypatch.setenv(fv.VERIFIER_MODE_ENV, "evidence")
+
+    def chat(system, user):
+        return ('[{"index": 1, "verdict": "INSUFFICIENT_EVIDENCE",'
+                ' "evidence": "src/a.py:1", "reason": "speculative",'
+                ' "confidence": 0.3}]')
+
+    result = fv.verify_findings(_FINDINGS, _DIFF, chat_fn=chat, config={})
+    assert result.stats["mode"] == "evidence"
+    assert result.stats["insufficient_dropped"] == 1
+    assert result.kept == [] and len(result.dropped) == 1
+
+
+def test_evidence_mode_keeps_confirmed_and_refuted_semantics(monkeypatch):
+    monkeypatch.setenv(fv.VERIFIER_MODE_ENV, "evidence")
+    findings = [
+        {"relevant_file": "src/a.py", "issue_content": "real bug"},
+        {"relevant_file": "src/b.py", "issue_content": "wrong claim"},
+    ]
+
+    def chat(system, user):
+        assert "directly demonstrate the defect" in system
+        assert "dropped in this mode" in system
+        return ('[{"index": 1, "verdict": "CONFIRMED", "evidence": "src/a.py:1",'
+                ' "reason": "ok", "confidence": 0.9},'
+                '{"index": 2, "verdict": "REFUTED", "evidence": "src/b.py:1",'
+                ' "reason": "guarded", "confidence": 0.9}]')
+
+    result = fv.verify_findings(findings, _DIFF, chat_fn=chat, config={})
+    assert len(result.kept) == 1 and len(result.dropped) == 1
+    assert result.stats["insufficient_dropped"] == 0
+
+
+def test_evidence_mode_still_repo_aware(monkeypatch):
+    monkeypatch.setenv(fv.VERIFIER_MODE_ENV, "evidence")
+    _result, (system, _user) = _run_verify(monkeypatch, extra_context=_REPO_BLOCK)
+    assert "REPO EVIDENCE section may be present" in system
+    assert "directly demonstrate the defect" in system

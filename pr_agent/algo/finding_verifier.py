@@ -79,6 +79,11 @@ DEFAULT_CONFIDENCE_THRESHOLD = 0.4
 VERIFIER_MODE_ENV = "SHINO_VERIFIER_MODE"
 VERIFIER_MODE_CURRENT = "current"
 VERIFIER_MODE_REFLECTOR = "reflector"
+# Opt-in high-precision framing: SHINO_VERIFIER_MODE=evidence requires CONFIRMED
+# to rest on direct proof in the shown code and DROPS INSUFFICIENT_EVIDENCE
+# findings instead of keeping them. Trades recall on context-dependent findings
+# for precision on speculative/design-critique findings.
+VERIFIER_MODE_EVIDENCE = "evidence"
 # Opt-in framing for verifications that carry a REPO EVIDENCE block: the
 # verifier may CONFIRM/REFUTE findings settled by real repository content,
 # not just the diff. Also activated automatically whenever the collected
@@ -475,6 +480,21 @@ def _system_prompt(tier_enabled: bool, repo_aware: bool = False) -> str:
         _REPO_EVIDENCE_RULE + "- Every verdict requires an evidence citation", 1)
 
 
+_EVIDENCE_VERDICT_OLD = """- Verdicts:
+  - CONFIRMED: the code shown supports the finding as written.
+  - REFUTED: the code shown contradicts the finding, or the claimed defect cannot occur given the shown code.
+  - INSUFFICIENT_EVIDENCE: the finding may be true but the provided context does not contain enough code to confirm or refute it — including findings that are technically plausible yet not actionable given only the code shown."""
+
+_EVIDENCE_VERDICT_NEW = """- Verdicts:
+  - CONFIRMED: the cited lines directly demonstrate the defect — a reader can point at the exact shown line where the claimed failure occurs or is introduced. "Consistent with the finding" or "not disproven by the shown code" is NOT sufficient.
+  - REFUTED: the code shown contradicts the finding, or the claimed defect cannot occur given the shown code.
+  - INSUFFICIENT_EVIDENCE: everything else — including plausible-but-unproven claims, findings whose truth depends on callers/config/code outside the shown diff, missing documentation or safeguards against hypothetical misuse, and alternative-design critiques. INSUFFICIENT_EVIDENCE findings are dropped in this mode, so use it whenever the shown lines alone do not prove the defect."""
+
+
+def _apply_evidence_framing(prompt: str) -> str:
+    return prompt.replace(_EVIDENCE_VERDICT_OLD, _EVIDENCE_VERDICT_NEW)
+
+
 def _build_user_prompt(batch: Sequence[Any], offset: int, diff_context: str,
                        extra_context: str = "") -> str:
     findings_block = "\n\n".join(
@@ -577,12 +597,14 @@ def _build_reflector_user_prompt(batch: Sequence[Any], offset: int, diff_context
 
 def _verifier_mode() -> str:
     """Resolve the prompt framing: ``SHINO_VERIFIER_MODE`` opts into
-    ``reflector`` or ``repo``; anything else keeps ``current``."""
+    ``reflector``, ``repo`` or ``evidence``; anything else keeps ``current``."""
     mode = os.environ.get(VERIFIER_MODE_ENV, "").strip().lower()
     if mode == VERIFIER_MODE_REFLECTOR:
         return VERIFIER_MODE_REFLECTOR
     if mode == VERIFIER_MODE_REPO:
         return VERIFIER_MODE_REPO
+    if mode == VERIFIER_MODE_EVIDENCE:
+        return VERIFIER_MODE_EVIDENCE
     return VERIFIER_MODE_CURRENT
 
 
@@ -804,6 +826,10 @@ def verify_findings(
         system_prompt = (_REFLECTOR_SYSTEM_PROMPT_REPO if repo_aware
                          else _REFLECTOR_SYSTEM_PROMPT)
         build_prompt = _build_reflector_user_prompt
+    elif mode == VERIFIER_MODE_EVIDENCE:
+        system_prompt = _apply_evidence_framing(
+            _system_prompt(tier_enabled, repo_aware=repo_aware))
+        build_prompt = _build_user_prompt
     else:
         system_prompt = _system_prompt(tier_enabled, repo_aware=repo_aware)
         build_prompt = _build_user_prompt
@@ -918,18 +944,25 @@ def verify_findings(
         return VerificationResult(kept=list(findings_list), stats=stats, enabled=enabled,
                                   error=f"{type(e).__name__}: {e}")
 
+    drop_insufficient = mode == VERIFIER_MODE_EVIDENCE
     verdict_by_index = {record.index: record for record in records}
     kept: list[Any] = []
     dropped: list[tuple[Any, VerdictRecord]] = []
+    insufficient_dropped = 0
     for i, finding in enumerate(findings_list):
         record = verdict_by_index.get(i)
         if record is not None and record.verdict == FindingVerdict.REFUTED:
             dropped.append((finding, record))
+        elif (drop_insufficient and record is not None
+              and record.verdict == FindingVerdict.INSUFFICIENT_EVIDENCE):
+            dropped.append((finding, record))
+            insufficient_dropped += 1
         else:
             kept.append(finding)
 
     stats.update({
         "kept": len(kept), "dropped": len(dropped),
+        "insufficient_dropped": insufficient_dropped,
         "confirmed": sum(1 for r in records if r.verdict == FindingVerdict.CONFIRMED),
         "insufficient_evidence": sum(1 for r in records if r.verdict == FindingVerdict.INSUFFICIENT_EVIDENCE),
         "unparsed": sum(1 for r in records if r.verdict == FindingVerdict.UNPARSED),
