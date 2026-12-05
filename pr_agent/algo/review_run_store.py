@@ -58,8 +58,23 @@ REVIEW_ACTIONS = frozenset({"review", "review_pr", "auto_review", "answer"})
 # WHAT was flagged without letting one JSONL line grow unbounded.
 MAX_FINDING_ITEMS = 20
 MAX_FINDING_TITLE_CHARS = 140
+MAX_FINDING_CONTENT_CHARS = 600
+MAX_FINDING_REASONING_CHARS = 400
+MAX_FINDING_SUGGESTION_CHARS = 800
 MAX_RUN_LINE_BYTES = 32 * 1024
 _MAX_TEXT_FIELD_CHARS = 200
+
+# Optional suggestion-ish fields some issue sources may carry (the review
+# schema itself has no suggestion field — extra="forbid" — but state records
+# and other producers can add one).
+_SUGGESTION_FIELD_KEYS = (
+    "suggestion",
+    "improvement",
+    "suggested_change",
+    "issue_suggestion",
+    "fix_suggestion",
+    "code_suggestion",
+)
 
 _WS_RE = re.compile(r"\s+")
 _BOLD_LINE_RE = re.compile(r"^\*\*(?P<title>[^*\n]+)\*\*\s*$")
@@ -132,6 +147,41 @@ def _issue_start_line(issue: dict) -> int | None:
     )
 
 
+def _issue_end_line(issue: dict) -> int | None:
+    return _as_line(issue.get("end_line") or issue.get("line_end"))
+
+
+def _clip_text(value, limit: int) -> str:
+    """Whitespace-normalize and cap a free-text field; "" when absent."""
+    if value is None or isinstance(value, bool):
+        return ""
+    return _WS_RE.sub(" ", str(value)).strip()[:limit]
+
+
+def _issue_confidence(issue: dict) -> float | None:
+    """Calibrated 0.0-1.0 confidence, or None when absent/out of range."""
+    value = issue.get("confidence")
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = float(str(value).strip().rstrip("%"))
+    except (TypeError, ValueError):
+        return None
+    text = str(value).strip()
+    if text.endswith("%") or (number > 1.0 and number == int(number)
+                              and number <= 100.0):
+        number /= 100.0
+    return number if 0.0 <= number <= 1.0 else None
+
+
+def _issue_suggestion(issue: dict) -> str:
+    for key in _SUGGESTION_FIELD_KEYS:
+        text = _clip_text(issue.get(key), MAX_FINDING_SUGGESTION_CHARS)
+        if text:
+            return text
+    return ""
+
+
 def _finding_title(header: str, content: str) -> str:
     """Display title: the explicit header, else the body's bold lead line."""
     title = header.strip()
@@ -164,11 +214,15 @@ def summarize_finding_details(
     issues: Iterable[Any] | None,
     max_items: int = MAX_FINDING_ITEMS,
 ) -> list[dict]:
-    """Compact per-finding payload for the run record (severity/file/line/title/id).
+    """Compact per-finding payload for the run record.
 
-    Same issue sources as :func:`summarize_findings`; capped at ``max_items``
-    and title-truncated so a run line stays small. Best-effort: malformed
-    entries are skipped, never raised.
+    Each item carries severity/file/line/title/id plus, when present on the
+    source issue, the finding body (``content``), ``reasoning``,
+    ``confidence``, ``end_line`` and a ``suggestion`` text — enough for the
+    dashboard detail view to render full findings. Capped at ``max_items``
+    and field-truncated so a run line stays small; ``_bound_record_size``
+    sheds findings from the tail if the line still exceeds the byte cap.
+    Best-effort: malformed entries are skipped, never raised.
     """
     details: list[dict] = []
     for issue in issues or []:
@@ -191,6 +245,12 @@ def summarize_finding_details(
                 "line": _issue_start_line(issue),
                 "title": _finding_title(header, content),
                 "finding_id": _finding_id(issue, header, content, path),
+                "content": _clip_text(content, MAX_FINDING_CONTENT_CHARS),
+                "reasoning": _clip_text(
+                    issue.get("reasoning"), MAX_FINDING_REASONING_CHARS),
+                "confidence": _issue_confidence(issue),
+                "end_line": _issue_end_line(issue),
+                "suggestion": _issue_suggestion(issue),
             }
             details.append({k: v for k, v in item.items() if v not in (None, "")})
         except Exception:

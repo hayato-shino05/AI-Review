@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -82,7 +83,7 @@ def _ttl_get(key):
     return payload
 
 
-def _ttl_set(key, payload):
+def _ttl_set(key, payload, ttl_s: float | None = None):
     if len(_TTL_CACHE) >= _TTL_CACHE_MAX:
         now = time.time()
         for k in [k for k, v in _TTL_CACHE.items() if v[0] <= now]:
@@ -90,7 +91,8 @@ def _ttl_set(key, payload):
         if len(_TTL_CACHE) >= _TTL_CACHE_MAX:
             oldest = min(_TTL_CACHE, key=lambda k: _TTL_CACHE[k][0])
             _TTL_CACHE.pop(oldest, None)
-    _TTL_CACHE[key] = (time.time() + _DASH_TTL, payload)
+    _TTL_CACHE[key] = (time.time() + (ttl_s if ttl_s is not None else _DASH_TTL),
+                       payload)
 
 
 def _file_cached(path: Path, extra, fn):
@@ -430,9 +432,20 @@ _RUN_TEXT_FIELDS = ("ts", "repo", "pr", "level", "trigger", "command",
                     "outcome", "model", "error", "head_sha")
 _RUN_COUNT_FIELDS = ("findings_count", "p0_count", "p1_count", "p2_count",
                      "p3_count")
-_FINDING_KEYS = ("severity", "file", "line", "title", "finding_id")
+_FINDING_KEYS = ("severity", "file", "line", "title", "finding_id",
+                 "content", "reasoning", "confidence", "end_line",
+                 "suggestion")
 _FINDING_MAX_ITEMS = 20
 _FINDING_FIELD_MAX = 500
+# Per-field caps mirror review_run_store's truncation bounds; everything is
+# stringified on the way out, so these bound the serialized size.
+_FINDING_FIELD_MAX_CHARS = {
+    "content": 800,
+    "reasoning": 400,
+    "confidence": 40,
+    "end_line": 20,
+    "suggestion": 800,
+}
 
 
 def _runs_path() -> Path:
@@ -500,7 +513,8 @@ def _sanitize_findings(v) -> list:
                 continue
             if not isinstance(val, (str, int, float)):
                 continue
-            f[k] = str(val)[:_FINDING_FIELD_MAX]
+            cap = _FINDING_FIELD_MAX_CHARS.get(k, _FINDING_FIELD_MAX)
+            f[k] = str(val)[:cap]
         if f:
             out.append(f)
     return out
@@ -574,6 +588,148 @@ async def review_runs(repo: str = "", pr: str = "", outcome: str = "",
                 if str(r.get("outcome") or "").lower() == want]
     resp = JSONResponse(runs[:limit])
     _ttl_set(key, resp.body)
+    return resp
+
+
+# ---------------------------------------------------------------------------
+# PR detail (Cubic/Greptile-style): GitHub PR metadata + per-file patches plus
+# the latest review run's findings for the same repo+pr. The GitHub fetch
+# fails soft — any API/credential error still returns 200 with meta=None so
+# the UI degrades to the findings-only view. Tokens are never logged.
+# ---------------------------------------------------------------------------
+
+_PR_REPO_RE = re.compile(r"^[\w.-]+/[\w.-]+$")
+_PR_DETAIL_FILES_MAX = 100
+_PR_DETAIL_PATCH_BUDGET = 150_000
+_PR_DETAIL_TTL_S = 60.0
+
+
+def _github_client():
+    """Build an authenticated PyGithub client from the configured credentials.
+
+    Prefers the GitHub App installation token (app_id + private_key +
+    installation_id) and falls back to ``github.user_token``. Raises when no
+    usable credential is configured.
+    """
+    from github import Auth, Github
+    from pr_agent.config_loader import get_settings
+
+    gh = get_settings().github
+    app_id = getattr(gh, "app_id", None)
+    private_key = getattr(gh, "private_key", None)
+    installation_id = getattr(gh, "installation_id", None)
+    if app_id and private_key and installation_id:
+        auth = Auth.AppInstallationAuth(
+            Auth.AppAuth(app_id=str(app_id), private_key=private_key),
+            installation_id=int(installation_id),
+        )
+    else:
+        token = getattr(gh, "user_token", None)
+        if not token:
+            raise ValueError("no GitHub credentials configured")
+        auth = Auth.Token(token)
+    return Github(auth=auth)
+
+
+def _cap_file_patches(files: list) -> list:
+    """Attach capped ``patch`` text to raw file entries.
+
+    Patches are included while the accumulated patch text stays under
+    ``_PR_DETAIL_PATCH_BUDGET`` chars; the first file that would overflow —
+    and every file after it — gets ``patch=""`` and
+    ``patch_truncated=True``. Filename/status/stats are always kept.
+    """
+    out = []
+    budget = _PR_DETAIL_PATCH_BUDGET
+    exhausted = False
+    for f in files:
+        patch = str(getattr(f, "patch", None) or "")
+        entry = {
+            "filename": getattr(f, "filename", "") or "",
+            "status": getattr(f, "status", "") or "",
+            "additions": getattr(f, "additions", 0) or 0,
+            "deletions": getattr(f, "deletions", 0) or 0,
+            "patch": "",
+            "patch_truncated": False,
+        }
+        if not exhausted and patch and len(patch) <= budget:
+            entry["patch"] = patch
+            budget -= len(patch)
+        elif patch:
+            exhausted = True
+            entry["patch_truncated"] = True
+        out.append(entry)
+    return out
+
+
+def _fetch_pr_detail(repo: str, pr_number: int):
+    """Return ``(meta, files)`` for a pull request; raises on API errors."""
+    client = _github_client()
+    pull = client.get_repo(repo).get_pull(pr_number)
+    user = getattr(pull, "user", None)
+    base = getattr(pull, "base", None)
+    head = getattr(pull, "head", None)
+    meta = {
+        "title": getattr(pull, "title", None),
+        "state": getattr(pull, "state", None),
+        "user": getattr(user, "login", None),
+        "additions": getattr(pull, "additions", None),
+        "deletions": getattr(pull, "deletions", None),
+        "changed_files": getattr(pull, "changed_files", None),
+        "html_url": getattr(pull, "html_url", None),
+        "base_ref": getattr(base, "ref", None),
+        "head_ref": getattr(head, "ref", None),
+    }
+    # PaginatedList slicing fetches only the pages needed for the cap.
+    files = _cap_file_patches(pull.get_files()[:_PR_DETAIL_FILES_MAX])
+    return meta, files
+
+
+def _latest_pr_findings(repo: str, pr: str) -> list:
+    """Findings from the newest successful run for repo+pr (newest first)."""
+    want_repo = repo.lower()
+    matched = [
+        r for r in _read_review_runs()
+        if str(r.get("repo") or "").lower() == want_repo
+        and str(r.get("pr") or "") == pr
+    ]
+    successes = [r for r in matched if _run_is_success(r)]
+    for r in successes:
+        findings = r.get("findings")
+        if isinstance(findings, list) and findings:
+            return findings
+    if successes:
+        findings = successes[0].get("findings")
+        return findings if isinstance(findings, list) else []
+    return []
+
+
+@router.get("/api/dashboard/pr")
+async def pr_detail(repo: str = "", pr: str = ""):
+    repo = (repo or "").strip()
+    pr = (pr or "").strip()
+    if not _PR_REPO_RE.match(repo) or not pr.isdigit():
+        return JSONResponse({"error": "repo must be 'owner/name' and pr a number"},
+                            status_code=400)
+    key = ("pr-detail", repo.lower(), pr)
+    hit = _ttl_get(key)
+    if hit is not None:
+        return Response(content=hit, media_type="application/json")
+    findings = _latest_pr_findings(repo, pr)
+    try:
+        meta, files = _fetch_pr_detail(repo, int(pr))
+        error = None
+    except Exception as e:
+        meta, files = None, []
+        error = f"{type(e).__name__}: {e}"
+    resp = JSONResponse({
+        "meta": meta,
+        "files": files,
+        "findings": findings,
+        "error": error,
+        "time": time.time(),
+    })
+    _ttl_set(key, resp.body, ttl_s=_PR_DETAIL_TTL_S)
     return resp
 
 

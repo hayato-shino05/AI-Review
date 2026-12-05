@@ -232,7 +232,9 @@ def test_runs_findings_passthrough_and_sanitized(client):
     assert "extra" not in f1[1] and "line" not in f1[1]
     assert f1[2] == {"file": "c.py", "title": "kept"}
     assert len(f1) <= 20  # capped (slice happens before dict filtering)
-    assert all(set(f) <= {"severity", "file", "line", "title", "finding_id"}
+    assert all(set(f) <= {"severity", "file", "line", "title", "finding_id",
+                          "content", "reasoning", "confidence", "end_line",
+                          "suggestion"}
                for f in f1)
     assert by_pr["2"]["findings"] == []
     assert by_pr["3"]["findings"] == []
@@ -763,3 +765,167 @@ def test_tail_lines_small_file_returns_everything(tmp_path):
     _fixed_width_runs(path, n=3)
     assert dashboard._tail_lines(path, 100) == [
         f"line{i:05d}" for i in range(3)]
+
+
+# ---------------------------------------------------------------------------
+# /api/dashboard/pr — PR detail (metadata + patches + latest findings)
+# ---------------------------------------------------------------------------
+
+class _FakeRef:
+    def __init__(self, ref):
+        self.ref = ref
+
+
+class _FakeUser:
+    login = "octocat"
+
+
+class _FakeFile:
+    def __init__(self, filename, patch, status="modified",
+                 additions=1, deletions=0):
+        self.filename = filename
+        self.patch = patch
+        self.status = status
+        self.additions = additions
+        self.deletions = deletions
+
+
+class _FakePull:
+    title = "Fix the thing"
+    state = "open"
+    user = _FakeUser()
+    additions = 10
+    deletions = 4
+    changed_files = 2
+    html_url = "https://github.com/acme/widgets/pull/42"
+    base = _FakeRef("main")
+    head = _FakeRef("fix-branch")
+
+    def __init__(self, files):
+        self._files = files
+
+    def get_files(self):
+        return self._files
+
+
+def _stub_github(monkeypatch, pull=None, exc=None):
+    calls = []
+
+    def fake_fetch(repo, pr_number):
+        calls.append((repo, pr_number))
+        if exc is not None:
+            raise exc
+        return ({
+            "title": pull.title, "state": pull.state,
+            "user": pull.user.login, "additions": pull.additions,
+            "deletions": pull.deletions, "changed_files": pull.changed_files,
+            "html_url": pull.html_url, "base_ref": pull.base.ref,
+            "head_ref": pull.head.ref,
+        }, dashboard._cap_file_patches(pull.get_files()))
+
+    monkeypatch.setattr(dashboard, "_fetch_pr_detail", fake_fetch)
+    return calls
+
+
+def test_pr_detail_validation(client):
+    for params in ({}, {"repo": "acme/widgets"}, {"pr": "1"},
+                   {"repo": "bad repo/x", "pr": "1"},
+                   {"repo": "acme/widgets", "pr": "abc"},
+                   {"repo": "acme/widgets/extra", "pr": "1"},
+                   {"repo": "", "pr": ""}):
+        r = client.get("/api/dashboard/pr", params=params)
+        assert r.status_code == 400, params
+
+
+def test_pr_detail_shape_and_findings(client, monkeypatch):
+    repo = dashboard._REPO_ROOT
+    _write_runs(repo, [
+        _run_line(pr="42", repo="acme/widgets", outcome="failure",
+                  findings=[{"title": "old-failure"}]),
+        _run_line(pr="42", repo="acme/widgets", outcome="success",
+                  findings=[{"severity": "P1", "file": "a.py", "line": "3",
+                             "title": "null deref", "content": "body text",
+                             "reasoning": "why", "confidence": "0.9",
+                             "end_line": "9"}]),
+        _run_line(pr="43", repo="acme/widgets", outcome="success",
+                  findings=[{"title": "other-pr"}]),
+    ])
+    pull = _FakePull([_FakeFile("a.py", "@@ -1 +1 @@\n-x\n+y")])
+    calls = _stub_github(monkeypatch, pull=pull)
+    body = client.get("/api/dashboard/pr",
+                      params={"repo": "ACME/Widgets", "pr": "42"}).json()
+    assert calls == [("ACME/Widgets", 42)]
+    assert body["error"] is None
+    assert body["meta"]["title"] == "Fix the thing"
+    assert body["meta"]["user"] == "octocat"
+    assert body["meta"]["base_ref"] == "main"
+    assert body["meta"]["head_ref"] == "fix-branch"
+    assert body["files"] == [{
+        "filename": "a.py", "status": "modified", "additions": 1,
+        "deletions": 0, "patch": "@@ -1 +1 @@\n-x\n+y",
+        "patch_truncated": False,
+    }]
+    findings = body["findings"]
+    assert len(findings) == 1 and findings[0]["title"] == "null deref"
+    assert findings[0]["content"] == "body text"
+    assert findings[0]["confidence"] == "0.9"
+
+
+def test_pr_detail_newest_success_with_findings_wins(client, monkeypatch):
+    repo = dashboard._REPO_ROOT
+    _write_runs(repo, [
+        # newest first after reversal: success w/o findings, then success w/
+        _run_line(pr="7", repo="acme/widgets", outcome="success",
+                  findings=[]),
+        _run_line(pr="7", repo="acme/widgets", outcome="success",
+                  findings=[{"title": "with-findings"}]),
+        _run_line(pr="7", repo="acme/widgets", outcome="failure",
+                  findings=[{"title": "failure-run"}]),
+    ])
+    _stub_github(monkeypatch, pull=_FakePull([]))
+    body = client.get("/api/dashboard/pr",
+                      params={"repo": "acme/widgets", "pr": "7"}).json()
+    assert [f["title"] for f in body["findings"]] == ["with-findings"]
+
+
+def test_pr_detail_fail_soft_on_github_error(client, monkeypatch):
+    _write_runs(dashboard._REPO_ROOT, [
+        _run_line(pr="9", repo="acme/widgets", outcome="success",
+                  findings=[{"title": "kept"}]),
+    ])
+    _stub_github(monkeypatch, exc=RuntimeError("api down"))
+    r = client.get("/api/dashboard/pr",
+                   params={"repo": "acme/widgets", "pr": "9"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["meta"] is None and body["files"] == []
+    assert "api down" in body["error"]
+    assert [f["title"] for f in body["findings"]] == ["kept"]
+
+
+def test_pr_detail_cache(client, monkeypatch):
+    calls = _stub_github(monkeypatch, pull=_FakePull([]))
+    params = {"repo": "acme/widgets", "pr": "5"}
+    assert client.get("/api/dashboard/pr", params=params).status_code == 200
+    assert client.get("/api/dashboard/pr", params=params).status_code == 200
+    assert len(calls) == 1  # second hit served from the 60s TTL cache
+
+
+def test_cap_file_patches_budget(monkeypatch):
+    monkeypatch.setattr(dashboard, "_PR_DETAIL_PATCH_BUDGET", 100)
+    files = [
+        _FakeFile("a.py", "x" * 60),
+        _FakeFile("b.py", "y" * 40),   # 60+40 <= 100 -> kept
+        _FakeFile("c.py", "z" * 10),   # would exceed -> truncated
+        _FakeFile("d.py", None),       # no patch -> stays empty, not truncated
+        _FakeFile("e.py", "w" * 5),    # after exhaustion -> truncated
+    ]
+    out = dashboard._cap_file_patches(files)
+    assert out[0]["patch"] == "x" * 60 and out[0]["patch_truncated"] is False
+    assert out[1]["patch"] == "y" * 40 and out[1]["patch_truncated"] is False
+    assert out[2]["patch"] == "" and out[2]["patch_truncated"] is True
+    assert out[3]["patch"] == "" and out[3]["patch_truncated"] is False
+    assert out[4]["patch"] == "" and out[4]["patch_truncated"] is True
+    # stats always present
+    assert all(set(f) == {"filename", "status", "additions", "deletions",
+                          "patch", "patch_truncated"} for f in out)

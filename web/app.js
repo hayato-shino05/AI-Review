@@ -103,7 +103,7 @@ const I18N = {
     "th.last": "Last seen", "th.findings": "Findings",
     "st.reviewing": "reviewing", "st.done": "done", "st.failed": "failed",
     "rv.open_gh": "Open on GitHub", "rv.back": "All reviews",
-    "rv.detail.note": "run history and event timeline",
+    "rv.detail.note": "PR metadata, findings & diff — run history and timeline below",
     "rv.runs": "Run history", "rv.timeline": "Event timeline",
     "rv.summary": "{runs} runs · {events} events",
     "empty.runs": "No recorded runs for this PR.",
@@ -123,6 +123,19 @@ const I18N = {
     "rv.fnd.none": "No findings recorded for this run.",
     "rv.findings.title": "Findings", "rv.findings.note": "from the latest completed run",
     "rv.findings.latest": "latest run", "rv.findings.pending": "Findings appear here when the review completes.",
+    "rv.findings.count": "{n} findings", "rv.findings.clean": "No findings — this review came back clean.",
+    "rv.hist.title": "History", "rv.hist.note": "runs & event timeline",
+    "rv.pr.meta_err": "PR metadata unavailable — the /pr endpoint is missing or returned an error.",
+    "rv.state.open": "open", "rv.state.merged": "merged", "rv.state.closed": "closed", "rv.state.other": "unknown",
+    "rv.pr.author": "Author", "rv.pr.base": "base ref", "rv.pr.head": "head ref",
+    "rv.stat.additions": "additions", "rv.stat.deletions": "deletions", "rv.stat.files": "files changed",
+    "rv.files.title": "Files changed", "rv.files.note": "{n} files", "rv.files.toggle": "Show / hide patch",
+    "rv.files.none": "No file data — the /pr endpoint is unavailable or the diff is empty.",
+    "rv.files.patch_unavailable": "patch unavailable (too large)",
+    "rv.files.show_all": "Show all {n} lines", "rv.files.more": "…and {n} more files",
+    "diff.st.added": "added", "diff.st.modified": "modified", "diff.st.deleted": "deleted", "diff.st.renamed": "renamed",
+    "fnd.details": "Details", "fnd.reasoning": "Reasoning", "fnd.suggestion": "Suggestion",
+    "fnd.confidence": "Confidence",
 
     "pal.open": "Command palette", "pal.ph": "Type a command or search…",
     "pal.empty": "No matches.", "pal.hint": "↑↓ move · ↵ select · esc close",
@@ -342,7 +355,7 @@ const I18N = {
     "th.last": "Gần nhất", "th.findings": "Findings",
     "st.reviewing": "đang review", "st.done": "xong", "st.failed": "lỗi",
     "rv.open_gh": "Mở trên GitHub", "rv.back": "Tất cả review",
-    "rv.detail.note": "lịch sử chạy và timeline sự kiện",
+    "rv.detail.note": "metadata PR, findings & diff — lịch sử chạy và timeline bên dưới",
     "rv.runs": "Lịch sử chạy", "rv.timeline": "Timeline sự kiện",
     "rv.summary": "{runs} lần chạy · {events} sự kiện",
     "empty.runs": "Chưa có lần chạy nào được ghi cho PR này.",
@@ -362,6 +375,19 @@ const I18N = {
     "rv.fnd.none": "Lần chạy này chưa ghi nhận finding nào.",
     "rv.findings.title": "Findings", "rv.findings.note": "từ lần chạy hoàn tất gần nhất",
     "rv.findings.latest": "lần chạy gần nhất", "rv.findings.pending": "Findings sẽ xuất hiện ở đây khi review hoàn tất.",
+    "rv.findings.count": "{n} findings", "rv.findings.clean": "Không có finding — review lần này sạch.",
+    "rv.hist.title": "Lịch sử", "rv.hist.note": "các lần chạy & timeline sự kiện",
+    "rv.pr.meta_err": "Không có metadata PR — endpoint /pr chưa tồn tại hoặc trả về lỗi.",
+    "rv.state.open": "đang mở", "rv.state.merged": "đã merge", "rv.state.closed": "đã đóng", "rv.state.other": "không rõ",
+    "rv.pr.author": "Tác giả", "rv.pr.base": "ref gốc", "rv.pr.head": "ref head",
+    "rv.stat.additions": "dòng thêm", "rv.stat.deletions": "dòng xóa", "rv.stat.files": "file thay đổi",
+    "rv.files.title": "File thay đổi", "rv.files.note": "{n} file", "rv.files.toggle": "Hiện / ẩn patch",
+    "rv.files.none": "Không có dữ liệu file — endpoint /pr chưa có hoặc diff rỗng.",
+    "rv.files.patch_unavailable": "không có patch (quá lớn)",
+    "rv.files.show_all": "Hiện tất cả {n} dòng", "rv.files.more": "…và {n} file khác",
+    "diff.st.added": "thêm mới", "diff.st.modified": "đã sửa", "diff.st.deleted": "đã xóa", "diff.st.renamed": "đổi tên",
+    "fnd.details": "Chi tiết", "fnd.reasoning": "Lập luận", "fnd.suggestion": "Gợi ý",
+    "fnd.confidence": "Độ tin cậy",
 
     "pal.open": "Bảng lệnh", "pal.ph": "Nhập lệnh hoặc tìm kiếm…",
     "pal.empty": "Không có kết quả.", "pal.hint": "↑↓ di chuyển · ↵ chọn · esc đóng",
@@ -1069,8 +1095,14 @@ function ghFindingUrl(run, f) {
   const file = String(f.file || "").replace(/^\/+/, "");
   const path = file ? file.split("/").map(encodeURIComponent).join("/") : "";
   const sha = String(run.head_sha || "").trim();
-  if (path && sha)
-    return `https://github.com/${encodeURIComponent(repo)}/blob/${encodeURIComponent(sha)}/${path}${f.line ? "#L" + encodeURIComponent(f.line) : ""}`;
+  const ref = String(run.head_ref || "").trim();
+  const refEnc = sha ? encodeURIComponent(sha) : encodeURI(ref);
+  const frag = f.line
+    ? "#L" + encodeURIComponent(f.line) +
+      (f.end_line != null && String(f.end_line) !== String(f.line) ? "-L" + encodeURIComponent(f.end_line) : "")
+    : "";
+  if (path && (sha || ref))
+    return `https://github.com/${encodeURIComponent(repo)}/blob/${refEnc}/${path}${frag}`;
   const pr = prNum(run.pr ?? run.pull_request ?? run.api_url ?? run.pr_number);
   if (pr) return `https://github.com/${encodeURIComponent(repo)}/pull/${encodeURIComponent(pr)}/files`;
   return path ? `https://github.com/${encodeURIComponent(repo)}/tree/HEAD/${path}` : "";
@@ -1089,7 +1121,10 @@ async function copyFinding(text) {
 }
 
 function findingItem(r, f) {
-  const loc = [f.file, f.line].filter(x => x != null && x !== "").join(":");
+  const lineTxt = f.line != null && f.line !== ""
+    ? String(f.line) + (f.end_line != null && String(f.end_line) !== String(f.line) ? "-" + f.end_line : "")
+    : null;
+  const loc = [f.file, lineTxt].filter(x => x != null && x !== "").join(":");
   const copyText = [loc, f.title].filter(Boolean).join(" ").trim();
   const ghUrl = ghFindingUrl(r, f);
   return `<li>${sevBadge(f.severity)}<span class="fnd-title" title="${esc(f.title || "")}">${esc(f.title || "—")}</span>${loc ? `<span class="fnd-loc">${esc(loc)}</span>` : ""}${copyText ? `<button class="btn btn-ghost btn-sm fnd-act" data-copy-finding="${esc(copyText)}" title="${esc(t("fnd.copy"))}" aria-label="${esc(t("fnd.copy"))}">⧉</button>` : ""}${ghUrl ? `<a class="btn btn-ghost btn-sm fnd-act" href="${esc(ghUrl)}" target="_blank" rel="noopener" title="${esc(t("fnd.open_file"))}" aria-label="${esc(t("fnd.open_file"))}">↗</a>` : ""}</li>`;
@@ -1129,58 +1164,302 @@ async function renderReviewDetail(repo, pr) {
   view.innerHTML = head(`${esc(repo)} <span class="faint mono">#${esc(pr)}</span>`, t("rv.detail.note")) +
     `<div class="toolbar">
       <a class="btn btn-ghost btn-sm" href="#/reviews">← ${t("rv.back")}</a>
-      <a class="btn btn-sm" href="${GH_PR_URL(repo, pr)}" target="_blank" rel="noopener">${t("rv.open_gh")}</a>
       <button class="btn btn-ghost btn-sm" id="rvd-refresh">${t("btn.reload")}</button>
     </div>
+    <div id="rvd-head">${skel(2)}</div>
     <div class="panel"><div class="panel-head">
       <span class="panel-title">${t("rv.findings.title")}</span>
       <span class="panel-note" id="rvd-fnd-note"></span>
     </div><div id="rvd-findings">${skel(3)}</div></div>
     <div class="panel"><div class="panel-head">
-      <span class="panel-title">${t("rv.runs")}</span>
-      <span class="panel-note" id="rvd-run-note"></span>
-    </div><div id="rvd-runs">${skel(3)}</div></div>
-    <div class="panel"><div class="panel-head">
-      <span class="panel-title">${t("rv.timeline")}</span>
-      <span class="panel-note" id="rvd-ev-note"></span>
-    </div><div id="rvd-events">${skel(4)}</div></div>`;
+      <span class="panel-title">${t("rv.files.title")}</span>
+      <span class="panel-note" id="rvd-files-note"></span>
+    </div><div id="rvd-files">${skel(3)}</div></div>
+    <details class="raw-feed rvd-history"><summary>
+      <span class="panel-title">${t("rv.hist.title")}</span>
+      <span class="panel-note" id="rvd-hist-note"></span>
+    </summary>
+    <div class="rvd-hist-body">
+      <div class="panel"><div class="panel-head">
+        <span class="panel-title">${t("rv.runs")}</span>
+        <span class="panel-note" id="rvd-run-note"></span>
+      </div><div id="rvd-runs">${skel(3)}</div></div>
+      <div class="panel"><div class="panel-head">
+        <span class="panel-title">${t("rv.timeline")}</span>
+        <span class="panel-note" id="rvd-ev-note"></span>
+      </div><div id="rvd-events">${skel(4)}</div></div>
+    </div></details>`;
   $("#rvd-refresh").onclick = () => loadReviewDetail(repo, pr);
   pollTimer = pollEvery(() => loadReviewDetail(repo, pr), 20000);
   loadReviewDetail(repo, pr);
 }
 
-/* Top "Findings" panel: surfaces the newest completed run's findings
-   without digging into the per-run collapsibles below. */
-function renderLatestFindings(sorted) {
+/* ---------- PR detail: header / findings / diff ---------- */
+
+function renderPrHead(prd, repo, pr) {
+  const el = $("#rvd-head");
+  if (!el) return;
+  const meta = prd && prd.meta && typeof prd.meta === "object" ? prd.meta : null;
+  const ghBtn = `<a class="btn btn-sm" href="${GH_PR_URL(repo, pr)}" target="_blank" rel="noopener">${t("rv.open_gh")}</a>`;
+  if (!meta) {
+    el.innerHTML = `<div class="panel"><div class="pr-head">
+      <div class="pr-title mono">${esc(repo)} <span class="faint">#${esc(pr)}</span></div>
+      <div class="pr-meta"><span class="faint">${esc(t("rv.pr.meta_err"))}</span></div>
+      <div style="margin-top:10px">${ghBtn}</div>
+    </div></div>`;
+    return;
+  }
+  const state = String(meta.state || "").toLowerCase();
+  const stKey = { open: "rv.state.open", merged: "rv.state.merged", closed: "rv.state.closed" }[state] || "rv.state.other";
+  const stCls = state === "open" ? "st-run" : state === "merged" ? "st-info"
+    : state === "closed" ? "st-err" : "st-idle";
+  const seg = [];
+  const user = meta.user && typeof meta.user === "object" ? (meta.user.login || meta.user.name || "") : meta.user;
+  if (user) seg.push(`<span title="${esc(t("rv.pr.author"))}">${esc(t("rv.pr.author"))}: <b>${esc(user)}</b></span>`);
+  if (meta.additions != null)
+    seg.push(`<span title="${esc(t("rv.stat.additions"))}"><span class="pr-add">+${fmtNum(meta.additions)}</span></span>`);
+  if (meta.deletions != null)
+    seg.push(`<span title="${esc(t("rv.stat.deletions"))}"><span class="pr-del">-${fmtNum(meta.deletions)}</span></span>`);
+  if (meta.changed_files != null)
+    seg.push(`<span title="${esc(t("rv.stat.files"))}">${fmtNum(meta.changed_files)} ${esc(t("rv.stat.files"))}</span>`);
+  const refs = [meta.base_ref, meta.head_ref].filter(Boolean).map(String);
+  if (refs.length)
+    seg.push(`<span class="pr-refs" title="${esc(t("rv.pr.base"))} → ${esc(t("rv.pr.head"))}">${esc(refs.join(" → "))}</span>`);
+  el.innerHTML = `<div class="panel"><div class="pr-head">
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+      <span class="pr-title">${esc(meta.title || `${repo} #${pr}`)}</span>
+      <span class="st ${stCls} pr-st">${esc(t(stKey))}</span>
+    </div>
+    ${seg.length ? `<div class="pr-meta">${seg.join("")}</div>` : ""}
+    <div style="margin-top:10px">${ghBtn}</div>
+  </div></div>`;
+}
+
+/* Rich finding row for the top panel: expandable details with the
+   content / reasoning / suggestion fields newer runs emit. */
+function fndRichItem(f, run, i) {
+  const lineTxt = f.line != null && f.line !== ""
+    ? "L" + f.line + (f.end_line != null && String(f.end_line) !== String(f.line) ? "-L" + f.end_line : "")
+    : null;
+  const loc = [f.file, lineTxt].filter(x => x != null && x !== "").join(":");
+  const copyText = [loc, f.title].filter(Boolean).join(" ").trim();
+  const ghUrl = ghFindingUrl(run, f);
+  let confHtml = "";
+  if (f.confidence != null && f.confidence !== "") {
+    const cn = typeof f.confidence === "string" && f.confidence.trim().endsWith("%")
+      ? parseFloat(f.confidence) : Number(f.confidence);
+    if (Number.isFinite(cn))
+      confHtml = `<span class="fnd-conf mono" title="${esc(t("fnd.confidence"))}">${esc(fmtPct(cn))}</span>`;
+  }
+  const acts = `${copyText ? `<button class="btn btn-ghost btn-sm fnd-act" data-copy-finding="${esc(copyText)}" title="${esc(t("fnd.copy"))}" aria-label="${esc(t("fnd.copy"))}">⧉</button>` : ""}${ghUrl ? `<a class="btn btn-ghost btn-sm fnd-act" href="${esc(ghUrl)}" target="_blank" rel="noopener" title="${esc(t("fnd.open_file"))}" aria-label="${esc(t("fnd.open_file"))}">↗</a>` : ""}`;
+  const title = `<span class="fnd-title" title="${esc(f.title || "")}">${esc(f.title || "—")}</span>`;
+  const locHtml = loc ? `<span class="fnd-loc">${esc(loc)}</span>` : "";
+  const secs = [
+    f.content ? `<div class="fndx-sec"><div class="fndx-lbl">${t("fnd.details")}</div><div class="fndx-txt">${esc(f.content)}</div></div>` : "",
+    f.reasoning ? `<div class="fndx-sec"><div class="fndx-lbl">${t("fnd.reasoning")}</div><div class="fndx-txt">${esc(f.reasoning)}</div></div>` : "",
+    f.suggestion ? `<div class="fndx-sec fndx-sugg"><div class="fndx-lbl">${t("fnd.suggestion")}</div><div class="fndx-txt">${esc(f.suggestion)}</div></div>` : "",
+  ].join("");
+  if (!secs)
+    return `<li>${sevBadge(f.severity)}${title}${confHtml}${locHtml}${acts}</li>`;
+  const key = "prf|" + i;
+  return `<li class="fndx-li"><details class="fndx"${_openFindings.has(key) ? " open" : ""} data-key="${esc(key)}">
+    <summary>${sevBadge(f.severity)}${title}${confHtml}${locHtml}${acts}</summary>
+    <div class="fndx-body">${secs}</div></details></li>`;
+}
+
+function bindFndDetails(root) {
+  root.querySelectorAll("details.fnd, details.fndx").forEach(d => {
+    const key = d.dataset.key;
+    if (!key) return;
+    if (_openFindings.has(key)) d.open = true;
+    d.addEventListener("toggle", () => {
+      if (d.open) _openFindings.add(key); else _openFindings.delete(key);
+    });
+  });
+}
+
+/* Top "Findings" panel: the /pr endpoint's findings are authoritative
+   (latest successful run); fall back to the newest done run's findings
+   when the endpoint is absent. */
+function renderPrFindings(prd, sorted, repo, pr) {
   const el = $("#rvd-findings"), note = $("#rvd-fnd-note");
   if (!el) return;
-  const done = (sorted || []).filter(r => runStatus(r) === "done");
-  const run = done.find(r => Array.isArray(r.findings) && r.findings.length) || null;
-  if (run) {
-    const ts = runTs(run);
-    if (note) note.textContent = t("rv.findings.note");
-    const meta = [t("rv.findings.latest"), run.model, fmtDur(run.duration_s),
-                  ts ? fmtClock(ts) : ""].filter(Boolean).join(" · ");
-    el.innerHTML = `<div class="faint mono" style="font-size:11px;margin-bottom:6px">${esc(meta)}</div>` +
-      `<ul class="findings-list">${run.findings.map(f => findingItem(run, f)).join("")}</ul>`;
-    el.querySelectorAll("[data-copy-finding]").forEach(b =>
-      b.onclick = () => copyFinding(b.dataset.copyFinding));
-  } else if (done.length) {
-    if (note) note.textContent = t("rv.findings.note");
-    el.innerHTML = empty(t("rv.fnd.none"));
-  } else {
+  const doneRuns = (sorted || []).filter(r => runStatus(r) === "done");
+  const srcRun = doneRuns[0] || null;
+  let list = null, listRun = null;
+  if (prd && Array.isArray(prd.findings)) {
+    list = prd.findings;
+    listRun = { repo, pr: prNum(pr), head_sha: prd.meta && prd.meta.head_sha,
+                head_ref: prd.meta && prd.meta.head_ref };
+  } else if (srcRun) {
+    const run = doneRuns.find(r => Array.isArray(r.findings)) || srcRun;
+    list = Array.isArray(run.findings) ? run.findings : [];
+    listRun = run;
+  }
+  if (list === null) {
     if (note) note.textContent = "";
     el.innerHTML = empty(t("rv.findings.pending"));
+    return;
   }
+  const sevOrd = f => {
+    const m = String(f.severity || "").toUpperCase();
+    return /^P[0-3]$/.test(m) ? +m[1] : 9;
+  };
+  const items = list.slice().sort((x, y) =>
+    sevOrd(x) - sevOrd(y) ||
+    String(x.file || "").localeCompare(String(y.file || "")) ||
+    (Number(x.line) || 0) - (Number(y.line) || 0));
+  if (note) {
+    const meta = [t("rv.findings.latest")];
+    if (srcRun) {
+      if (srcRun.model) meta.push(srcRun.model);
+      const d = fmtDur(srcRun.duration_s);
+      if (d !== "—") meta.push(d);
+      const ts = runTs(srcRun);
+      if (ts) meta.push(fmtClock(ts));
+    }
+    meta.push(t("rv.findings.count", { n: items.length }));
+    note.textContent = meta.join(" · ");
+  }
+  if (!items.length) {
+    el.innerHTML = `<div class="empty"><span class="st st-run" style="margin-right:6px">✓</span>${esc(t("rv.findings.clean"))}</div>`;
+    return;
+  }
+  el.innerHTML = `<ul class="findings-list">${items.map((f, i) => fndRichItem(f, listRun, i)).join("")}</ul>`;
+  bindFndDetails(el);
+  el.querySelectorAll("[data-copy-finding]").forEach(b =>
+    b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); copyFinding(b.dataset.copyFinding); });
+  el.querySelectorAll(".fndx summary a.fnd-act").forEach(a =>
+    a.onclick = (e) => { e.preventDefault(); e.stopPropagation(); window.open(a.href, "_blank", "noopener"); });
+}
+
+/* ---------- Diff browser ---------- */
+
+const _openDiffFiles = new Set();  // repo|pr|filename — survives the 20s re-poll
+
+function parsePatchRows(patch) {
+  const rows = [];
+  let newNo = 0, seenHunk = false;
+  for (const raw of String(patch || "").split("\n")) {
+    if (raw.startsWith("@@")) {
+      const m = raw.match(/@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
+      newNo = m ? +m[2] : 0;
+      seenHunk = true;
+      rows.push({ t: "h", text: raw });
+    } else if (!seenHunk) {
+      rows.push({ t: "m", text: raw });
+    } else if (raw[0] === "+") {
+      rows.push({ t: "a", no: newNo++, text: raw.slice(1) });
+    } else if (raw[0] === "-") {
+      rows.push({ t: "d", text: raw.slice(1) });
+    } else if (raw[0] === "\\") {
+      rows.push({ t: "x", text: raw.slice(1) });
+    } else {
+      rows.push({ t: "c", no: newNo++, text: raw.startsWith(" ") ? raw.slice(1) : raw });
+    }
+  }
+  if (rows.length && rows[rows.length - 1].t === "c" && rows[rows.length - 1].text === "") rows.pop();
+  return rows;
+}
+
+function diffLineHtml(r) {
+  if (r.t === "h")
+    return `<div class="diff-line diff-hunk"><span class="dl-no"></span><span class="dl-sign"></span><span class="dl-txt">${esc(r.text)}</span></div>`;
+  if (r.t === "m" || r.t === "x")
+    return `<div class="diff-line diff-ctx"><span class="dl-no"></span><span class="dl-sign"></span><span class="dl-txt">${esc(r.text)}</span></div>`;
+  const cls = r.t === "a" ? "diff-add" : r.t === "d" ? "diff-del" : "diff-ctx";
+  const sign = r.t === "a" ? "+" : r.t === "d" ? "-" : " ";
+  return `<div class="diff-line ${cls}"><span class="dl-no">${r.t === "d" ? "" : (r.no || "")}</span><span class="dl-sign">${sign}</span><span class="dl-txt">${esc(r.text) || " "}</span></div>`;
+}
+
+const DIFF_LINE_CAP = 400;
+function mountDiffBody(body, patch) {
+  if (!patch) {
+    body.innerHTML = `<div class="faint" style="padding:10px 16px;font-size:12px">${esc(t("rv.files.patch_unavailable"))}</div>`;
+    return;
+  }
+  const rows = parsePatchRows(patch);
+  const paint = (rs) => { body.innerHTML = `<div class="diff-lines">${rs.map(diffLineHtml).join("")}</div>`; };
+  if (rows.length <= DIFF_LINE_CAP) { paint(rows); return; }
+  paint(rows.slice(0, DIFF_LINE_CAP));
+  const more = document.createElement("div");
+  more.className = "diff-more";
+  const btn = document.createElement("button");
+  btn.className = "btn btn-ghost btn-sm";
+  btn.textContent = t("rv.files.show_all", { n: rows.length });
+  btn.onclick = () => paint(rows);
+  more.appendChild(btn);
+  body.appendChild(more);
+}
+
+function diffFileRow(f, i) {
+  const st = String(f.status || "").toUpperCase();
+  const stCls = { A: "diff-st-a", M: "diff-st-m", D: "diff-st-d", R: "diff-st-r" }[st] || "";
+  const stKey = { A: "diff.st.added", M: "diff.st.modified", D: "diff.st.deleted", R: "diff.st.renamed" }[st];
+  return `<div class="diff-file" data-idx="${i}">
+    <div class="diff-file-head" role="button" tabindex="0" title="${esc(t("rv.files.toggle"))}">
+      <span class="diff-chev">▸</span>
+      <span class="diff-st ${stCls}"${stKey ? ` title="${esc(t(stKey))}"` : ""}>${esc(st || "?")}</span>
+      <span class="diff-name">${esc(f.filename)}</span>
+      <span class="diff-nums"><span class="pr-add">+${fmtNum(f.additions)}</span> <span class="pr-del">-${fmtNum(f.deletions)}</span></span>
+    </div>
+    <div class="diff-body" hidden></div>
+  </div>`;
+}
+
+function renderPrFiles(prd, repo, pr) {
+  const el = $("#rvd-files"), note = $("#rvd-files-note");
+  if (!el) return;
+  const files = prd && Array.isArray(prd.files) ? prd.files : [];
+  if (!files.length) {
+    if (note) note.textContent = "";
+    el.innerHTML = empty(t("rv.files.none"));
+    return;
+  }
+  if (note) note.textContent = t("rv.files.note", { n: files.length });
+  const shown = files.slice(0, 50);
+  el.innerHTML = shown.map(diffFileRow).join("") +
+    (files.length > shown.length
+      ? `<div class="faint" style="padding:8px 16px;font-size:12px">${esc(t("rv.files.more", { n: files.length - shown.length }))}</div>`
+      : "");
+  el.querySelectorAll(".diff-file").forEach((row, i) => {
+    const f = shown[i];
+    if (!f) return;
+    const head = row.querySelector(".diff-file-head");
+    const body = row.querySelector(".diff-body");
+    const key = repo + "|" + pr + "|" + f.filename;
+    const open = () => {
+      body.hidden = false;
+      row.classList.add("open");
+      if (!body.dataset.rendered) { mountDiffBody(body, f.patch); body.dataset.rendered = "1"; }
+      _openDiffFiles.add(key);
+    };
+    const close = () => {
+      body.hidden = true;
+      row.classList.remove("open");
+      _openDiffFiles.delete(key);
+    };
+    const toggle = () => { body.hidden ? open() : close(); };
+    head.onclick = toggle;
+    head.onkeydown = (e) => {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); }
+    };
+    if (_openDiffFiles.has(key) && body.hidden) open();
+  });
 }
 
 async function loadReviewDetail(repo, pr) {
-  const [a, runs] = await Promise.all([
+  const [a, runs, prd] = await Promise.all([
     api("/activity").catch(() => null),
     fetchRuns(`?repo=${encodeURIComponent(repo)}&pr=${encodeURIComponent(pr)}&limit=100`),
+    api(`/pr?repo=${encodeURIComponent(repo)}&pr=${encodeURIComponent(pr)}`).catch(() => null),
   ]);
   const evEl = $("#rvd-events"), runEl = $("#rvd-runs");
   if (!evEl || !runEl) return;
+  renderPrHead(prd, repo, pr);
+  const sorted = Array.isArray(runs) ? runs.slice().sort((x, y) => runTs(y) - runTs(x)) : [];
+  renderPrFindings(prd, sorted, repo, pr);
+  renderPrFiles(prd, repo, pr);
   // runs: authoritative when the endpoint exists; tolerate 404 with an empty state
   runEl.dataset.loaded = "1";
   const runNote = $("#rvd-run-note");
@@ -1188,25 +1467,16 @@ async function loadReviewDetail(repo, pr) {
     runEl.innerHTML = empty(t("empty.runs"),
       `<div class="e-hint">${esc(t("empty.runs.hint"))}</div>`);
     if (runNote) runNote.textContent = "";
-    renderLatestFindings([]);
   } else {
-    const sorted = runs.slice().sort((x, y) => runTs(y) - runTs(x));
-    renderLatestFindings(sorted);
     if (runNote) runNote.textContent = t("ev.ledger.note", { n: sorted.length });
     runEl.innerHTML = sorted.length ? `<table class="tbl"><thead><tr>
         <th>${t("th.when")}</th><th>${t("th.outcome")}</th><th title="${esc(t("tip.run_findings"))}">${t("th.sev")}</th>
         <th>${t("th.duration")}</th><th>${t("th.model")}</th><th>${t("th.trigger")}</th><th>${t("th.error")}</th>
       </tr></thead><tbody>${sorted.map(renderRunRow).join("")}</tbody></table>`
       : empty(t("empty.runs"), `<div class="e-hint">${esc(t("empty.runs.hint"))}</div>`);
-    runEl.querySelectorAll("details.fnd").forEach(d => {
-      const key = d.dataset.key;
-      if (_openFindings.has(key)) d.open = true;
-      d.addEventListener("toggle", () => {
-        if (d.open) _openFindings.add(key); else _openFindings.delete(key);
-      });
-    });
+    bindFndDetails(runEl);
     runEl.querySelectorAll("[data-copy-finding]").forEach(b =>
-      b.onclick = () => copyFinding(b.dataset.copyFinding));
+      b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); copyFinding(b.dataset.copyFinding); });
   }
   // timeline from log events
   const wantPr = prNum(pr);
@@ -1214,6 +1484,8 @@ async function loadReviewDetail(repo, pr) {
     .filter(e => wantPr && e.pr === wantPr && e.repo && sameRepo(e.repo, repo));
   const evNote = $("#rvd-ev-note");
   if (evNote) evNote.textContent = `${events.length}`;
+  const histNote = $("#rvd-hist-note");
+  if (histNote) histNote.textContent = t("rv.summary", { runs: sorted.length, events: events.length });
   evEl.dataset.loaded = "1";
   evEl.innerHTML = events.length ? `<table class="tbl"><thead><tr>
       <th>${t("th.when")}</th><th>${t("th.level")}</th><th>${t("th.command")}</th><th>${t("th.event")}</th><th></th>

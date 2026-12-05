@@ -176,6 +176,8 @@ def test_finding_details_state_finding_shape(memory_dir):
         "line": 10,
         "title": "[P0] data loss on truncate",
         "finding_id": "abc123def456",
+        "content": "**[P0] data loss on truncate** drops the users table",
+        "end_line": 12,
     }]
 
 
@@ -207,6 +209,87 @@ def test_record_finding_details_coerced_and_capped(memory_dir, monkeypatch):
     assert [f["title"] for f in record["findings"]] == ["t0", "t1"]
     run = _records(memory_dir)[0]
     assert [f["title"] for f in run["findings"]] == ["t0", "t1"]
+
+
+def test_finding_details_rich_fields(memory_dir):
+    issues = [{
+        "issue_header": "[P1] race in cache",
+        "issue_content": "line one\n\n  line   two  ",
+        "relevant_file": "src/cache.py",
+        "start_line": 10, "end_line": 14,
+        "reasoning": "two writers can interleave\nunder load",
+        "confidence": 0.85,
+        "suggestion": "use a lock around the swap",
+    }]
+    details = rrs.summarize_finding_details(issues)
+    item = details[0]
+    assert item["content"] == "line one line two"
+    assert item["reasoning"] == "two writers can interleave under load"
+    assert item["confidence"] == 0.85
+    assert item["end_line"] == 14
+    assert item["suggestion"] == "use a lock around the swap"
+
+    rrs.record_review_run(
+        "o/r", 4, command="review", outcome="success",
+        finding_details=details,
+    )
+    run = _records(memory_dir)[0]
+    assert run["findings"][0]["content"] == "line one line two"
+
+
+def test_finding_details_field_caps_and_confidence_edges():
+    issues = [{
+        "issue_header": "[P2] big",
+        "issue_content": "c" * 2000,
+        "relevant_file": "big.py",
+        "reasoning": "r" * 1000,
+        "confidence": "95%",
+        "improvement": "i" * 2000,
+    }, {
+        "issue_header": "[P2] bad conf",
+        "issue_content": "body",
+        "relevant_file": "x.py",
+        "confidence": 1.7,
+    }, {
+        "issue_header": "[P2] nan conf",
+        "issue_content": "body",
+        "relevant_file": "y.py",
+        "confidence": "not-a-number",
+    }]
+    details = rrs.summarize_finding_details(issues)
+    first = details[0]
+    assert len(first["content"]) == rrs.MAX_FINDING_CONTENT_CHARS == 600
+    assert len(first["reasoning"]) == rrs.MAX_FINDING_REASONING_CHARS == 400
+    assert len(first["suggestion"]) == rrs.MAX_FINDING_SUGGESTION_CHARS == 800
+    assert first["confidence"] == 0.95
+    # Out-of-range / unparseable confidence is omitted, never guessed.
+    assert "confidence" not in details[1]
+    assert "confidence" not in details[2]
+
+
+def test_finding_details_max_size_run_sheds_gracefully(memory_dir):
+    # Worst-case findings (all optional fields at their caps) x 20 items:
+    # the 32KB line cap sheds tail findings rather than dropping the record.
+    issues = [{
+        "issue_header": f"[P1] issue {i} " + "h" * 120,
+        "issue_content": "c" * 5000,
+        "relevant_file": f"src/f{i}.py",
+        "start_line": i, "end_line": i + 3,
+        "reasoning": "r" * 2000,
+        "confidence": 0.9,
+        "suggestion": "s" * 3000,
+    } for i in range(20)]
+    details = rrs.summarize_finding_details(issues)
+    record = rrs.record_review_run(
+        "o/r", 1, command="review", outcome="success",
+        findings=rrs.summarize_findings(issues), finding_details=details,
+    )
+    assert record is not None
+    assert rrs._record_line_size(record) <= rrs.MAX_RUN_LINE_BYTES
+    run = _records(memory_dir)[0]
+    assert isinstance(run["findings"], list)
+    # The record itself survives even when findings were shed.
+    assert run["findings_count"] == 20
 
 
 def test_non_review_run_has_empty_findings(memory_dir):
