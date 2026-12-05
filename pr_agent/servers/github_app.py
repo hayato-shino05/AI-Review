@@ -3,12 +3,14 @@ from pr_agent.servers.review_upgrade import (
     preprocess_bot_comment,
     repo_slug_from_url,
 )
+import asyncio
 import copy
 import hmac
 import os
 import re
 import time
 import uuid
+from contextlib import asynccontextmanager
 from typing import Any
 
 import uvicorn
@@ -141,6 +143,81 @@ async def _dispatch_coalesced(key: str, invoke):
         entry["refs"] -= 1
         if entry["refs"] == 0:
             _pr_review_locks.pop(key, None)
+
+
+# Global cap on concurrent command executions (P2-6). The per-PR coalescing
+# above bounds retriggers for ONE PR, but nothing bounded how many PRs/repos
+# could run reviews at once — N simultaneous webhooks meant N parallel LLM
+# pipelines hammering the model gateway. Requests beyond the cap wait on this
+# in-memory gate (they are queued, never dropped) and emit a QUEUE_WAIT log
+# line. Manual /retrigger respects the same cap: it runs the identical review
+# pipeline as a background task, so the HTTP response is unaffected and the
+# review still runs once a slot frees.
+_DEFAULT_MAX_CONCURRENT_REVIEWS = 3
+_review_gate = {"active": 0, "waiting": 0, "cond": None}
+
+
+def _review_concurrency_limit() -> int:
+    """Configured cap; <= 0 means unlimited.
+
+    Read on every acquire so repo-level settings overrides apply without a
+    restart, and so tests can change the flag mid-scenario.
+    """
+    raw = get_settings().get("github_app.max_concurrent_reviews",
+                             _DEFAULT_MAX_CONCURRENT_REVIEWS)
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return _DEFAULT_MAX_CONCURRENT_REVIEWS
+
+
+def _get_review_gate_cond() -> asyncio.Condition:
+    cond = _review_gate["cond"]
+    if cond is None:
+        cond = asyncio.Condition()
+        _review_gate["cond"] = cond
+    return cond
+
+
+@asynccontextmanager
+async def _review_execution_slot(api_url: str = ""):
+    """Hold one global slot for the duration of an LLM command execution.
+
+    Wraps ``agent.handle_request`` at the execution sites so queued webhook
+    payloads still coalesce per PR before ever reaching the gate. Waiters are
+    counted so the QUEUE_WAIT line reports queue position. The slot is always
+    released in ``finally`` — exceptions and cancellation cannot deadlock the
+    gate. State is process-local and in-memory: a restart drops queued and
+    in-flight work (P2-7, no resume — see backlog).
+    """
+    if _review_concurrency_limit() <= 0:
+        yield
+        return
+    cond = _get_review_gate_cond()
+    repo, pr = _repo_pr_from_api_url(api_url) if api_url else ("", None)
+    async with cond:
+        if _review_gate["active"] >= _review_concurrency_limit():
+            _review_gate["waiting"] += 1
+            try:
+                get_logger().info(
+                    "QUEUE_WAIT review waiting for concurrency slot",
+                    repo=repo, pr=pr, position=_review_gate["waiting"],
+                    limit=_review_concurrency_limit(),
+                    waiting=_review_gate["waiting"])
+                while True:
+                    limit = _review_concurrency_limit()
+                    if limit <= 0 or _review_gate["active"] < limit:
+                        break
+                    await cond.wait()
+            finally:
+                _review_gate["waiting"] -= 1
+        _review_gate["active"] += 1
+    try:
+        yield
+    finally:
+        async with cond:
+            _review_gate["active"] -= 1
+            cond.notify_all()
 
 
 @router.post("/api/v1/github_webhooks")
@@ -368,11 +445,12 @@ async def handle_comments_on_pr(body: dict[str, Any],
     with get_logger().contextualize(**log_context):
         if get_identity_provider().verify_eligibility("github", sender_id, api_url) is not Eligibility.NOT_ELIGIBLE:
             get_logger().info(f"Processing comment on PR {api_url=}, comment_body={comment_body}")
-            succeeded = await agent.handle_request(
-                api_url, comment_body,
-                notify=lambda: provider.add_eyes_reaction(comment_id, disable_eyes=disable_eyes),
-                # Preserve compatibility mode while exposing failures to outcome reactions.
-                propagate_tool_errors=True)
+            async with _review_execution_slot(api_url):
+                succeeded = await agent.handle_request(
+                    api_url, comment_body,
+                    notify=lambda: provider.add_eyes_reaction(comment_id, disable_eyes=disable_eyes),
+                    # Preserve compatibility mode while exposing failures to outcome reactions.
+                    propagate_tool_errors=True)
             # Optional, and disabled by default: tell the author how the command ended without
             # adding another comment to the thread.
             if succeeded is RequestOutcome.SKIPPED:
@@ -966,7 +1044,8 @@ async def _perform_auto_commands_github(commands_conf: str, agent: PRAgent, body
                 pr_processing.set_delta_review_since(
                     delta_base_sha if (delta_base_sha and is_review_publish) else None)
                 try:
-                    result = await agent.handle_request(api_url, new_command, notify=notify_start)
+                    async with _review_execution_slot(api_url):
+                        result = await agent.handle_request(api_url, new_command, notify=notify_start)
                 finally:
                     pr_processing.set_delta_review_since(None)
                 if result is RequestOutcome.SKIPPED:
@@ -1071,7 +1150,8 @@ async def retrigger_review(background_tasks: BackgroundTasks, repo: str = "", pr
                     # Fresh collector so `command_failed()` below cannot read a
                     # verdict left behind by an earlier command in this process.
                     init_run_details()
-                    return await PRAgent().handle_request(api_url, "/review")
+                    async with _review_execution_slot(api_url):
+                        return await PRAgent().handle_request(api_url, "/review")
 
                 result = await _dispatch_coalesced(f"{repo}|{api_url}", _invoke)
                 if result is _QUEUED:

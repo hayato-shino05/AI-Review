@@ -87,6 +87,8 @@ INSTRUCTIONS_VI = """
 - Trong trường `issue_content`, mô tả lỗi bằng kỹ thuật súc tích (tối đa ~80 từ/finding), luôn kèm hướng sửa cụ thể.
 - `issue_content` BẮT BUỘC nêu trigger cụ thể: giá trị input hoặc điều kiện đầu vào chính xác chạm tới dòng bug (ví dụ: "path không chứa dấu chấm như `go`"). CẤM phát biểu mơ hồ kiểu "hành vi có thể thay đổi" / "có thể ảnh hưởng" mà không chỉ ra input nào gây ra — nếu không nêu được trigger cụ thể thì không đưa vào finding.
 - Severity phải tương xứng impact thật: thiếu try/finally trong hàm sync ngắn hạn, vấn đề testability/DI, hay "có thể" không phải P1/security. Chỉ gán P0/P1 cho data loss, lỗ hổng bảo mật thật, crash, race condition hoặc deadlock có trigger rõ ràng; các vấn đề còn lại mặc định P2/P3.
+- **Cấm finding dạng "thiếu X" (Missing-Best-Practice Ban)**: KHÔNG báo "thiếu X" khi X là cải tiến tùy chọn mà diff không bắt buộc — timeout, phân trang, retry, type annotation, label/ARIA trên phần tử không bắt buộc, logging, DI/testability, hardening tổng quát. Đây là gợi ý kiến trúc, không phải defect; nếu đáng note chỉ gom thành TỐI ĐA một mục [Informational]. Ngoại lệ: chính diff tạo ra failure mode cụ thể mà phần thiếu đó sẽ ngăn được (ví dụ endpoint public mới không có auth).
+- **Quyền trả 0 finding (Zero-Finding License)**: trả về 0 finding là output hợp lệ và được khuyến khích khi không có defect nào với trigger cụ thể. Tuyệt đối không bịa finding để tỏ ra kỹ lưỡng — với diff sạch hoặc tầm thường, review rỗng mới là review đúng.
 
 ### 5. Ngôn Ngữ Bắt Buộc:
 - BẮT BUỘC toàn bộ phân tích, nhận xét, giải thích phải viết bằng **TIẾNG VIỆT** (VIETNAMESE) có dấu đầy đủ 100%. Giữ nguyên định danh code trong dấu backtick (`).
@@ -163,6 +165,8 @@ INSTRUCTIONS_JA = """
 - `issue_content` フィールドでは、指摘を簡潔な技術記述（1 finding あたり最大 ~80 語）で説明し、必ず具体的な修正方針を添えてください。
 - `issue_content` には必ず具体的なトリガーを明記してください：バグ行に到達する正確な入力値または条件（例：「ドットを含まないパス `go`」）。「挙動が変わる可能性がある」「影響するかもしれない」のような曖昧な表現だけで、どの入力が原因かを示せない finding は出力しないでください。
 - 重大度は実際の影響に見合うものとしてください：短命な同期関数での try/finally 欠落、テスタビリティ/DI の問題、「かもしれない」系の指摘は P1/security ではありません。P0/P1 はデータ損失、実在するセキュリティ脆弱性、明確なトリガーを持つクラッシュ・競合・デッドロックのみに限定し、それ以外は P2/P3 としてください。
+- **「〜が不足」指摘の禁止 (Missing-Best-Practice Ban)**: diff が必然としない任意の改善 — タイムアウト、ページネーション、リトライ、型注釈、必須でない要素へのラベル/ARIA、ロギング、DI/テスタビリティ、一般的な堅牢化 — を「不足」として報告してはいけません。これらはアーキテクチャ上の提案であり欠陥ではありません。言及する価値がある場合でも [Informational] 1件に集約してください。例外：diff 自体が、欠けている要素が防ぐ具体的な障害モードを新たに導入した場合（例：認証チェックのない新規公開エンドポイント）。
+- **0件出力の許可 (Zero-Finding License)**: 具体的なトリガーを持つ欠陥が存在しない場合、finding 0件の出力は有効かつ推奨されます。網羅性を演出するために finding を捏造してはいけません。クリーンまたは些細な diff に対して、空のレビューが正しいレビューです。
 
 ### 5. 必須言語要件:
 - すべての分析、レビューコメント、解説を100%自然で専門的な**日本語**（JAPANESE）で記述してください。英語での出力は厳禁です（コード識別子を除く）。
@@ -240,6 +244,8 @@ INSTRUCTIONS_EN = """
 - In the `issue_content` field, describe each finding with concise technical prose (max ~80 words per finding) and always include a concrete fix direction.
 - `issue_content` MUST name the concrete trigger: the exact input value or condition that reaches the buggy line (e.g. "a path without a dot such as `go`"). Do NOT emit vague claims like "behavior may change" or "this could affect X" without identifying which input causes it — if you cannot name a concrete trigger, do not report the finding.
 - Severity must match real impact: a missing try/finally in a short-lived sync function, testability/DI concerns, or "might/could" issues are NOT P1/security. Reserve P0/P1 for data loss, real security vulnerabilities, or crashes/races/deadlocks with a clear trigger; everything else defaults to P2/P3.
+- **Missing-Best-Practice Ban**: do NOT report "missing X" findings where X is an optional enhancement the diff did not make necessary — timeouts, pagination, retries, type annotations, labels/ARIA on non-required elements, logging, DI/testability, or generalized hardening. These are architecture suggestions, not defects; if worth noting they belong to at most ONE [Informational] item. Exception: the diff itself introduces a concrete failure mode that the missing piece would prevent (e.g. a new public endpoint with no auth check).
+- **Zero-Finding License**: emitting zero findings is a valid and preferred output when no defect with a concrete trigger exists. Never manufacture findings to appear thorough — on a clean or trivial diff, an empty review is the correct review.
 
 ### 5. Mandatory Language Requirement:
 - ALL analysis, review comments, and explanations MUST be written in concise, professional English. Code identifiers may remain in their original form.
@@ -505,7 +511,7 @@ _EXT_OVERVIEW_VI = {
     ".yml": "Tệp cấu hình YAML.",
     ".json": "Tệp dữ liệu cấu hình JSON.",
     ".md": "Tài liệu dự án.",
-    ".dockerfile": "Container image specification and build environment definition.",
+    ".dockerfile": "Đặc tả container image và định nghĩa môi trường build.",
 }
 
 _EXT_OVERVIEW_JA = {
@@ -576,7 +582,7 @@ def generate_dynamic_file_overview(filename: str, patch: str, lang: str = "en") 
     if overview == _DEF_OVERVIEW[lang]:
         name = os.path.basename(filename).lower()
         if name in ("dockerfile", "containerfile"):
-            overview = _EXT_OVERVIEW_BY_LANG["en"][".dockerfile"]
+            overview = _EXT_OVERVIEW_BY_LANG[lang][".dockerfile"]
         elif name == "cmakelists.txt":
             overview = {
                 "en": "Build system configuration and dependency orchestration.",
