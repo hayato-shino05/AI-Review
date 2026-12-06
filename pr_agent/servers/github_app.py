@@ -1331,7 +1331,7 @@ def start():
         loop, http = "uvloop", "httptools"
     except ImportError:
         loop, http = None, None
-    uvicorn.run(app, host="0.0.0.0", port=int(os.environ.get("PORT", "3000")), loop=loop, http=http)
+    uvicorn.run(app, host=os.environ.get("PR_AGENT_HOST", "0.0.0.0"), port=int(os.environ.get("PORT", "3000")), loop=loop, http=http)
 
 
 if __name__ == '__main__':

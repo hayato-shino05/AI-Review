@@ -8,6 +8,10 @@ ExecStart=/usr/sbin/chroot /opt/devbox /bin/bash -c "cd /opt/AI-Review && source
 Restart=always
 RestartSec=5
 Environment=PORT=3000
+# Bind to localhost when a reverse proxy terminates public traffic;
+# PR_AGENT_HOST=127.0.0.1 closes direct-IP access to /panel, /retrigger,
+# /api/v1/logs/stream and every other unauthenticated route.
+#Environment=PR_AGENT_HOST=127.0.0.1
 
 [Install]
 WantedBy=multi-user.target
