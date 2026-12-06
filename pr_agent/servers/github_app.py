@@ -1503,6 +1503,8 @@ async def retrigger_review(background_tasks: BackgroundTasks, repo: str = "", pr
 if get_settings().github_app.override_deployment_type:
     # Override the deployment type to app
     get_settings().set("GITHUB.DEPLOYMENT_TYPE", "app")
+_require_app_deployment = os.environ.get(
+    "SHINO_REQUIRE_APP_DEPLOYMENT", "").strip().lower() in {"1", "true", "yes", "on"}
 if str(get_settings().get("GITHUB.DEPLOYMENT_TYPE", "app")).lower() != "app":
     # The webhook server reviews every installed/authorized repo under one
     # identity; running it on a user PAT attributes all reviews to that user
@@ -1512,6 +1514,14 @@ if str(get_settings().get("GITHUB.DEPLOYMENT_TYPE", "app")).lower() != "app":
         "GITHUB.DEPLOYMENT_TYPE is not 'app' — the webhook server is running "
         "under a user token; all reviews will be attributed to that user"
     )
+    if _require_app_deployment:
+        # P0-5 marketplace lockdown: the provider-level guard will fail every
+        # GitHubProvider init closed; surface it loudly at startup too.
+        get_logger().error(
+            "SHINO_REQUIRE_APP_DEPLOYMENT is set but GITHUB.DEPLOYMENT_TYPE "
+            "is not 'app' — every GitHubProvider init will fail closed until "
+            "the deployment type is fixed"
+        )
 # get_settings().set("CONFIG.PUBLISH_OUTPUT_PROGRESS", False)
 middleware = [Middleware(RawContextMiddleware)]
 if prometheus_metrics_enabled():

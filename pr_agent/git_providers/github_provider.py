@@ -66,6 +66,20 @@ from .git_provider import (
 )
 
 
+# Marketplace hardening (P0-5): when SHINO_REQUIRE_APP_DEPLOYMENT is truthy,
+# only deployment_type='app' is allowed — a 'user' deployment would review
+# every tenant's repos under one PAT. Default OFF so self-hosted user
+# deployments keep working; github_app logs a startup warning when the env is
+# set but the deployment is not 'app'.
+REQUIRE_APP_DEPLOYMENT_ENV = "SHINO_REQUIRE_APP_DEPLOYMENT"
+_ENV_TRUTHY_VALUES = {"1", "true", "yes", "on"}
+
+
+def env_flag_enabled(name: str) -> bool:
+    """Truthy check for boolean-style environment flags ("1"/"true"/"yes"/"on")."""
+    return os.environ.get(name, "").strip().lower() in _ENV_TRUTHY_VALUES
+
+
 def _next_page_url(headers: dict) -> str:
     link = next((value for key, value in headers.items() if key.lower() == "link"), "")
     if not link:
@@ -2193,6 +2207,15 @@ class GithubProvider(GitProvider):
     def _get_github_client(self):
         self.deployment_type = get_settings().get("GITHUB.DEPLOYMENT_TYPE", "user")
         self.auth = None
+        if (env_flag_enabled(REQUIRE_APP_DEPLOYMENT_ENV)
+                and str(self.deployment_type).lower() != "app"):
+            # Fail closed before any auth branch: with the flag set, a 'user'
+            # deployment must never reach the user_token fallback below.
+            raise ValueError(
+                f"{REQUIRE_APP_DEPLOYMENT_ENV} is set but "
+                f"GITHUB.DEPLOYMENT_TYPE is {self.deployment_type!r}; "
+                "marketplace builds require deployment_type='app'"
+            )
         if self.deployment_type == 'app':
             try:
                 private_key = get_settings().github.private_key

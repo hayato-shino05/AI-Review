@@ -18,6 +18,7 @@ Resolution order:
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 _ENV_VAR = "AI_REVIEW_REPO_MEMORY"
@@ -25,6 +26,10 @@ _LEGACY_CANDIDATES = (
     Path("/opt/AI-Review/repo_memory"),
     Path("/opt/devbox/opt/AI-Review/repo_memory"),
 )
+
+# Anything outside this alphabet is collapsed to "_" so a crafted repo slug
+# can never smuggle path separators or shell metacharacters into a filename.
+_SLUG_UNSAFE_RE = re.compile(r"[^A-Za-z0-9_.-]+")
 
 
 def _repo_relative_root() -> Path:
@@ -42,3 +47,43 @@ def repo_memory_root() -> Path:
         if candidate.is_dir():
             return candidate
     return repo_relative
+
+
+def safe_repo_stem(repo_slug: object, *, joiner: str = "_") -> str | None:
+    """Map an ``owner/repo`` slug to a filesystem-safe path stem.
+
+    ``/`` is replaced by ``joiner`` and every remaining character outside
+    ``[A-Za-z0-9_.-]`` collapses to ``_``; leading/trailing dots are stripped
+    so ``.``/``..`` and dotfile tricks cannot survive. The result contains no
+    path separators by construction — callers building
+    ``repo_memory_root() / stem`` cannot escape the memory root. Returns
+    ``None`` when nothing safe remains.
+    """
+    text = str(repo_slug or "").strip().strip("/\\")
+    if not text:
+        return None
+    text = text.replace("/", joiner).replace("\\", "_")
+    stem = _SLUG_UNSAFE_RE.sub("_", text).strip(".")
+    if not stem or stem in (".", ".."):
+        return None
+    separators = {"/", "\\", os.sep, os.altsep} - {None, ""}
+    if any(sep in stem for sep in separators):
+        return None
+    return stem
+
+
+def repo_memory_path(*parts: object) -> Path | None:
+    """Return ``repo_memory_root() / parts`` resolved, or ``None`` on escape.
+
+    Fail-closed containment check: the resolved candidate must stay inside
+    the resolved memory root (``..`` segments, symlink tricks, absolute
+    parts all rejected). Returns ``None`` rather than raising so callers can
+    skip the write.
+    """
+    try:
+        root = repo_memory_root().resolve()
+        candidate = root.joinpath(*(str(p) for p in parts)).resolve()
+        candidate.relative_to(root)
+        return candidate
+    except (OSError, RuntimeError, ValueError):
+        return None

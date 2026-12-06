@@ -14,7 +14,7 @@ import time
 from typing import List, Sequence
 
 from pr_agent.algo import circuit_state, feedback_store
-from pr_agent.algo.repo_memory import repo_memory_root
+from pr_agent.algo.repo_memory import repo_memory_path, repo_memory_root, safe_repo_stem
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _LIB_PATH = os.path.join(_HERE, "libshino_native.so")
@@ -402,7 +402,9 @@ def _get_active_suppressions(repo: str = "") -> List[tuple]:
         if not memory_base.is_dir():
             return []
         if repo:
-            feedback_files = [memory_base / str(repo).replace("/", "_") / "feedback.jsonl"]
+            stem = safe_repo_stem(repo)
+            scoped = repo_memory_path(stem, "feedback.jsonl") if stem else None
+            feedback_files = [scoped] if scoped is not None else []
         else:
             feedback_files = sorted(memory_base.glob("*/feedback.jsonl"))
         seen = set()

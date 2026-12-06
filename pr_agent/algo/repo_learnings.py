@@ -36,7 +36,7 @@ from pr_agent.algo.inline_comment_dedup import (
     marker_fingerprints,
     strip_markers,
 )
-from pr_agent.algo.repo_memory import repo_memory_root
+from pr_agent.algo.repo_memory import repo_memory_path, repo_memory_root, safe_repo_stem
 
 STORE_DIRNAME = "learnings"
 MAX_RECORDS = 500                # keep at most this many records per repo
@@ -67,16 +67,16 @@ _WS_RE = re.compile(r"\s+")
 _TAG_RE = re.compile(r"<[^>]+>")
 _BOLD_RE = re.compile(r"\*\*([^*\n]{3,120})\*\*")
 _DETAILS_RE = re.compile(r"<details>.*", re.DOTALL)
-_SLUG_RE = re.compile(r"[^A-Za-z0-9_.-]+")
 
 
 def _repo_slug_file(repo_slug: str) -> str | None:
-    """Map an ``owner/repo`` slug to a safe ``<owner>__<repo>`` file stem."""
-    slug = (repo_slug or "").strip().strip("/")
-    if not slug:
-        return None
-    stem = _SLUG_RE.sub("_", slug.replace("/", "__"))
-    return stem or None
+    """Map an ``owner/repo`` slug to a safe ``<owner>__<repo>`` file stem.
+
+    Thin wrapper over ``repo_memory.safe_repo_stem`` (``/`` -> ``__``) kept
+    for backward compatibility; the shared helper rejects ``.``/``..`` and
+    any residual path separators.
+    """
+    return safe_repo_stem(repo_slug, joiner="__")
 
 
 def learnings_path(repo_slug: str) -> Path | None:
@@ -87,7 +87,8 @@ def learnings_path(repo_slug: str) -> Path | None:
     try:
         directory = repo_memory_root() / STORE_DIRNAME
         directory.mkdir(parents=True, exist_ok=True)
-        return directory / f"{stem}.jsonl"
+        path = repo_memory_path(STORE_DIRNAME, f"{stem}.jsonl")
+        return path
     except Exception:
         return None
 

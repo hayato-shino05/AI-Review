@@ -584,3 +584,70 @@ def test_alerts_cap_evicts_stalest_entries(memory_dir, monkeypatch):
     assert len(data) == 5
     # The three oldest (i=0,1,2) were evicted; newest five survive.
     assert set(data) == {f"o/r#{i}" for i in range(3, 8)}
+
+
+# --- bounded reverse scan (_iter_lines_reversed / latest_run_for_pr) ----------
+
+
+def test_iter_lines_reversed_matches_forward(tmp_path, monkeypatch):
+    # Tiny chunks force lines to span read boundaries, including a line
+    # longer than one chunk and multibyte content.
+    monkeypatch.setattr(rrs, "_RUNS_SCAN_CHUNK_BYTES", 32)
+    lines = [
+        '{"repo": "a/b", "pad": "' + "x" * 200 + '"}',
+        '{"repo": "c/d", "uni": "ếễ"}',
+        "",
+        "not json",
+        '{"repo": "e/f"}',
+    ]
+    path = tmp_path / "runs.jsonl"
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    got = list(rrs._iter_lines_reversed(path))
+    want = [l for l in reversed(lines) if l.strip()]
+    assert got == want
+
+
+def test_iter_lines_reversed_no_trailing_newline_and_empty(tmp_path,
+                                                            monkeypatch):
+    monkeypatch.setattr(rrs, "_RUNS_SCAN_CHUNK_BYTES", 8)
+    path = tmp_path / "runs.jsonl"
+    path.write_text('{"a": 1}\n{"b": 2}', encoding="utf-8")  # unterminated tail
+    assert list(rrs._iter_lines_reversed(path)) == ['{"b": 2}', '{"a": 1}']
+    empty = tmp_path / "empty.jsonl"
+    empty.write_text("", encoding="utf-8")
+    assert list(rrs._iter_lines_reversed(empty)) == []
+    assert list(rrs._iter_lines_reversed(tmp_path / "absent.jsonl")) == []
+
+
+def test_latest_run_for_pr_scans_across_chunks(tmp_path, monkeypatch):
+    monkeypatch.setattr(rrs, "_RUNS_SCAN_CHUNK_BYTES", 64)
+    path = tmp_path / "runs.jsonl"
+    records = [
+        {"repo": "o/r", "pr": i % 3, "command": "review",
+         "outcome": "success", "pad": "y" * 120, "ts": str(i)}
+        for i in range(30)
+    ]
+    path.write_text(
+        "\n".join(json.dumps(r) for r in records) + "\n", encoding="utf-8")
+    # Newest record with pr == 1 is the largest i with i % 3 == 1.
+    expected = max(i for i in range(30) if i % 3 == 1)
+    hit = rrs.latest_run_for_pr("o/r", 1, path=path)
+    assert hit is not None and hit["ts"] == str(expected)
+    # Truncation/rewrite to a smaller file must not leave stale state.
+    path.write_text(
+        json.dumps({"repo": "o/r", "pr": 9, "command": "review",
+                    "outcome": "success"}) + "\n",
+        encoding="utf-8")
+    assert rrs.latest_run_for_pr("o/r", 1, path=path) is None
+    assert rrs.latest_run_for_pr("o/r", 9, path=path)["pr"] == 9
+
+
+def test_file_line_count(tmp_path):
+    path = tmp_path / "runs.jsonl"
+    assert rrs._file_line_count(path) == -1  # missing file
+    path.write_text("", encoding="utf-8")
+    assert rrs._file_line_count(path) == 0
+    path.write_text("a\nb\nc\n", encoding="utf-8")
+    assert rrs._file_line_count(path) == 3
+    path.write_text("a\nb\nc", encoding="utf-8")  # unterminated last line
+    assert rrs._file_line_count(path) == 3

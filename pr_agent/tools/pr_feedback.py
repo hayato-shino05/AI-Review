@@ -7,7 +7,7 @@ from typing import Optional
 
 from pr_agent.algo import feedback_store
 from pr_agent.algo.pr_processing import get_pr_diff
-from pr_agent.algo.repo_memory import repo_memory_root
+from pr_agent.algo.repo_memory import repo_memory_path, safe_repo_stem
 from pr_agent.algo.token_budget import AttemptTokenBudget
 from pr_agent.algo.token_handler import TokenHandler
 from pr_agent.config_loader import get_settings
@@ -95,9 +95,13 @@ class PRFeedback:
                 return True
 
             repo_name = getattr(self.git_provider, "repo", None) or "default_repo"
-            repo_safe = str(repo_name).replace("/", "_")
-            base_path = repo_memory_root()
-            memory_dir = base_path / repo_safe
+            # Slug -> dirname goes through the shared sanitizer so a crafted
+            # repo name ("..", separators) cannot escape repo_memory_root().
+            repo_safe = safe_repo_stem(repo_name)
+            memory_dir = repo_memory_path(repo_safe) if repo_safe else None
+            if memory_dir is None:
+                raise ValueError(
+                    f"Cannot map repo name {repo_name!r} to a safe repo_memory directory")
             memory_dir.mkdir(parents=True, exist_ok=True)
             feedback_file = memory_dir / "feedback.jsonl"
 

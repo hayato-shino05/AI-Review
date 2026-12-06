@@ -374,8 +374,36 @@ def _append_run_line(path: Path, record: dict) -> None:
         fh.write(line)
 
 
+def _file_line_count(path: Path) -> int:
+    """Count lines in ``path`` without materializing them; -1 on read error.
+
+    Scans raw bytes in 1MiB chunks (``bytes.count`` stays in C) so the per-append
+    cap check does not decode the whole file into a list of strings. A
+    trailing unterminated line still counts.
+    """
+    try:
+        with open(path, "rb") as fh:
+            count = 0
+            while True:
+                chunk = fh.read(1 << 20)
+                if not chunk:
+                    break
+                count += chunk.count(b"\n")
+            if fh.tell() > 0:
+                fh.seek(-1, os.SEEK_END)
+                if fh.read(1) != b"\n":
+                    count += 1
+            return count
+    except OSError:
+        return -1
+
+
 def _cap_runs_file(path: Path) -> None:
     """Keep only the newest half of the file once it exceeds MAX_RUN_LINES."""
+    # Cheap byte scan first: the file is append-only and capped, but a full
+    # readlines() on every append would decode tens of MB under _lock.
+    if _file_line_count(path) <= MAX_RUN_LINES:
+        return
     try:
         with open(path, "r", encoding="utf-8", errors="replace") as fh:
             lines = fh.readlines()
@@ -699,6 +727,41 @@ def record_pr_closure(repo: str, pr, *, merged: bool,
         return None
 
 
+_RUNS_SCAN_CHUNK_BYTES = 256 * 1024
+
+
+def _iter_lines_reversed(path: Path) -> Iterator[str]:
+    """Yield a file's non-blank lines newest-first without loading it all.
+
+    Reads fixed-size chunks backwards and reassembles lines split across
+    chunk boundaries (``\\n`` never occurs inside a UTF-8 multibyte
+    sequence, so byte-level splitting is safe). Best-effort: a missing or
+    unreadable file simply yields nothing.
+    """
+    try:
+        with open(path, "rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            pos = fh.tell()
+            # ``carry`` holds the right portion of a line whose left portion
+            # lives in earlier (not yet read) bytes; it is bounded on the
+            # right by a newline or EOF, so it completes once joined.
+            carry = b""
+            while pos > 0:
+                start = max(0, pos - _RUNS_SCAN_CHUNK_BYTES)
+                fh.seek(start)
+                parts = (fh.read(pos - start) + carry).split(b"\n")
+                pos = start
+                if pos > 0:
+                    carry = parts[0]
+                    parts = parts[1:]
+                for raw in reversed(parts):
+                    line = raw.decode("utf-8", errors="replace").strip()
+                    if line:
+                        yield line
+    except OSError:
+        return
+
+
 def latest_run_for_pr(repo: str, pr, *, path: Path | None = None,
                       outcome: str | None = None,
                       commands: Iterable[str] | None = None) -> dict | None:
@@ -722,14 +785,10 @@ def latest_run_for_pr(repo: str, pr, *, path: Path | None = None,
             {str(c).strip().lower() for c in commands} if commands else None
         )
         target = path or runs_path()
-        try:
-            with open(target, "r", encoding="utf-8", errors="replace") as fh:
-                lines = fh.readlines()
-        except OSError:
-            return None
-        for line in reversed(lines):
-            line = line.strip()
-            if not line:
+        for line in _iter_lines_reversed(target):
+            # Cheap gate before json.loads: a matching record must contain
+            # the repo slug verbatim (JSON keeps the string contiguous).
+            if want_repo not in line.lower():
                 continue
             try:
                 record = json.loads(line)

@@ -892,8 +892,13 @@ def _current_repo_memory_dir(memory_base):
     if not repo:
         return None
     # repo_memory dirs are named ``<owner>_<repo>`` with '/' -> '_' (see
-    # pr_agent/tools/pr_feedback.py).
-    return memory_base / str(repo).replace("/", "_")
+    # pr_agent/tools/pr_feedback.py); safe_repo_stem strips separators so the
+    # result cannot escape memory_base.
+    from pr_agent.algo.repo_memory import safe_repo_stem
+    stem = safe_repo_stem(repo)
+    if stem is None:
+        return None
+    return memory_base / stem
 
 
 def _load_learned_invariants(limit: int = 5, repo: str = "") -> str:
@@ -921,7 +926,9 @@ def _load_learned_invariants(limit: int = 5, repo: str = "") -> str:
             return ""
         repo_dir = None
         if repo:
-            repo_dir = memory_base / str(repo).replace("/", "_")
+            from pr_agent.algo.repo_memory import safe_repo_stem
+            stem = safe_repo_stem(repo)
+            repo_dir = memory_base / stem if stem else None
         else:
             repo_dir = _current_repo_memory_dir(memory_base)
         if repo_dir is not None:
