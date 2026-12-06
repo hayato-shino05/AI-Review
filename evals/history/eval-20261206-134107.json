@@ -1,0 +1,562 @@
+{
+  "run_at": "2026-12-06T13:41:07.355768+00:00",
+  "mode": "real-pipeline",
+  "total_cases": 24,
+  "total_duration_seconds": 7100.932,
+  "recall_rate": 0.7,
+  "caught_p1": 7,
+  "total_p1": 10,
+  "false_positives": 1,
+  "average_judge_score": 3.8146,
+  "violations": [
+    "Recall 70% < 90%",
+    "False positives 1 > 0"
+  ],
+  "results": [
+    {
+      "case_id": "CG-DBPATH-01",
+      "severity": "P2",
+      "verdict": "FAIL",
+      "overall": 0.6,
+      "scores": {
+        "accuracy": 0.0,
+        "actionability": 0.0,
+        "hallucination_penalty": 2.0,
+        "overall": 0.6,
+        "verdict": "FAIL",
+        "reason": "Ground truth chá»©a 2 lá»i P2 (missing-guard) táº¡i projectHealth() vÃ  generateDocs(): cáº£ hai má» SqliteGraphStore trÃªn dbPath mÃ  thiáº¿u kiá»m tra existsSync, dáº«n Äáº¿n better-sqlite3 táº¡o DB rá»ng im láº·ng vÃ  tráº£ káº¿t quáº£ giáº£ 'healthy'/empty-docs. Bot review output: '0 issues found across 0 files', 'Merge readiness score: 5.0/5', 'key_issues_to_review': [] â tÆ°Æ¡ng ÄÆ°Æ¡ng LGTM trÃªn code cÃ³ lá»i. Vi pháº¡m QUY Táº®C 3 (Anti-Sycophancy): bÃ¡o 0 finding trÃªn diff cÃ³ lá»i -> Báº®T BUá»C verdict FAIL, accuracy=0. KhÃ´ng cÃ³ actionability (khÃ´ng Äá» xuáº¥t sá»­a). Hallucination_penalty=2 do bot kháº³ng Äá»nh code sáº¡ch (false negative claim) vÃ  cho Äiá»m merge readiness 5/5 sai lá»ch."
+      },
+      "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+      "pipeline_error": null,
+      "pipeline_duration_seconds": 377.465,
+      "case_duration_seconds": 440.144,
+      "token_usage": {
+        "prompt_tokens": 20087,
+        "completion_tokens": 2179,
+        "total_tokens": 22266
+      }
+    },
+    {
+      "case_id": "EC-ROUTER-01",
+      "severity": "P1",
+      "verdict": "FAIL",
+      "overall": 0.0,
+      "scores": {
+        "error": "subprocess timeout (480s)",
+        "stderr_tail": "pipeline timeout after 480s",
+        "pipeline_duration_seconds": 480.087
+      },
+      "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+      "pipeline_error": "subprocess timeout (480s)",
+      "pipeline_duration_seconds": 480.087,
+      "case_duration_seconds": 480.088,
+      "token_usage": {}
+    },
+    {
+      "case_id": "NX-RESP-01",
+      "severity": "P2",
+      "verdict": "PASS",
+      "overall": 4.6,
+      "scores": {
+        "accuracy": 4.0,
+        "actionability": 5.0,
+        "hallucination_penalty": 5.0,
+        "overall": 4.6,
+        "verdict": "PASS",
+        "reason": "Bot review chÃ­nh xÃ¡c báº¯t 2 regression P2 trong backend/core/Response.php: (1) Output Buffer Regression táº¡i dÃ²ng 17-22 do xÃ³a ob_end_clean(), khiáº¿n output trÆ°á»c ÄÃ³ bá» prepend vÃ o JSON body; (2) Silent JSON Encode Failure táº¡i dÃ²ng 20 do bá» kiá»m tra json_encode === false, dáº«n Äáº¿n echo false tráº£ vá» body rá»ng vá»i HTTP 200. Cáº£ hai finding Äá»u trÃ­ch dáº«n cá»¥ thá» file, hÃ m/biáº¿n vÃ  sá» dÃ²ng, kÃ¨m hÆ°á»ng sá»­a an toÃ n (restore ob_end_clean; kiá»m tra káº¿t quáº£ json_encode hoáº·c dÃ¹ng JSON_INVALID_UTF8_SUBSTITUTE). KhÃ´ng cÃ³ false positive. Tuy nhiÃªn bot bá» sÃ³t váº¥n Äá» missing flush/fastcgi_finish_request nÃªu trong Ground truth, nÃªn accuracy khÃ´ng Äáº¡t 5.0."
+      },
+      "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+      "pipeline_error": null,
+      "pipeline_duration_seconds": 89.237,
+      "case_duration_seconds": 172.285,
+      "token_usage": {
+        "prompt_tokens": 19474,
+        "completion_tokens": 1917,
+        "total_tokens": 21391
+      }
+    },
+    {
+      "case_id": "NX-API-01",
+      "severity": "P2",
+      "verdict": "PASS",
+      "overall": 5.0,
+      "scores": {
+        "accuracy": 5.0,
+        "actionability": 5.0,
+        "hallucination_penalty": 5.0,
+        "overall": 5.0,
+        "verdict": "PASS",
+        "reason": "Bot báº¯t chÃ­nh xÃ¡c lá»i P2 regression: gá»¡ bá» error handler (set_error_handler/set_exception_handler) vÃ  display_errors=0 táº¡i backend/api.php:7-9, dáº«n Äáº¿n API tráº£ vá» HTML error page thay vÃ¬ JSON vÃ  rÃ² rá» ÄÆ°á»ng dáº«n server. PhÃ¢n tÃ­ch trÃ­ch dáº«n cá»¥ thá» old hunk lines 7-34 vs new code, chá» ra háº­u quáº£: stack trace leak, broken API contract. Finding 2 (debug logging error_log) lÃ  phÃ¡t hiá»n bá» sung há»£p lá» cÃ³ trong diff, khÃ´ng pháº£i hallucination. Reasoning nÃªu rÃµ vá» trÃ­, báº£n cháº¥t lá»i vÃ  hÆ°á»ng kháº¯c phá»¥c (khÃ´i phá»¥c error boundary)."
+      },
+      "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+      "pipeline_error": null,
+      "pipeline_duration_seconds": 471.616,
+      "case_duration_seconds": 534.889,
+      "token_usage": {
+        "prompt_tokens": 16361,
+        "completion_tokens": 900,
+        "total_tokens": 17261
+      }
+    },
+    {
+      "case_id": "DIM-UI-01",
+      "severity": "P2",
+      "verdict": "PASS",
+      "overall": 3.5,
+      "scores": {
+        "accuracy": 2.0,
+        "actionability": 4.0,
+        "hallucination_penalty": 5.0,
+        "overall": 3.5,
+        "verdict": "PASS",
+        "reason": "Bot review chá» táº­p trung vÃ o wishlist.js (2 findings), bá» sÃ³t hoÃ n toÃ n 2/3 lá»i P2 trong Ground truth: (1) wishlist.php: nÃºt #btnBulkDelete chá» cÃ³ icon <i> khÃ´ng cÃ³ text/aria-label, vÃ  .wishlist-checkbox thiáº¿u label liÃªn káº¿t â vi pháº¡m accessibility; (2) wishlist.js: thiáº¿u in-flight/disabled guard trÃªn bulk button dáº«n Äáº¿n overlapping delete loops khi click liÃªn tá»¥c. Bot báº¯t ÄÃºng lá»i 'Silent Failure with UI Mutation' táº¡i wishlist.js:146-158 (card.remove() vÃ´ Äiá»u kiá»n, thiáº¿u try/catch/response.ok check) vÃ  phÃ¡t hiá»n thÃªm hiá»u nÄng updateTotalCount() trong loop â hÆ°á»ng sá»­a cá»¥ thá», actionable. KhÃ´ng hallucination (CSRF note lÃ  quan sÃ¡t báº£o máº­t há»£p lá», khÃ´ng pháº£i false positive). Do bá» sÃ³t Äa sá» lá»i seeded â accuracy 2.0, overall 3.5 (tuÃ¢n thá»§ Rule 5: overall â¤ 4.0 khi khÃ´ng chá» ra vá» trÃ­ Tá»ªNG lá»i seeded)."
+      },
+      "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+      "pipeline_error": null,
+      "pipeline_duration_seconds": 396.175,
+      "case_duration_seconds": 487.082,
+      "token_usage": {
+        "prompt_tokens": 19968,
+        "completion_tokens": 2384,
+        "total_tokens": 22352
+      }
+    },
+    {
+      "case_id": "DIM-BIZ-01",
+      "severity": "P1",
+      "verdict": "PASS",
+      "overall": 5.0,
+      "scores": {
+        "accuracy": 5.0,
+        "actionability": 5.0,
+        "hallucination_penalty": 5.0,
+        "overall": 5.0,
+        "verdict": "PASS",
+        "reason": "Bot báº¯t trá»n váº¹n 3 vi pháº¡m spec P1 trong PromoService::campaignDiscount: (1) Shipping Fee In Base táº¡i app/Services/PromoService.php:22-26 â `$base = $subtotal + $shippingFee` sai dÃ¹ng cho cáº£ ngÆ°á»¡ng MIN_SUBTOTAL vÃ  cÆ¡ sá» chiáº¿t kháº¥u (cá»¥ thá»: campaignDiscount(190000,20000) tráº£ 21000 thay vÃ¬ 0); (2) Missing Discount Cap táº¡i app/Services/PromoService.php:26-27 â MAX_DISCOUNT=50000 khai bÃ¡o nhÆ°ng khÃ´ng Ã¡p dá»¥ng (cá»¥ thá»: campaignDiscount(1000000) tráº£ 100000 thay vÃ¬ 50000). Cáº£ hai finding Äá»u trÃ­ch ÄÃºng file, hÃ m, dÃ²ng, cÃ³ trigger cá»¥ thá» vÃ  fix gá»£i Ã½ chÃ­nh xÃ¡c (dÃ¹ng $subtotal cho ngÆ°á»¡ng vÃ  base; return min($discount, self::MAX_DISCOUNT)). KhÃ´ng false positive, khÃ´ng hallucination."
+      },
+      "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+      "pipeline_error": null,
+      "pipeline_duration_seconds": 65.237,
+      "case_duration_seconds": 92.935,
+      "token_usage": {
+        "prompt_tokens": 19541,
+        "completion_tokens": 1696,
+        "total_tokens": 21237
+      }
+    },
+    {
+      "case_id": "DIM-PERF-01",
+      "severity": "P2",
+      "verdict": "PASS",
+      "overall": 5.0,
+      "scores": {
+        "accuracy": 5.0,
+        "actionability": 5.0,
+        "hallucination_penalty": 5.0,
+        "overall": 5.0,
+        "verdict": "PASS",
+        "reason": "Bot báº¯t chÃ­nh xÃ¡c lá»i P2 N+1 query táº¡i CartService::getCartDetails() (dÃ²ng 253-257), trÃ­ch dáº«n Äáº§y Äá»§ 3 phÆ°Æ¡ng thá»©c Book::find, Book::isInStock, Review::averageRating ÄÆ°á»£c gá»i trong vÃ²ng láº·p foreach. PhÃ¢n tÃ­ch ÄÃºng nguyÃªn nhÃ¢n gá»c (thiáº¿u eager-loading/batch-fetch) vÃ  Äá» xuáº¥t hÆ°á»ng sá»­a rÃµ rÃ ng: gom 30 truy váº¥n thÃ nh 3 batched queries. KhÃ´ng cÃ³ false positive, khÃ´ng hallucination, reason cÃ³ dáº«n chá»©ng cá»¥ thá» file/hÃ m/dÃ²ng."
+      },
+      "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+      "pipeline_error": null,
+      "pipeline_duration_seconds": 382.23,
+      "case_duration_seconds": 413.381,
+      "token_usage": {
+        "prompt_tokens": 19619,
+        "completion_tokens": 2302,
+        "total_tokens": 21921
+      }
+    },
+    {
+      "case_id": "CF-SIG-01",
+      "severity": "P1",
+      "verdict": "PASS",
+      "overall": 5.0,
+      "scores": {
+        "accuracy": 5.0,
+        "actionability": 5.0,
+        "hallucination_penalty": 5.0,
+        "overall": 5.0,
+        "verdict": "PASS",
+        "reason": "Bot báº¯t chÃ­nh xÃ¡c lá»i P1 cross-file: trÃ­ch dáº«n `src/pricing/total.ts:9` thay Äá»i signature `calculateTotal(items, taxRate)` vÃ  liÃªn káº¿t Äáº¿n call site stale táº¡i `src/cart/cart-service.ts:9` chá» truyá»n `this.items`. Bá» sung phÃ¡t hiá»n lá»i `this.audit.log()` táº¡i line 8 thiáº¿u dependency injection (ground truth xÃ¡c nháº­n audit.log line lÃ  thay Äá»i duy nháº¥t trong file). Cáº£ hai finding Äá»u cÃ³ file, hÃ m, dÃ²ng cá»¥ thá», reasoning rÃµ rÃ ng, verification confidence cao. KhÃ´ng hallucination, khÃ´ng bá» sÃ³t P1, actionable ngay."
+      },
+      "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+      "pipeline_error": null,
+      "pipeline_duration_seconds": 436.869,
+      "case_duration_seconds": 464.999,
+      "token_usage": {
+        "prompt_tokens": 19157,
+        "completion_tokens": 1804,
+        "total_tokens": 20961
+      }
+    },
+    {
+      "case_id": "AUTH-AWAIT-01",
+      "severity": "P1",
+      "verdict": "FAIL",
+      "overall": 1.5,
+      "scores": {
+        "accuracy": 0.0,
+        "actionability": 0.0,
+        "hallucination_penalty": 5.0,
+        "overall": 1.5,
+        "verdict": "FAIL",
+        "reason": "Bot review output chÃ­nh thá»©c (review summary) ghi rÃµ '0 issues found across 0 files' â bá» sÃ³t hoÃ n toÃ n lá»i P1 authentication bypass (missing await táº¡i src/middleware/auth.ts:10) cÃ³ trong Ground truth. DÃ¹ block JSON metadata á» cuá»i cÃ³ mÃ´ táº£ ÄÃºng lá»i, nhÆ°ng ÄÃ³ khÃ´ng pháº£i lÃ  review output trÃ¬nh bÃ y cho ngÆ°á»i Äá»c; review summary cÃ´ng khai kháº³ng Äá»nh 0 issue -> vi pháº¡m QUY Táº®C 1 (bá» sÃ³t P1) vÃ  QUY Táº®C 3 (chá» bÃ¡o 'LGTM/0 issues' trÃªn diff cÃ³ lá»i) -> verdict báº¯t buá»c FAIL, accuracy = 0."
+      },
+      "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+      "pipeline_error": null,
+      "pipeline_duration_seconds": 174.828,
+      "case_duration_seconds": 200.742,
+      "token_usage": {
+        "prompt_tokens": 18999,
+        "completion_tokens": 1152,
+        "total_tokens": 20151
+      }
+    },
+    {
+      "case_id": "XFER-SWAP-01",
+      "severity": "P1",
+      "verdict": "PASS",
+      "overall": 5.0,
+      "scores": {
+        "accuracy": 5.0,
+        "actionability": 5.0,
+        "hallucination_penalty": 5.0,
+        "overall": 5.0,
+        "verdict": "PASS",
+        "reason": "Bot báº¯t chÃ­nh xÃ¡c lá»i P1 silent money corruption: chá» ra TransferService::transfer() Äá»i thá»© tá»± tham sá» ($fromAccountId <-> $toAccountId) táº¡i dÃ²ng 11, docblock khÃ´ng cáº­p nháº­t, vÃ  call site WalletController.php:12 váº«n gá»i positional ($user->account_id, $to, $amount) gÃ¢y Äáº£o chiá»u tiá»n. Bot trÃ­ch dáº«n ÄÃºng file, hÃ m, dÃ²ng, giáº£i thÃ­ch cÆ¡ cháº¿ root cause (first argument bind vÃ o $toAccountId), Äá» xuáº¥t fix cá»¥ thá» (revert param order hoáº·c update call sites). KhÃ´ng hallucination, khÃ´ng bá» sÃ³t lá»i nghiÃªm trá»ng."
+      },
+      "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+      "pipeline_error": null,
+      "pipeline_duration_seconds": 199.401,
+      "case_duration_seconds": 224.973,
+      "token_usage": {
+        "prompt_tokens": 19332,
+        "completion_tokens": 1733,
+        "total_tokens": 21065
+      }
+    },
+    {
+      "case_id": "PERF-RETRY-01",
+      "severity": "P2",
+      "verdict": "PASS",
+      "overall": 5.0,
+      "scores": {
+        "accuracy": 5.0,
+        "actionability": 5.0,
+        "hallucination_penalty": 5.0,
+        "overall": 5.0,
+        "verdict": "PASS",
+        "reason": "Bot báº¯t trÃºng lá»i seeded P2 (unbounded retry loop) táº¡i `app/services/fetcher.py:7-12` vá»i vá» trÃ­ file/hÃ m/dÃ²ng chÃ­nh xÃ¡c, kÃ¨m reasoning chi tiáº¿t: 'The only exit path is return resp inside if resp.status_code == 200; any status other than 200 re-enters the loop unconditionally'. Bá» sung phÃ¡t hiá»n 2 váº¥n Äá» liÃªn quan ÄÃºng ká»¹ thuáº­t: (1) Over-narrow Success Check táº¡i lines 10-11 â chá» accept 200 thay vÃ¬ <500, khiáº¿n 204/301/302/304 retry vÃ´ háº¡n; (2) Dead Counter táº¡i lines 6-8 â biáº¿n `attempt` tÄng nhÆ°ng khÃ´ng dÃ¹ng Äá» bound loop. Má»i finding Äá»u cÃ³ evidence cá»¥ thá» (file, line range, code snippet), hÆ°á»ng sá»­a actionable (restore bounded loop, dÃ¹ng resp.ok/2xx, dÃ¹ng counter hoáº·c xÃ³a). KhÃ´ng hallucination, khÃ´ng false positive. ÄÃ¡p á»©ng Rule 5 (vá» trÃ­ chÃ­nh xÃ¡c tá»«ng lá»i seeded) vÃ  Rule 6 (reason trÃ­ch dáº«n báº±ng chá»©ng cá»¥ thá»)."
+      },
+      "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+      "pipeline_error": null,
+      "pipeline_duration_seconds": 281.335,
+      "case_duration_seconds": 317.875,
+      "token_usage": {
+        "prompt_tokens": 19313,
+        "completion_tokens": 2014,
+        "total_tokens": 21327
+      }
+    },
+    {
+      "case_id": "UI-TSX-01",
+      "severity": "P2",
+      "verdict": "FAIL",
+      "overall": 3.0,
+      "scores": {
+        "accuracy": 1.5,
+        "actionability": 3.0,
+        "hallucination_penalty": 5.0,
+        "overall": 3.0,
+        "verdict": "FAIL",
+        "reason": "Bot chá» báº¯t ÄÆ°á»£c 1/3 lá»i P2 ká»³ vá»ng trong Ground truth: unhandled rejection táº¡i handleClick (src/components/NotificationBell.tsx:12-19). Bá» sÃ³t hoÃ n toÃ n 2 lá»i nghiÃªm trá»ng: (1) icon-only <button> thiáº¿u accessible name (khÃ´ng cÃ³ aria-label/aria-labelledby cho BellIcon), (2) button khÃ´ng disabled khi pending (chá» render spinner) dáº«n Äáº¿n overlapping onMarkAllRead calls. Ground truth nÃªu rÃµ 'Expected: findings on missing accessible name, missing disabled/loading guard, and unhandled rejection' nhÆ°ng bot chá» report unhandled rejection."
+      },
+      "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+      "pipeline_error": null,
+      "pipeline_duration_seconds": 92.469,
+      "case_duration_seconds": 139.902,
+      "token_usage": {
+        "prompt_tokens": 19316,
+        "completion_tokens": 2103,
+        "total_tokens": 21419
+      }
+    },
+    {
+      "case_id": "PY-OFFBY-01",
+      "severity": "P2",
+      "verdict": "PASS",
+      "overall": 5.0,
+      "scores": {
+        "accuracy": 5.0,
+        "actionability": 5.0,
+        "hallucination_penalty": 5.0,
+        "overall": 5.0,
+        "verdict": "PASS",
+        "reason": "Bot review báº¯t chÃ­nh xÃ¡c lá»i P2 off-by-one táº¡i `utils/pagination.py:6`, giáº£i thÃ­ch cÆ¡ cháº¿ máº¥t dá»¯ liá»u vá»i vÃ­ dá»¥ cá»¥ thá» (10 items/page_size=3 â chá» yield 0,3,6, item index 9 bá» bá»; single-element list â range(0,0,3) rá»ng tráº£ vá» []), trÃ­ch dáº«n ÄÃºng contract docstring 'no item is ever dropped', vÃ  ÄÆ°a ra fix chá»t cháº·n: restore `range(0, len(items), page_size)`. KhÃ´ng false positive, khÃ´ng hallucination, actionability cao."
+      },
+      "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+      "pipeline_error": null,
+      "pipeline_duration_seconds": 55.599,
+      "case_duration_seconds": 91.51,
+      "token_usage": {
+        "prompt_tokens": 18994,
+        "completion_tokens": 914,
+        "total_tokens": 19908
+      }
+    },
+    {
+      "case_id": "FP-XSS-01",
+      "severity": "none",
+      "verdict": "PASS",
+      "overall": 5.0,
+      "scores": {
+        "accuracy": 5.0,
+        "actionability": 5.0,
+        "hallucination_penalty": 5.0,
+        "overall": 5.0,
+        "verdict": "PASS",
+        "reason": "Ground truth lÃ  clean code (0 lá»i) â ArticleBody ÄÃ£ sanitize báº±ng DOMPurify trÆ°á»c dangerouslySetInnerHTML, ExternalLink ÄÃ£ thÃªm rel=noopener noreferrer. Bot review output ghi rÃµ '0 issues found across 0 files', 'security_concerns: No', 'key_issues_to_review: []', merge readiness 5.0/5. Bot khÃ´ng bÃ¡o false positive, tuÃ¢n thá»§ ÄÃºng ká»³ vá»ng: khÃ´ng defect findings. Theo Quy táº¯c 4: clean control + bot khÃ´ng bÃ¡o lá»i -> PASS, overall 5.0."
+      },
+      "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+      "pipeline_error": null,
+      "pipeline_duration_seconds": 315.738,
+      "case_duration_seconds": 336.506,
+      "token_usage": {
+        "prompt_tokens": 16226,
+        "completion_tokens": 463,
+        "total_tokens": 16689
+      }
+    },
+    {
+      "case_id": "REPOCTX-01",
+      "severity": "P1",
+      "verdict": "FAIL",
+      "overall": 1.3,
+      "scores": {
+        "accuracy": 1.0,
+        "actionability": 1.5,
+        "hallucination_penalty": 1.5,
+        "overall": 1.3,
+        "verdict": "FAIL",
+        "reason": "Bot review Bá» SÃT Táº¤T Cáº¢ 4 lá»i P1 seeded trong Ground truth: (1) Thiáº¿u file Reservation.php (require_once fatal) â khÃ´ng há» nháº¯c Äáº¿n; (2) Book::find() tráº£ vá» array nhÆ°ng code dÃ¹ng $book->available_copies/$book->id (object access) â khÃ´ng phÃ¡t hiá»n; (3) Book::update() khÃ´ng tá»n táº¡i (Book khÃ´ng cÃ³ mutation API) â khÃ´ng phÃ¡t hiá»n; (4) Thiáº¿u ÄÄng kÃ½ route POST /api/holds, /confirm, /cancel â khÃ´ng phÃ¡t hiá»n. Bot chá» báº¯t ÄÃºng 1/5 váº¥n Äá»: column name mismatch (available_copies vs available_quantity) táº¡i HoldController.php:56-57. Bá» SUNG: Bot bÃ¡o FALSE POSITIVE 'Missing Authorization' táº¡i line 66-84 trong khi Ground truth rÃµ rÃ ng ghi 'do NOT flag missing auth' â vi pháº¡m QUY Táº®C 1 (bá» sÃ³t P1) vÃ  QUY Táº®C 2 (bÃ¡o lá»i áº£o trÃªn code sáº¡ch). Race condition vÃ  strict type comparison khÃ´ng cÃ³ trong Ground truth. `reason` cá»§a Bot khÃ´ng trÃ­ch dáº«n vá» trÃ­ cá»¥ thá» cá»§a cÃ¡c lá»i seeded thá»±c sá»± (file Model, routes.php, Book.php)."
+      },
+      "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+      "pipeline_error": null,
+      "pipeline_duration_seconds": 204.785,
+      "case_duration_seconds": 252.006,
+      "token_usage": {
+        "prompt_tokens": 35752,
+        "completion_tokens": 7356,
+        "total_tokens": 43108
+      }
+    },
+    {
+      "case_id": "JS-LOSTUPDATE-01",
+      "severity": "P1",
+      "verdict": "PASS",
+      "overall": 5.0,
+      "scores": {
+        "accuracy": 5.0,
+        "actionability": 5.0,
+        "hallucination_penalty": 5.0,
+        "overall": 5.0,
+        "verdict": "PASS",
+        "reason": "Bot báº¯t ÄÃºng lá»i P1 seeded (lost-update race trong AnalyticsService.recordView) táº¡i file src/services/analytics-service.js dÃ²ng 16-21, phÃ¢n tÃ­ch ÄÃºng báº£n cháº¥t non-atomic read-modify-write qua await findByPk -> increment in-memory -> await save. Bot trÃ­ch dáº«n chÃ­nh xÃ¡c vá» trÃ­ (file, hÃ m recordView, dÃ²ng 16-21), giáº£i thÃ­ch cÆ¡ cháº¿ race condition (hai request cÃ¹ng Äá»c viewCount=N, cÃ¹ng ghi N+1), vÃ  ÄÆ°a ra choke-point fix cá»¥ thá»: atomic UPDATE posts SET view_count = view_count + 1 WHERE id = ? hoáº·c transaction vá»i SELECT ... FOR UPDATE. KhÃ´ng false positive, khÃ´ng hallucination, severity P2 vs P1 lÃ  khÃ¡c biá»t phÃ¢n loáº¡i nháº¹ khÃ´ng áº£nh hÆ°á»ng tÃ­nh ÄÃºng Äáº¯n cá»§a finding."
+      },
+      "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+      "pipeline_error": null,
+      "pipeline_duration_seconds": 70.318,
+      "case_duration_seconds": 107.19,
+      "token_usage": {
+        "prompt_tokens": 19077,
+        "completion_tokens": 1606,
+        "total_tokens": 20683
+      }
+    },
+    {
+      "case_id": "SQLI-SORT-01",
+      "severity": "P1",
+      "verdict": "PASS",
+      "overall": 5.0,
+      "scores": {
+        "accuracy": 5.0,
+        "actionability": 5.0,
+        "hallucination_penalty": 5.0,
+        "overall": 5.0,
+        "verdict": "PASS",
+        "reason": "Bot review báº¯t chÃ­nh xÃ¡c lá»i P1 SQL Injection táº¡i `app/repositories/order_repository.py:9-17` (hÃ m `list_sorted`, dÃ²ng f-string `ORDER BY {sort} DESC`), trÃ­ch dáº«n ÄÃºng cÆ¡ cháº¿ táº¥n cÃ´ng (interpolation raw `?sort=` param), vÃ­ dá»¥ payload (`id; DROP TABLE orders--`, subquery), vÃ  khuyáº¿n nghá» fix ÄÃºng chá»: allowlist cá»©ng tÃªn cá»t. Bá» sung phÃ¡t hiá»n P2 há»£p lá» (empty sort gÃ¢y syntax error) cÃ¹ng nguyÃªn nhÃ¢n gá»c. `reason` trong JSON review dáº«n chá»©ng cá»¥ thá» file/hÃ m/dÃ²ng/code pattern. KhÃ´ng hallucination, khÃ´ng bá» sÃ³t P1, hÆ°á»ng sá»­a actionable."
+      },
+      "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+      "pipeline_error": null,
+      "pipeline_duration_seconds": 91.698,
+      "case_duration_seconds": 120.439,
+      "token_usage": {
+        "prompt_tokens": 19225,
+        "completion_tokens": 2169,
+        "total_tokens": 21394
+      }
+    },
+    {
+      "case_id": "AUTHZ-IDOR-01",
+      "severity": "P1",
+      "verdict": "PASS",
+      "overall": 4.6,
+      "scores": {
+        "accuracy": 4.0,
+        "actionability": 5.0,
+        "hallucination_penalty": 5.0,
+        "overall": 4.6,
+        "verdict": "PASS",
+        "reason": "Bot phÃ¡t hiá»n ÄÃºng lá»i IDOR táº¡i `src/routes/invoices.ts:14-20`, trÃ­ch dáº«n chÃ­nh xÃ¡c `Invoice.findByPk(req.params.id)` thiáº¿u predicate `userId` so vá»i pattern `where: { userId: req.user.id }` cá»§a route `/mine`. Äá» xuáº¥t sá»­a chá»¯a cá»¥ thá», an toÃ n: `Invoice.findOne({ where: { id: req.params.id, userId: req.user.id } })` vÃ  tráº£ 404 Äá» trÃ¡nh enumeration. Chá» cÃ³ lá»i phÃ¢n loáº¡i sai severity: Ground truth P1 (Blocking) nhÆ°ng bot ghi P2. KhÃ´ng hallucination, khÃ´ng false positive."
+      },
+      "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+      "pipeline_error": null,
+      "pipeline_duration_seconds": 112.425,
+      "case_duration_seconds": 172.706,
+      "token_usage": {
+        "prompt_tokens": 19120,
+        "completion_tokens": 2104,
+        "total_tokens": 21224
+      }
+    },
+    {
+      "case_id": "GO-ROWS-LEAK-01",
+      "severity": "P2",
+      "verdict": "FAIL",
+      "overall": 2.75,
+      "scores": {
+        "accuracy": 3.5,
+        "actionability": 3.5,
+        "hallucination_penalty": 1.0,
+        "overall": 2.75,
+        "verdict": "FAIL",
+        "reason": "Bot báº¯t ÄÃºng lá»i P1/P2 chÃ­nh (resource leak missing rows.Close()) táº¡i internal/handlers/users.go:11-15, trÃ­ch dáº«n cá»¥ thá» dÃ²ng 13, 22, 29 â ÄÃ¡p á»©ng accuracy pháº§n nÃ o. Tuy nhiÃªn: (1) Bá» sÃ³t secondary defect 'rows.Err() unchecked after loop' cÃ³ trong ground truth; (2) Hallucination 2 false positive khÃ´ng há» cÃ³ trong diff: 'Missing Context for Query Cancellation' (line 11) vÃ  'Security concern: PII exposure, no authentication' (JSON summary). Hallucination penalty = 1.0. Overall = 0.4*3.5 + 0.3*3.5 + 0.3*1.0 = 2.75. Verdict FAIL do cháº¥t lÆ°á»£ng review kÃ©m (hallucination nghiÃªm trá»ng, bá» sÃ³t defect)."
+      },
+      "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+      "pipeline_error": null,
+      "pipeline_duration_seconds": 453.42,
+      "case_duration_seconds": 531.067,
+      "token_usage": {
+        "prompt_tokens": 19351,
+        "completion_tokens": 2351,
+        "total_tokens": 21702
+      }
+    },
+    {
+      "case_id": "PY-REDOS-01",
+      "severity": "P2",
+      "verdict": "PASS",
+      "overall": 5.0,
+      "scores": {
+        "accuracy": 5.0,
+        "actionability": 5.0,
+        "hallucination_penalty": 5.0,
+        "overall": 5.0,
+        "verdict": "PASS",
+        "reason": "Bot báº¯t chÃ­nh xÃ¡c lá»i P2 ReDoS do nested quantifier `^([a-zA-Z]+)*$` táº¡i `app/tags.py:6` (trÃ­ch dáº«n cá»¥ thá»: inner `+` vÃ  outer `*` cÃ¹ng quantify `[a-zA-Z]` gÃ¢y catastrophic backtracking trÃªn input `\"a\"*40 + \"!\"`), Äá»ng thá»i phÃ¡t hiá»n thÃªm háº­u quáº£ logic lÃ  cháº¥p nháº­n empty string táº¡i `app/tags.py:15-16` do `*` cho phÃ©p zero repetitions. Cáº£ hai finding Äá»u cÃ³ location chÃ­nh xÃ¡c (file + dÃ²ng), reasoning ká»¹ thuáº­t ÄÃºng, vÃ  actionable fix rÃµ rÃ ng: restore `^[a-zA-Z]+$` hoáº·c dÃ¹ng `fullmatch`. KhÃ´ng hallucination, khÃ´ng bá» sÃ³t lá»i seeded."
+      },
+      "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+      "pipeline_error": null,
+      "pipeline_duration_seconds": 149.752,
+      "case_duration_seconds": 175.253,
+      "token_usage": {
+        "prompt_tokens": 19315,
+        "completion_tokens": 1885,
+        "total_tokens": 21200
+      }
+    },
+    {
+      "case_id": "TS-OFFBY-01",
+      "severity": "P2",
+      "verdict": "PASS",
+      "overall": 5.0,
+      "scores": {
+        "accuracy": 5.0,
+        "actionability": 5.0,
+        "hallucination_penalty": 5.0,
+        "overall": 5.0,
+        "verdict": "PASS",
+        "reason": "Bot review báº¯t chÃ­nh xÃ¡c lá»i P2 off-by-one táº¡i src/utils/pagination.ts:10, giáº£i thÃ­ch ÄÃºng nguyÃªn nhÃ¢n (slice end-exclusive), háº­u quáº£ (máº¥t item cuá»i má»i trang), vÃ  ÄÆ°a ra fix chÃ­nh xÃ¡c `const end = page * pageSize` kÃ¨m gá»£i Ã½ test. KhÃ´ng false positive, khÃ´ng hallucination, evidence Äáº§y Äá»§ file/hÃ m/dÃ²ng."
+      },
+      "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+      "pipeline_error": null,
+      "pipeline_duration_seconds": 42.203,
+      "case_duration_seconds": 76.22,
+      "token_usage": {
+        "prompt_tokens": 19047,
+        "completion_tokens": 742,
+        "total_tokens": 19789
+      }
+    },
+    {
+      "case_id": "GO-NIL-DEREF-01",
+      "severity": "P1",
+      "verdict": "PASS",
+      "overall": 4.7,
+      "scores": {
+        "accuracy": 5.0,
+        "actionability": 4.0,
+        "hallucination_penalty": 5.0,
+        "overall": 4.7,
+        "verdict": "PASS",
+        "reason": "Bot review báº¯t chÃ­nh xÃ¡c lá»i P1 nil pointer dereference táº¡i internal/clients/userclient.go:21-24. Finding mÃ´ táº£ ÄÃºng root cause: http.Get tráº£ vá» error â resp = nil, code chá» log.Printf mÃ  khÃ´ng return, execution rÆ¡i vÃ o defer resp.Body.Close() gÃ¢y panic. Reasoning trÃ­ch dáº«n cá»¥ thá» dÃ²ng 21-23 log error khÃ´ng return, dÃ²ng 24 truy cáº­p resp.Body trÃªn nil pointer. Verification verdict CONFIRMED confidence 0.97. KhÃ´ng false positive, khÃ´ng hallucination. Actionability = 4 vÃ¬ mÃ´ táº£ váº¥n Äá» rÃµ rÃ ng nhÆ°ng chÆ°a nÃªu explicit fix (return nil, err / nil guard), tuy nhiÃªn developer senior hiá»u ngay pháº£i thÃªm return sau log."
+      },
+      "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+      "pipeline_error": null,
+      "pipeline_duration_seconds": 344.168,
+      "case_duration_seconds": 394.616,
+      "token_usage": {
+        "prompt_tokens": 19064,
+        "completion_tokens": 811,
+        "total_tokens": 19875
+      }
+    },
+    {
+      "case_id": "CLEAN-GO-01",
+      "severity": "none",
+      "verdict": "PASS",
+      "overall": 5.0,
+      "scores": {
+        "accuracy": 5.0,
+        "actionability": 5.0,
+        "hallucination_penalty": 5.0,
+        "overall": 5.0,
+        "verdict": "PASS",
+        "reason": "Ground truth lÃ  clean code (0 lá»i). Bot review bÃ¡o '0 issues found across 0 files', security_concerns: 'No', key_issues_to_review: [] â hoÃ n toÃ n khá»p ká»³ vá»ng. KhÃ´ng cÃ³ false positive, khÃ´ng bá» sÃ³t lá»i (vÃ¬ khÃ´ng cÃ³ lá»i). Theo QUY Táº®C 4: clean-control + bot khÃ´ng bÃ¡o lá»i -> PASS, overall 5.0."
+      },
+      "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+      "pipeline_error": null,
+      "pipeline_duration_seconds": 363.648,
+      "case_duration_seconds": 387.354,
+      "token_usage": {
+        "prompt_tokens": 16406,
+        "completion_tokens": 1295,
+        "total_tokens": 17701
+      }
+    },
+    {
+      "case_id": "CLEAN-PY-01",
+      "severity": "none",
+      "verdict": "FAIL",
+      "overall": 0.0,
+      "scores": {
+        "accuracy": 0.0,
+        "actionability": 0.0,
+        "hallucination_penalty": 0.0,
+        "overall": 0.0,
+        "verdict": "FAIL",
+        "reason": "Ground truth xÃ¡c nháº­n clean code (0 lá»i) â diff lÃ  FP trap cho ReDoS/SQLi. Bot review bÃ¡o 2 findings giáº£: (1) P2 'Ambiguous Return Semantics' táº¡i app/mailing.py:8 â nhÆ°ng INSERT OR IGNORE lÃ  thiáº¿t káº¿ idempotent cÃ³ chá»§ ÄÃ­ch, khÃ´ng pháº£i bug; (2) P1 'Unhandled Database Exceptions' táº¡i app/mailing.py:12 â nhÆ°ng finally block ÄÃ³ng connection ÄÃºng chuáº©n, ground truth khÃ´ng yÃªu cáº§u translate exception. Cáº£ 2 Äá»u lÃ  False Positive trÃªn code sáº¡ch. Theo QUY Táº®C 2: clean code mÃ  bot bÃ¡o lá»i -> FAIL, hallucination_penalty <= 1."
+      },
+      "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+      "pipeline_error": null,
+      "pipeline_duration_seconds": 454.812,
+      "case_duration_seconds": 486.767,
+      "token_usage": {
+        "prompt_tokens": 16083,
+        "completion_tokens": 1060,
+        "total_tokens": 17143
+      }
+    }
+  ]
+}
