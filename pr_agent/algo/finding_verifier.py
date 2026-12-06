@@ -595,10 +595,18 @@ def _build_reflector_user_prompt(batch: Sequence[Any], offset: int, diff_context
             f"=== END DIFF ==={extra_block}\nReturn the JSON array now.")
 
 
-def _verifier_mode() -> str:
-    """Resolve the prompt framing: ``SHINO_VERIFIER_MODE`` opts into
-    ``reflector``, ``repo`` or ``evidence``; anything else keeps ``current``."""
+def _verifier_mode(config: Any = None) -> str:
+    """Resolve the prompt framing: ``SHINO_VERIFIER_MODE`` env or the
+    ``finding_verifier_mode`` setting opts into ``reflector``, ``repo`` or
+    ``evidence``; anything else keeps ``current``. Env wins over config."""
     mode = os.environ.get(VERIFIER_MODE_ENV, "").strip().lower()
+    if not mode and config is not None:
+        try:
+            raw = config.get("finding_verifier_mode") if isinstance(config, dict) \
+                else getattr(config, "finding_verifier_mode", None)
+            mode = str(raw or "").strip().lower()
+        except Exception:
+            mode = ""
     if mode == VERIFIER_MODE_REFLECTOR:
         return VERIFIER_MODE_REFLECTOR
     if mode == VERIFIER_MODE_REPO:
@@ -811,7 +819,7 @@ def verify_findings(
     stats: dict[str, Any] = {"total": len(findings_list), "kept": 0, "dropped": 0,
                              "batches": 0, "model": None, "chunks_skipped": 0,
                              "batch_failures": 0}
-    mode = _verifier_mode()
+    mode = _verifier_mode(config)
     stats["mode"] = mode
     enabled = is_enabled(config)
     tier_enabled = preexisting_tier_enabled(config)

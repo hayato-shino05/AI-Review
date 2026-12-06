@@ -281,6 +281,11 @@ finding_verification_enabled=true
 finding_verification_batch_size=15 # findings per verification call
 finding_verification_timeout_seconds=120 # timeout per verification call
 finding_verification_total_timeout_seconds=180 # wall-clock cap across all verification batches
+# Verifier prompt framing: "current" (default), "reflector", "repo", or "evidence".
+# "evidence" requires CONFIRMED to rest on direct proof in the shown code and
+# DROPS INSUFFICIENT_EVIDENCE findings — higher precision on speculative
+# findings, lower recall on context-dependent ones. Env SHINO_VERIFIER_MODE wins.
+finding_verifier_mode="current"
 # Confidence gating: findings whose calibrated confidence (verifier verdict, else the
 # model's own per-finding "confidence" 0.0-1.0) is below the threshold are demoted to
 # [Informational] or dropped. Missing confidence always keeps the finding (fail-open).

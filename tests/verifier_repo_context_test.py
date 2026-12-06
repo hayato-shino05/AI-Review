@@ -271,3 +271,18 @@ def test_evidence_mode_still_repo_aware(monkeypatch):
     _result, (system, _user) = _run_verify(monkeypatch, extra_context=_REPO_BLOCK)
     assert "REPO EVIDENCE section may be present" in system
     assert "directly demonstrate the defect" in system
+
+
+def test_evidence_mode_via_config_setting(monkeypatch):
+    monkeypatch.delenv(fv.VERIFIER_MODE_ENV, raising=False)
+
+    def chat(system, user):
+        assert "directly demonstrate the defect" in system
+        return ('[{"index": 1, "verdict": "INSUFFICIENT_EVIDENCE",'
+                ' "evidence": "src/a.py:1", "reason": "x", "confidence": 0.3}]')
+
+    result = fv.verify_findings(
+        _FINDINGS, _DIFF, chat_fn=chat,
+        config={"finding_verifier_mode": "evidence"})
+    assert result.stats["mode"] == "evidence"
+    assert result.stats["insufficient_dropped"] == 1
