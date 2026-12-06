@@ -172,6 +172,117 @@ class TestReviewCommentCapture:
         assert rl.load_learnings(SLUG) == []
 
 
+class _CommentProvider:
+    def __init__(self):
+        self.comments = []
+
+    def publish_comment(self, text, **kwargs):
+        self.comments.append(text)
+
+
+def _cmd_body(text: str, *, user_type: str = "User",
+              login: str = "alice") -> dict:
+    return {
+        "action": "created",
+        "comment": {
+            "id": 99,
+            "body": text,
+            "user": {"login": login, "type": user_type},
+            "pull_request_url": PR_URL,
+        },
+        "issue": {"number": 7, "pull_request": {"url": PR_URL}},
+        "pull_request": {"url": PR_URL, "number": 7},
+        "repository": {"full_name": SLUG},
+        "sender": {"login": login, "type": user_type},
+    }
+
+
+class TestLearningCommands:
+    """``/remember`` and ``/fp`` slash commands -> repo learnings."""
+
+    def test_remember_records_manual_rule(self, memory_root):
+        provider = _CommentProvider()
+        body = _cmd_body("/remember never flag generated protobuf files")
+        assert github_app._handle_learning_command(
+            body, PR_URL, body["comment"]["body"], provider) is True
+        records = rl.load_learnings(SLUG)
+        assert len(records) == 1
+        rec = records[0]
+        assert rec["kind"] == "manual_rule"
+        assert rec["reply_text"] == "never flag generated protobuf files"
+        assert rec["author"] == "alice"
+        assert rec["pr"] == 7
+        assert provider.comments and "manual rule" in provider.comments[0]
+
+    def test_fp_records_false_positive_case_insensitive(self, memory_root):
+        provider = _CommentProvider()
+        body = _cmd_body("/FP nullable deref here is intentional")
+        assert github_app._handle_learning_command(
+            body, PR_URL, body["comment"]["body"], provider) is True
+        rec = rl.load_learnings(SLUG)[0]
+        assert rec["kind"] == "false_positive"
+        assert "intentional" in rec["reply_text"]
+        assert provider.comments and "false positive" in provider.comments[0]
+
+    def test_fp_hex_arg_becomes_fingerprint(self, memory_root):
+        provider = _CommentProvider()
+        body = _cmd_body("/fp deadbeef0011")
+        github_app._handle_learning_command(
+            body, PR_URL, body["comment"]["body"], provider)
+        rec = rl.load_learnings(SLUG)[0]
+        assert rec["kind"] == "false_positive"
+        assert rec["fingerprint"] == "deadbeef0011"
+
+    def test_text_capped_at_500_chars(self, memory_root):
+        provider = _CommentProvider()
+        body = _cmd_body("/remember " + "z" * 900)
+        github_app._handle_learning_command(
+            body, PR_URL, body["comment"]["body"], provider)
+        rec = rl.load_learnings(SLUG)[0]
+        assert len(rec["reply_text"]) <= github_app.LEARNING_COMMAND_TEXT_MAX
+
+    def test_bot_authored_command_ignored(self, memory_root):
+        provider = _CommentProvider()
+        body = _cmd_body("/remember bot rule", user_type="Bot",
+                         login="dependabot[bot]")
+        assert github_app._handle_learning_command(
+            body, PR_URL, body["comment"]["body"], provider) is True
+        assert rl.load_learnings(SLUG) == []
+        assert provider.comments == []
+
+    def test_empty_text_ignored_silently(self, memory_root):
+        provider = _CommentProvider()
+        for text in ("/remember", "/fp", "/remember   \n  "):
+            body = _cmd_body(text)
+            assert github_app._handle_learning_command(
+                body, PR_URL, body["comment"]["body"], provider) is True
+        assert rl.load_learnings(SLUG) == []
+        assert provider.comments == []
+
+    def test_non_learning_command_returns_none(self, memory_root):
+        provider = _CommentProvider()
+        body = _cmd_body("/review please")
+        assert github_app._handle_learning_command(
+            body, PR_URL, body["comment"]["body"], provider) is None
+        assert rl.load_learnings(SLUG) == []
+        assert provider.comments == []
+
+    def test_rememberish_prefix_is_not_a_command(self, memory_root):
+        provider = _CommentProvider()
+        body = _cmd_body("/remembering things")
+        assert github_app._handle_learning_command(
+            body, PR_URL, body["comment"]["body"], provider) is None
+
+    def test_provider_failure_still_records(self, memory_root):
+        class _Boom:
+            def publish_comment(self, text, **kwargs):
+                raise RuntimeError("publish failed")
+        body = _cmd_body("/remember a rule")
+        assert github_app._handle_learning_command(
+            body, PR_URL, body["comment"]["body"], _Boom()) is True
+        assert rl.load_learnings(SLUG)[0]["kind"] == "manual_rule"
+
+
 class TestIrrelevantEvents:
     def test_non_comment_event_is_ignored(self, memory_root):
         github_app._capture_repo_learning(

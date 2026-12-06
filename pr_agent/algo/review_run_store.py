@@ -54,6 +54,12 @@ ALERTS_MAX_ENTRIES = 500
 # trigger a "review keeps failing" notice.
 REVIEW_ACTIONS = frozenset({"review", "review_pr", "auto_review", "answer"})
 
+# Synthetic command token for pull_request ``closed`` webhook records. The
+# JSONL store is append-only, so a PR closing is recorded as its own line
+# (``outcome`` is "merged" or "closed") instead of mutating the last review
+# run. Analytics separates these from real review runs by this token.
+PR_CLOSE_COMMAND = "__close__"
+
 # Bounds for the per-run findings payload: enough for a detail view to show
 # WHAT was flagged without letting one JSONL line grow unbounded.
 MAX_FINDING_ITEMS = 20
@@ -667,4 +673,83 @@ def record_review_run(
         get_logger().warning(
             f"Failed to record review run: {type(e).__name__}: {e}"
         )
+        return None
+
+
+def record_pr_closure(repo: str, pr, *, merged: bool,
+                      path: Path | None = None) -> dict | None:
+    """Append a synthetic closure record for a ``pull_request closed`` event.
+
+    ``outcome`` is ``"merged"`` or ``"closed"`` under ``command``
+    ``PR_CLOSE_COMMAND`` with ``trigger="webhook"``; every other field is the
+    record_review_run default (zero counts, empty findings). Never raises.
+    """
+    try:
+        return record_review_run(
+            repo, pr,
+            command=PR_CLOSE_COMMAND,
+            trigger="webhook",
+            outcome="merged" if merged else "closed",
+            path=path,
+        )
+    except Exception as e:
+        get_logger().warning(
+            f"Failed to record PR closure: {type(e).__name__}: {e}"
+        )
+        return None
+
+
+def latest_run_for_pr(repo: str, pr, *, path: Path | None = None,
+                      outcome: str | None = None,
+                      commands: Iterable[str] | None = None) -> dict | None:
+    """Return the newest run record for ``repo`` + ``pr``, or None.
+
+    Scans the JSONL tail backwards and returns on the first match, so callers
+    only pay for the lines newer than the hit. ``outcome`` compares
+    case-insensitively; ``commands`` (when given) restricts to that set of
+    command tokens, also case-insensitive. Repo matching is case-insensitive,
+    PR matching is by string form (records may store int or str). Any read or
+    parse problem yields None — callers must treat "no record" as
+    "cannot prove a prior run", never as an error.
+    """
+    try:
+        want_repo = str(repo or "").strip().lower()
+        want_pr = str(pr).strip()
+        if not want_repo or not want_pr or want_pr == "None":
+            return None
+        want_outcome = str(outcome).strip().lower() if outcome else None
+        cmd_filter = (
+            {str(c).strip().lower() for c in commands} if commands else None
+        )
+        target = path or runs_path()
+        try:
+            with open(target, "r", encoding="utf-8", errors="replace") as fh:
+                lines = fh.readlines()
+        except OSError:
+            return None
+        for line in reversed(lines):
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                record = json.loads(line)
+            except (ValueError, TypeError):
+                continue
+            if not isinstance(record, dict):
+                continue
+            if str(record.get("repo") or "").strip().lower() != want_repo:
+                continue
+            if str(record.get("pr") or "").strip() != want_pr:
+                continue
+            if want_outcome is not None and (
+                    str(record.get("outcome") or "").strip().lower()
+                    != want_outcome):
+                continue
+            if cmd_filter is not None and (
+                    str(record.get("command") or "").strip().lower()
+                    not in cmd_filter):
+                continue
+            return record
+        return None
+    except Exception:
         return None

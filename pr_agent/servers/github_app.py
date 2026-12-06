@@ -392,6 +392,79 @@ def _capture_repo_learning(body: dict[str, Any], event: str,
         get_logger().warning(f"repo learning capture failed: {type(e).__name__}: {e}")
 
 
+# /remember <text> and /fp <text|fingerprint> are handled entirely in this
+# module (they never reach the agent's command table, which would record an
+# "unknown command" failure). Text is capped well below the learnings store's
+# own bounds; empty/malformed input is ignored silently.
+_LEARNING_COMMAND_RE = re.compile(
+    r"^/\s*(?P<cmd>remember|fp)\b[ \t]*(?P<text>.*)$",
+    re.IGNORECASE | re.DOTALL)
+LEARNING_COMMAND_TEXT_MAX = 500
+_LEARNING_FP_TOKEN_RE = re.compile(r"^[0-9a-fA-F]{8,64}$")
+
+
+def _handle_learning_command(body: dict[str, Any], api_url: str,
+                             comment_body: str, provider) -> bool | None:
+    """Handle ``/remember`` and ``/fp`` comment commands.
+
+    Returns True when the comment was a learning command (handled or
+    deliberately ignored), None when it is not one of ours. Records a repo
+    learning via ``repo_learnings.record_learning`` and posts a short
+    confirmation comment; every failure is fail-open.
+    """
+    if not isinstance(comment_body, str):
+        return None
+    match = _LEARNING_COMMAND_RE.match(comment_body)
+    if not match:
+        return None
+    comment = body.get("comment") or {}
+    user = comment.get("user") or {}
+    # Bot-authored commands are ignored: this app's own comments (and any
+    # other bot) must never teach the repo's learnings store.
+    if str(user.get("type") or "").strip().lower() == "bot":
+        get_logger().info("Ignoring learning command from bot author")
+        return True
+    cmd = match.group("cmd").lower()
+    text = " ".join(match.group("text").split())[
+        :LEARNING_COMMAND_TEXT_MAX].strip()
+    if not text:
+        return True  # malformed: ignore silently
+    repo, pr_num = _repo_pr_from_api_url(api_url)
+    if not repo:
+        repo = repo_slug_from_url(api_url)
+    kind = "manual_rule" if cmd == "remember" else "false_positive"
+    try:
+        from pr_agent.algo import repo_learnings
+        fingerprint = repo_learnings.comment_fingerprint(comment_body)
+        if not fingerprint and _LEARNING_FP_TOKEN_RE.match(text):
+            # /fp <hex> addresses a finding by its fingerprint directly.
+            fingerprint = text
+        saved = repo_learnings.record_learning(
+            repo,
+            pr=pr_num,
+            path="",
+            fingerprint=fingerprint,
+            reply_text=text,
+            author=str(user.get("login") or ""),
+            kind=kind,
+            text_max_chars=LEARNING_COMMAND_TEXT_MAX,
+        )
+    except Exception as e:
+        get_logger().warning(
+            f"Learning command '{cmd}' failed: {type(e).__name__}: {e}")
+        saved = False
+    if saved:
+        note = ("Got it — saved as a manual rule for future reviews."
+                if cmd == "remember" else
+                "Got it — marked as a false positive for future reviews.")
+        try:
+            provider.publish_comment(note)
+        except Exception as e:
+            get_logger().warning(
+                f"Learning command confirmation failed: {type(e).__name__}: {e}")
+    return True
+
+
 async def handle_comments_on_pr(body: dict[str, Any],
                                 event: str,
                                 sender: str,
@@ -449,6 +522,11 @@ async def handle_comments_on_pr(body: dict[str, Any],
     with get_logger().contextualize(**log_context):
         if get_identity_provider().verify_eligibility("github", sender_id, api_url) is not Eligibility.NOT_ELIGIBLE:
             get_logger().info(f"Processing comment on PR {api_url=}, comment_body={comment_body}")
+            # /remember and /fp are local learnings commands — they never
+            # reach the agent (an unknown command there would record a
+            # failure run). Returns None for every other comment.
+            if _handle_learning_command(body, api_url, comment_body, provider) is not None:
+                return True
             # /review deep|fast presets become --pr_reviewer.* args; repo
             # strictness applies per-run. Manual commands always run — repo
             # prFilters/autoReview gate auto triggers only.
@@ -660,11 +738,23 @@ async def handle_push_trigger_for_new_commits(body: dict[str, Any],
 
 
 def handle_closed_pr(body, event, action, log_context):
-    pull_request = body.get("pull_request", {})
-    is_merged = pull_request.get("merged", False)
+    pull_request = body.get("pull_request", {}) or {}
+    is_merged = bool(pull_request.get("merged", False))
+    api_url = pull_request.get("url", "")
+    # Append-only closure record: the dashboard derives merge/close analytics
+    # (and future per-finding resolution joins) from these __close__ lines.
+    # Fail-open inside record_pr_closure — analytics must never break dispatch.
+    repo, pr = review_run_store.parse_repo_pr(api_url)
+    if repo and pr is not None:
+        try:
+            review_run_store.record_pr_closure(repo, pr, merged=is_merged)
+        except Exception as e:
+            get_logger().warning(
+                f"PR closure record failed for {api_url=}: {type(e).__name__}: {e}")
     if not is_merged:
         return
-    api_url = pull_request.get("url", "")
+    if not get_settings().get("CONFIG.ANALYTICS_FOLDER", ""):
+        return
     pr_statistics = get_git_provider()(pr_url=api_url).calc_pr_statistics(pull_request)
     log_context["api_url"] = api_url
     get_logger().info("PR-Agent statistics for closed PR", analytics=True, pr_statistics=pr_statistics, **log_context)
@@ -748,8 +838,9 @@ async def _dispatch_request(body: dict[str, Any], event: str, action: str):
     elif event == 'pull_request' and action == 'synchronize':
         return await handle_push_trigger_for_new_commits(body, event, sender,sender_id,  action, log_context, agent)
     elif event == 'pull_request' and action == 'closed':
-        if get_settings().get("CONFIG.ANALYTICS_FOLDER", ""):
-            handle_closed_pr(body, event, action, log_context)
+        # Always handled: records the closure line for analytics even when
+        # CONFIG.ANALYTICS_FOLDER is unset (the stats log stays gated inside).
+        handle_closed_pr(body, event, action, log_context)
     else:
         get_logger().info(f"event {event=} action {action=} does not require any handling")
     return {}
@@ -1109,6 +1200,20 @@ async def _perform_auto_commands_github(commands_conf: str, agent: PRAgent, body
         allowed, reason = repo_review_config.should_review_pr(repo_cfg, _pr_meta_from_body(body))
         if not allowed:
             get_logger().info(f"Repo review config skipping auto commands for {api_url=}: {reason}")
+            return
+    # oncePerPr (Greptile-style): auto commands run at most once per PR. A
+    # prior successful review-family run for this repo+PR skips them; manual
+    # /review comments never reach this path. cfg.get is defensive — the key
+    # is new and older .shino-review.json files / sanitizers may lack it.
+    if repo_cfg.get("oncePerPr"):
+        repo_slug, pr_num = _repo_pr_from_api_url(api_url)
+        prior_run = review_run_store.latest_run_for_pr(
+            repo_slug, pr_num, outcome="success",
+            commands=_REVIEW_PUBLISH_ACTIONS)
+        if prior_run is not None:
+            get_logger().info(
+                f"oncePerPr: already reviewed at {prior_run.get('ts')}, "
+                f"skipping auto commands for {api_url=}")
             return
     if commands_conf in ("pr_commands", "review_commands") and get_settings().config.disable_auto_feedback:
         # auto commands for PR/review, and auto feedback is disabled

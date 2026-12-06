@@ -89,6 +89,38 @@ class TestRecordAndLoad:
         assert len(records) == 1
         assert records[0]["sentiment"] == "negative"
 
+    def test_kind_and_text_max_chars(self, memory_root):
+        # /remember-style manual records carry a kind tag and a longer cap.
+        long_text = "x" * 400
+        assert rl.record_learning(
+            "acme/widgets", pr=9, path="", fingerprint="",
+            reply_text=long_text, author="alice",
+            kind="manual_rule", text_max_chars=500)
+        rec = rl.load_learnings("acme/widgets")[0]
+        assert rec["kind"] == "manual_rule"
+        assert len(rec["reply_text"]) == 400  # beyond the 280 default cap
+        # Default callers are unchanged: no kind key, 280-char clip.
+        assert rl.record_learning(
+            "acme/widgets", pr=10, path="a.py", fingerprint="f",
+            reply_text="y" * 400, author="bob")
+        recs = rl.load_learnings("acme/widgets")
+        plain = next(r for r in recs if r["pr"] == 10)
+        assert "kind" not in plain
+        assert len(plain["reply_text"]) == rl.REPLY_MAX_CHARS == 280
+
+    def test_kind_surfaces_in_feedback_block(self, memory_root):
+        rl.record_learning(
+            "acme/widgets", pr=1, path="", fingerprint="",
+            reply_text="do not flag generated files", author="alice",
+            kind="manual_rule")
+        rl.record_learning(
+            "acme/widgets", pr=2, path="", fingerprint="fp9",
+            reply_text="nullable deref is intentional here", author="bob",
+            kind="false_positive")
+        block = rl.build_feedback_block("acme/widgets", 1500)
+        assert "[manual_rule]" in block
+        assert "[false_positive]" in block
+
     def test_trim_keeps_last_500(self, memory_root, monkeypatch):
         monkeypatch.setattr(rl, "MAX_RECORDS", 10)
         monkeypatch.setattr(rl, "MAX_STORE_BYTES", 10**9)

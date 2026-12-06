@@ -22,6 +22,8 @@ from pathlib import Path
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response
 
+from pr_agent.algo import review_run_store
+
 router = APIRouter()
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -826,7 +828,14 @@ async def analytics():
     hit = _ttl_get(key)
     if hit is not None:
         return Response(content=hit, media_type="application/json")
-    runs = _read_review_runs()
+    all_runs = _read_review_runs()
+    # Synthetic __close__ records (pull_request closed webhooks) are not
+    # reviews: exclude them from every review aggregate and feed them to the
+    # resolution section below instead.
+    closures = [r for r in all_runs
+                if str(r.get("command") or "") == review_run_store.PR_CLOSE_COMMAND]
+    runs = [r for r in all_runs
+            if str(r.get("command") or "") != review_run_store.PR_CLOSE_COMMAND]
     total = len(runs)
     successes = sum(1 for r in runs if _run_is_success(r))
     severity = {"p1": 0, "p2": 0, "p3": 0}
@@ -1018,6 +1027,85 @@ async def analytics():
     findings_by_file.sort(key=lambda a: (-a["count"], a["file"]))
     findings_by_file = findings_by_file[:15]
 
+    # --- PR-closure resolution proxies -------------------------------------
+    # __close__ records mark pull_request closed webhooks. There is no local
+    # per-finding thread-resolution signal (finding lifecycle state lives in
+    # the PR's hidden review-state marker, not in repo_memory), so v1 reports
+    # honest proxies: for each distinct closed/merged PR we join the newest
+    # successful review run and aggregate its finding total and score.
+    # TODO(true-resolution): join finding_ids against review_finding_state
+    # resolved markers (requires fetching PR review comments at close time).
+    latest_success_by_pr: dict[tuple[str, str], dict] = {}
+    for r in runs:  # newest first — first hit per PR is the latest success
+        if not _run_is_success(r):
+            continue
+        repo_key = str(r.get("repo") or "").strip().lower()
+        pr_key = str(r.get("pr") or "").strip()
+        if repo_key and pr_key:
+            latest_success_by_pr.setdefault((repo_key, pr_key), r)
+
+    def _closure_key(c: dict) -> tuple[str, str]:
+        return (str(c.get("repo") or "").strip().lower(),
+                str(c.get("pr") or "").strip())
+
+    merged_prs = closed_prs = 0
+    reviews_on_merged = 0
+    findings_on_merged: list[float] = []
+    scores_on_merged: list[float] = []
+    seen_closures: set[tuple[str, str]] = set()
+    author_res: dict[str, dict] = {}
+    for c in closures:
+        outcome = str(c.get("outcome") or "").strip().lower()
+        key = _closure_key(c)
+        if not key[0] or not key[1] or key in seen_closures:
+            continue
+        seen_closures.add(key)
+        if outcome == "merged":
+            merged_prs += 1
+        elif outcome == "closed":
+            closed_prs += 1
+        else:
+            continue
+        run = latest_success_by_pr.get(key)
+        if run is None:
+            continue
+        if outcome == "merged":
+            reviews_on_merged += 1
+            findings_on_merged.append(float(_run_findings_total(run)))
+            score = run.get("score")
+            if isinstance(score, (int, float)) and not isinstance(score, bool):
+                scores_on_merged.append(float(score))
+            author = str(run.get("author") or "").strip()
+            if author:
+                agg = author_res.setdefault(
+                    author, {"author": author, "merged_prs": 0,
+                             "findings": [], "scores": []})
+                agg["merged_prs"] += 1
+                agg["findings"].append(float(_run_findings_total(run)))
+                if isinstance(score, (int, float)) and not isinstance(score, bool):
+                    agg["scores"].append(float(score))
+    resolution = {
+        "merged_prs": merged_prs,
+        "closed_prs": closed_prs,
+        "reviews_on_merged": reviews_on_merged,
+        "avg_findings_on_merged": (
+            round(sum(findings_on_merged) / len(findings_on_merged), 2)
+            if findings_on_merged else None),
+        # Mean merge-readiness score of the last successful review on each
+        # merged PR (None when no merged PR carried a score).
+        "score_on_merged": (
+            round(sum(scores_on_merged) / len(scores_on_merged), 2)
+            if scores_on_merged else None),
+        "per_author": [{
+            "author": a["author"],
+            "merged_prs": a["merged_prs"],
+            "avg_findings": round(sum(a["findings"]) / len(a["findings"]), 2),
+            "avg_score": (round(sum(a["scores"]) / len(a["scores"]), 2)
+                          if a["scores"] else None),
+        } for a in sorted(author_res.values(),
+                          key=lambda a: (-a["merged_prs"], a["author"]))[:10]],
+    }
+
     payload = {
         "reviews_total": total,
         "success_rate": round(successes / total, 4) if total else None,
@@ -1038,6 +1126,7 @@ async def analytics():
         "top_errors": top_errors,
         "findings_by_file": findings_by_file,
         "findings_trend": findings_trend,
+        "resolution": resolution,
         "time": time.time(),
     }
     resp = JSONResponse(payload)

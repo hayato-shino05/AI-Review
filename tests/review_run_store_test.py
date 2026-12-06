@@ -481,6 +481,75 @@ def test_alert_scoped_per_repo_pr(memory_dir):
     assert rrs.alert_status("other/repo", 1)["consecutive_failures"] == 0
 
 
+# --- PR closure records + latest_run_for_pr ----------------------------------
+
+
+def test_record_pr_closure_merged_shape(memory_dir):
+    record = rrs.record_pr_closure("o/r", 11, merged=True)
+    assert record is not None
+    assert record["command"] == rrs.PR_CLOSE_COMMAND == "__close__"
+    assert record["outcome"] == "merged"
+    assert record["trigger"] == "webhook"
+    run = _records(memory_dir)[0]
+    assert run["command"] == "__close__"
+    assert run["outcome"] == "merged"
+    assert run["findings"] == []
+    assert run["findings_count"] == 0
+
+
+def test_record_pr_closure_unmerged_and_never_raises(tmp_path):
+    record = rrs.record_pr_closure("o/r", "7", merged=False,
+                                   path=tmp_path / "runs.jsonl")
+    assert record["outcome"] == "closed"
+    # Unwritable path must not raise (record_review_run already swallows).
+    blocker = tmp_path / "blocked"
+    blocker.mkdir()
+    assert rrs.record_pr_closure("o/r", 1, merged=True, path=blocker) is None
+
+
+def test_closure_does_not_touch_failure_streak(memory_dir):
+    rrs.record_pr_closure("o/r", 3, merged=True)
+    status = rrs.alert_status("o/r", 3)
+    assert status["consecutive_failures"] == 0
+
+
+def test_latest_run_for_pr_newest_match(memory_dir):
+    rrs.record_review_run("o/r", 5, command="review", outcome="failure")
+    rrs.record_review_run("o/r", 5, command="review", outcome="success",
+                          findings={"findings_count": 2})
+    rrs.record_review_run("o/r", 6, command="review", outcome="success")
+    rrs.record_review_run("other/r", 5, command="review", outcome="success")
+    hit = rrs.latest_run_for_pr("o/r", 5)
+    assert hit is not None
+    assert hit["outcome"] == "success"
+    assert hit["findings_count"] == 2
+    # pr stored as int matches a str query and vice versa
+    assert rrs.latest_run_for_pr("O/R", "5")["pr"] == 5
+
+
+def test_latest_run_for_pr_filters(memory_dir):
+    rrs.record_review_run("o/r", 5, command="review", outcome="success")
+    rrs.record_review_run("o/r", 5, command="ask", outcome="success")
+    rrs.record_review_run("o/r", 5, command="review", outcome="failure")
+    # Newest overall is the failure; outcome=success skips it.
+    hit = rrs.latest_run_for_pr("o/r", 5, outcome="success")
+    assert hit["command"] == "ask"  # newest success regardless of command
+    hit = rrs.latest_run_for_pr(
+        "o/r", 5, outcome="success", commands=["review", "auto_review"])
+    assert hit["command"] == "review"
+    # Command filter excludes everything -> None
+    assert rrs.latest_run_for_pr("o/r", 5, commands=["describe"]) is None
+
+
+def test_latest_run_for_pr_missing_and_empty(memory_dir):
+    assert rrs.latest_run_for_pr("o/r", 9) is None
+    assert rrs.latest_run_for_pr("", 9) is None
+    assert rrs.latest_run_for_pr("o/r", None) is None
+    # Missing file entirely
+    assert rrs.latest_run_for_pr(
+        "o/r", 9, path=memory_dir / "absent.jsonl") is None
+
+
 # --- failure_alerts.json bounds ------------------------------------------------
 
 

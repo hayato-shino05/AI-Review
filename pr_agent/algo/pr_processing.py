@@ -3,8 +3,10 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import tempfile
 import threading
+import time
 import traceback
 from collections.abc import Callable
 from contextvars import ContextVar
@@ -252,12 +254,200 @@ def _diff_file_review_paths(file) -> list[str]:
     return paths
 
 
-def apply_repo_review_file_filter(diff_files: list, git_provider: GitProvider) -> list:
-    """Drop diff files matched by the repo's ``.shino-review.json`` ignorePatterns.
+# --- linguist-generated exclusion (.gitattributes) -------------------------
+#
+# BugBot parity: files GitHub Linguist marks as generated are usually machine
+# output (lockfiles, codegen) that burns prompt tokens without review value.
+# Diff entries do not carry gitattributes, so the repo's ROOT ``.gitattributes``
+# is fetched once per review through the same provider file API repo config
+# uses and cached like it (local checkouts are mtime-keyed, remote fetches TTL).
+#
+# v1 semantics, deliberately narrow:
+#   * only the root ``.gitattributes`` is read; nested per-directory files and
+#     ``$GIT_DIR/info/attributes`` are ignored
+#   * only the positive ``linguist-generated`` attribute marks a file;
+#     ``linguist-vendored``/``linguist-documentation`` are NOT honored
+#   * ``-linguist-generated`` unset lines are ignored — ANY positive match
+#     excludes (no last-match-wins, no un-marking)
+#   * patterns follow gitignore shape: ``*``/``?`` do not cross ``/``, ``**``
+#     does; a pattern containing ``/`` is anchored at the repo root, a pattern
+#     without one matches the basename at any depth; a trailing ``/**`` marks
+#     a whole subtree. Character classes (``[...]``) are not supported.
+_GITATTRIBUTES_CACHE_TTL_SECONDS = 300.0
+_GITATTRIBUTES_CACHE_MAX_ENTRIES = 128
+_gitattributes_cache: dict[str, dict] = {}
 
-    Runs before token budgeting so ignored files never consume prompt budget.
-    Additive to the existing ``[ignore]`` settings — it only removes files.
-    Fully fail-open: any error returns the input unchanged.
+
+def clear_gitattributes_cache() -> None:
+    """Drop cached .gitattributes lookups (tests and explicit invalidation)."""
+    _gitattributes_cache.clear()
+
+
+def parse_linguist_generated_patterns(text: str) -> tuple[str, ...]:
+    """Extract patterns whose attribute list sets ``linguist-generated``.
+
+    Lines are ``pattern attr1 attr2 ...``; blank lines and ``#`` comments are
+    skipped. ``-linguist-generated`` is a different token and never matches, so
+    unset lines are ignored by construction.
+    """
+    patterns = []
+    for raw_line in (text or "").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split()
+        if len(parts) < 2:
+            continue
+        if "linguist-generated" in parts[1:]:
+            patterns.append(parts[0])
+    return tuple(patterns)
+
+
+def _gitattr_glob_regex(pattern: str) -> "re.Pattern[str]":
+    """Translate a gitattributes glob to an anchored regex (v1 subset)."""
+    out = []
+    i = 0
+    while i < len(pattern):
+        c = pattern[i]
+        if c == "*":
+            if pattern.startswith("**", i):
+                i += 2
+                if i < len(pattern) and pattern[i] == "/":
+                    # '**/' matches zero or more leading directories.
+                    out.append("(?:.*/)?")
+                    i += 1
+                else:
+                    out.append(".*")
+            else:
+                out.append("[^/]*")
+                i += 1
+        elif c == "?":
+            out.append("[^/]")
+            i += 1
+        else:
+            out.append(re.escape(c))
+            i += 1
+    return re.compile("".join(out))
+
+
+def gitattributes_pattern_matches(pattern: str, path: str) -> bool:
+    """Match one gitattributes pattern against a repo-relative path."""
+    name = (path or "").replace("\\", "/").lstrip("/")
+    pat = (pattern or "").strip().rstrip("/")
+    if not pat or not name:
+        return False
+    if pat.startswith("/"):
+        pat = pat[1:]
+    if not pat:
+        return False
+    regex = _gitattr_glob_regex(pat)
+    if "/" in pat:
+        return regex.fullmatch(name) is not None
+    return regex.fullmatch(name.rsplit("/", 1)[-1]) is not None
+
+
+def is_linguist_generated_file(patterns, filename: str) -> bool:
+    """True when ``filename`` matches any linguist-generated pattern."""
+    if not patterns or not filename:
+        return False
+    return any(gitattributes_pattern_matches(p, filename) for p in patterns)
+
+
+def _load_gitattributes_raw(git_provider) -> tuple[str, str | None, str | None]:
+    """Return ``(kind, source, text)``; ``text=None`` means no .gitattributes."""
+    root = repo_review_config._local_repo_root(git_provider)
+    if root is not None:
+        # A local checkout is authoritative, same as for .shino-review.json.
+        path = root / ".gitattributes"
+        try:
+            if path.is_file() and path.stat().st_size <= 1_000_000:
+                return "local", str(path), path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            pass
+        return "local", str(path), None
+
+    fetch = getattr(git_provider, "get_repo_file_content", None)
+    if not callable(fetch):
+        return "remote", None, None
+    # Only providers overriding the base no-op are useful (mirrors
+    # repo_review_config._fetch_remote_config).
+    if getattr(type(git_provider), "get_repo_file_content", None) is GitProvider.get_repo_file_content:
+        return "remote", None, None
+    try:
+        content = fetch(".gitattributes")
+    except Exception as e:
+        get_logger().debug(
+            f".gitattributes fetch failed: {type(e).__name__}: {e}")
+        return "remote", None, None
+    if isinstance(content, str) and content.strip():
+        return "remote", ".gitattributes", content
+    return "remote", None, None
+
+
+def load_linguist_generated_patterns(git_provider) -> tuple[str, ...]:
+    """Return cached linguist-generated patterns for the provider's repo."""
+    repo = repo_review_config._repo_slug_from_provider(git_provider)
+    key = repo or f"provider:{id(git_provider)}"
+    entry = _gitattributes_cache.get(key)
+    if entry is not None:
+        if entry["kind"] == "local":
+            sig = repo_review_config._file_signature(Path(entry["path"]))
+            if sig == entry["sig"]:
+                return entry["patterns"]
+        elif time.monotonic() - entry["fetched_at"] <= _GITATTRIBUTES_CACHE_TTL_SECONDS:
+            return entry["patterns"]
+
+    kind, source, text = _load_gitattributes_raw(git_provider)
+    patterns = parse_linguist_generated_patterns(text) if text else ()
+    if kind == "local":
+        _gitattributes_cache[key] = {
+            "kind": "local", "path": source,
+            "sig": repo_review_config._file_signature(Path(source)) if source else None,
+            "patterns": patterns, "fetched_at": time.monotonic(),
+        }
+    else:
+        _gitattributes_cache[key] = {
+            "kind": "remote", "patterns": patterns,
+            "fetched_at": time.monotonic(),
+        }
+    if len(_gitattributes_cache) > _GITATTRIBUTES_CACHE_MAX_ENTRIES:
+        oldest = min(_gitattributes_cache,
+                     key=lambda k: _gitattributes_cache[k]["fetched_at"])
+        _gitattributes_cache.pop(oldest, None)
+    return patterns
+
+
+def _apply_linguist_generated_filter(diff_files: list, git_provider) -> list:
+    """Drop diff files matched by root .gitattributes ``linguist-generated``."""
+    try:
+        if not diff_files:
+            return diff_files
+        patterns = load_linguist_generated_patterns(git_provider)
+        if not patterns:
+            return diff_files
+        kept = [
+            file for file in diff_files
+            if not any(is_linguist_generated_file(patterns, p)
+                       for p in _diff_file_review_paths(file))
+        ]
+        if len(kept) != len(diff_files):
+            get_logger().info(
+                f".gitattributes linguist-generated excluded "
+                f"{len(diff_files) - len(kept)}/{len(diff_files)} diff file(s)")
+        return kept
+    except Exception as e:
+        get_logger().warning(
+            f"linguist-generated filter failed ({type(e).__name__}: {e}); keeping all files")
+        return diff_files
+
+
+def apply_repo_review_file_filter(diff_files: list, git_provider: GitProvider) -> list:
+    """Drop diff files matched by repo-level review exclusions.
+
+    Two additive filters run before token budgeting so excluded files never
+    consume prompt budget: the repo's ``.shino-review.json`` ``ignorePatterns``
+    and the root ``.gitattributes`` ``linguist-generated`` marks. Both only
+    remove files. Fully fail-open: any error returns the input unchanged.
     """
     try:
         if not diff_files:
@@ -269,22 +459,139 @@ def apply_repo_review_file_filter(diff_files: list, git_provider: GitProvider) -
                 repo = value.strip().strip("/")
                 break
         cfg = repo_review_config.load_repo_review_config(repo, git_provider)
-        if not cfg.get("ignorePatterns"):
-            return diff_files
-        kept = [
-            file for file in diff_files
-            if not any(repo_review_config.is_ignored_path(cfg, p)
-                       for p in _diff_file_review_paths(file))
-        ]
-        if len(kept) != len(diff_files):
-            get_logger().info(
-                f"Repo review config ignored {len(diff_files) - len(kept)}/"
-                f"{len(diff_files)} diff file(s)")
-        return kept
+        kept = diff_files
+        if cfg.get("ignorePatterns"):
+            kept = [
+                file for file in kept
+                if not any(repo_review_config.is_ignored_path(cfg, p)
+                           for p in _diff_file_review_paths(file))
+            ]
+            if len(kept) != len(diff_files):
+                get_logger().info(
+                    f"Repo review config ignored {len(diff_files) - len(kept)}/"
+                    f"{len(diff_files)} diff file(s)")
+        return _apply_linguist_generated_filter(kept, git_provider)
     except Exception as e:
         get_logger().warning(
             f"Repo review file filter failed ({type(e).__name__}: {e}); keeping all files")
         return diff_files
+
+
+# --- Review size caps ------------------------------------------------------
+#
+# BugBot parity: oversized pull requests get a TRUNCATED review instead of
+# being skipped outright (fail-open — partial coverage with an explicit notice
+# beats no review). ``[config] max_review_files``/``max_review_hunks`` set the
+# global budgets (0 = unlimited); a repo's ``.shino-review.json`` ``maxFiles``/
+# ``maxHunks`` override them for that repo when present.
+#
+# Files are considered in diff order. The file cap is a hard prefix: once
+# ``max_files`` files are kept, every later file is not reviewed. The hunk cap
+# is greedy: a file is kept while cumulative hunks stay within budget, but the
+# FIRST kept file is always admitted even if it alone exceeds the cap, so an
+# oversized first file cannot produce an empty review. Skipped files are
+# appended to the provider's ``filtered_diff_file_names`` so the existing
+# "files changed but omitted" prompt section reports the partial coverage.
+
+_HUNK_HEADER_RE = re.compile(r"(?m)^@@")
+
+
+def _coerce_nonneg_int(value) -> int:
+    if isinstance(value, bool):
+        return 0
+    try:
+        return max(0, int(value))
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def _review_size_limits(git_provider) -> tuple[int, int]:
+    """Effective ``(max_files, max_hunks)``; repo config wins when set."""
+    try:
+        repo = repo_review_config._repo_slug_from_provider(git_provider)
+        cfg = repo_review_config.load_repo_review_config(repo, git_provider)
+    except Exception:
+        cfg = {}
+    try:
+        global_files = _coerce_nonneg_int(get_settings().config.get("max_review_files", 0))
+        global_hunks = _coerce_nonneg_int(get_settings().config.get("max_review_hunks", 0))
+    except Exception:
+        global_files = global_hunks = 0
+    max_files = cfg["maxFiles"] if "maxFiles" in cfg else global_files
+    max_hunks = cfg["maxHunks"] if "maxHunks" in cfg else global_hunks
+    return int(max_files), int(max_hunks)
+
+
+def _count_file_hunks(file) -> int:
+    patch = file.get("patch") if isinstance(file, dict) else getattr(file, "patch", None)
+    if not isinstance(patch, str) or not patch:
+        return 0
+    return len(_HUNK_HEADER_RE.findall(patch))
+
+
+def _diff_file_primary_name(file) -> str:
+    paths = _diff_file_review_paths(file)
+    return paths[0] if paths else ""
+
+
+def _note_files_not_reviewed(git_provider, names: list[str]) -> None:
+    """Append names to the provider's filtered-file list (deduped)."""
+    try:
+        existing = getattr(git_provider, "filtered_diff_file_names", None)
+        merged = list(existing) if isinstance(existing, (list, tuple)) else []
+        seen = set(merged)
+        added = False
+        for name in names:
+            if name and name not in seen:
+                merged.append(name)
+                seen.add(name)
+                added = True
+        if added:
+            git_provider.filtered_diff_file_names = merged
+    except Exception as e:
+        get_logger().debug(f"Could not record size-capped files: {type(e).__name__}: {e}")
+
+
+def apply_review_size_caps(diff_files: list, git_provider: GitProvider) -> list:
+    """Truncate ``diff_files`` to the configured file/hunk review budgets.
+
+    Runs after ignore/linguist filtering and delta scoping, before token
+    budgeting. Returns the input unchanged when no cap applies or nothing was
+    cut. Fail-open: any error returns the input unchanged.
+    """
+    if not diff_files:
+        return diff_files
+    try:
+        max_files, max_hunks = _review_size_limits(git_provider)
+    except Exception as e:
+        get_logger().warning(
+            f"Review size cap resolution failed ({type(e).__name__}: {e}); keeping all files")
+        return diff_files
+    if max_files <= 0 and max_hunks <= 0:
+        return diff_files
+
+    kept = []
+    skipped = []
+    used_hunks = 0
+    for file in diff_files:
+        if max_files > 0 and len(kept) >= max_files:
+            skipped.append(_diff_file_primary_name(file))
+            continue
+        hunks = _count_file_hunks(file)
+        if max_hunks > 0 and kept and used_hunks + hunks > max_hunks:
+            skipped.append(_diff_file_primary_name(file))
+            continue
+        kept.append(file)
+        used_hunks += hunks
+
+    if not skipped:
+        return diff_files
+    get_logger().warning(
+        f"Review size caps exceeded (max_review_files={max_files or 'unlimited'}, "
+        f"max_review_hunks={max_hunks or 'unlimited'}): reviewing "
+        f"{len(kept)}/{len(diff_files)} file(s); {len(skipped)} file(s) not reviewed")
+    _note_files_not_reviewed(git_provider, skipped)
+    return kept
 
 
 def _delta_preamble(scope: DeltaReviewScope | None) -> str:
@@ -519,6 +826,7 @@ def get_pr_diff(git_provider: GitProvider, token_handler: TokenHandler,
     diff_files = git_provider.get_diff_files()
     diff_files = apply_repo_review_file_filter(diff_files, git_provider)
     diff_files, delta_scope = scope_diff_files_for_delta(diff_files, git_provider)
+    diff_files = apply_review_size_caps(diff_files, git_provider)
     delta_header = _delta_preamble(delta_scope)
     filtered_files = getattr(git_provider, "get_filtered_diff_file_names", lambda: [])()
     if not isinstance(filtered_files, (list, tuple)):
@@ -686,6 +994,7 @@ def get_pr_diff_multiple_patchs(git_provider: GitProvider, token_handler: TokenH
     diff_files = git_provider.get_diff_files()
     diff_files = apply_repo_review_file_filter(diff_files, git_provider)
     diff_files, delta_scope = scope_diff_files_for_delta(diff_files, git_provider)
+    diff_files = apply_review_size_caps(diff_files, git_provider)
     delta_header = _delta_preamble(delta_scope)
 
     # get pr languages
@@ -1421,6 +1730,7 @@ def get_pr_multi_diffs(git_provider: GitProvider,
     diff_files = git_provider.get_diff_files()
     diff_files = apply_repo_review_file_filter(diff_files, git_provider)
     diff_files, _delta_scope = scope_diff_files_for_delta(diff_files, git_provider)
+    diff_files = apply_review_size_caps(diff_files, git_provider)
 
     # Sort files by main language
     pr_languages = sort_files_by_main_languages(git_provider.get_languages(), diff_files)

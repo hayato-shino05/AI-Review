@@ -182,6 +182,9 @@ const I18N = {
     "stats.fnd_showing": "showing first {shown} of {total}",
     "stats.per_author": "Per author", "tip.stats_author": "Aggregated per PR author",
     "stats.author_none": "No author data yet — older runs don't record an author.",
+    "stats.resolution": "PR resolution", "tip.stats_resolution": "Merged/closed PRs joined to their last review",
+    "stats.merged": "Merged", "stats.closed": "Closed",
+    "stats.findings_at_close": "Findings at last review", "stats.score_at_close": "Avg score",
     "empty.all_findings": "No findings recorded yet.", "empty.fnd_filter": "No findings match the current filters.",
     "err.findings": "Could not load findings",
 
@@ -449,6 +452,9 @@ const I18N = {
     "stats.fnd_showing": "hiển thị {shown} đầu trong {total}",
     "stats.per_author": "Theo tác giả", "tip.stats_author": "Tổng hợp theo tác giả PR",
     "stats.author_none": "Chưa có dữ liệu tác giả — các lần chạy cũ không ghi nhận author.",
+    "stats.resolution": "PR resolution", "tip.stats_resolution": "PR đã merge/đóng được ghép với review gần nhất",
+    "stats.merged": "Đã merge", "stats.closed": "Đã đóng",
+    "stats.findings_at_close": "Findings ở review cuối", "stats.score_at_close": "Điểm TB",
     "empty.all_findings": "Chưa có finding nào được ghi.", "empty.fnd_filter": "Không có finding nào khớp bộ lọc hiện tại.",
     "err.findings": "Không tải được findings",
 
@@ -1908,6 +1914,17 @@ function renderStatsData(d) {
       }).join("")}</tbody></table>`
     : `<div class="faint" style="padding:4px 0">${esc(t("stats.author_none"))}</div>`);
 
+  // resolution — merged/closed PRs joined to their last review (absent on old backends)
+  const res = (d && d.resolution) || null;
+  const resolution = res ? panel(t("stats.resolution"), t("tip.stats_resolution"),
+    `<div class="stats" style="border-bottom:0">
+      ${stat(t("stats.merged"), fmtNum(res.merged_prs))}
+      ${stat(t("stats.closed"), fmtNum(res.closed_prs))}
+      ${stat(t("stats.findings_at_close"), fmtNum(res.avg_findings_on_merged))}
+      ${stat(t("stats.score_at_close"), res.score_on_merged == null ? "—" : Number(res.score_on_merged).toFixed(1))}
+    </div>`)
+    : "";
+
   const cmds = Array.isArray(d.per_command) ? d.per_command : [];
   const outs = Array.isArray(d.per_outcome) ? d.per_outcome : [];
   const errs = Array.isArray(d.top_errors) ? d.top_errors : [];
@@ -1934,7 +1951,7 @@ function renderStatsData(d) {
       ${stat(t("stats.findings"), fmtNum(d.findings_total))}
     </div>
     ${panel(t("an.findings"), "", findingsBody)}
-    ${perDay}${perRepo}${perModel}${perAuthor}${tail}`;
+    ${perDay}${perRepo}${perModel}${perAuthor}${resolution}${tail}`;
 }
 
 /* ---------- Stats: all-findings table + CSV export ---------- */

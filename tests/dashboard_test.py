@@ -578,6 +578,66 @@ def test_analytics_findings_trend_and_outcome_command(client):
     assert body["per_command"] == [{"command": "review", "count": 2}]
 
 
+def test_analytics_resolution_section(client):
+    repo = dashboard._REPO_ROOT
+
+    def close_line(pr, outcome):
+        return _run_line(command="__close__", outcome=outcome, pr=pr,
+                         findings_count=0, p0_count=0, p1_count=0,
+                         p2_count=0, p3_count=0, duration_s=0.0)
+
+    _write_runs(repo, [
+        # pr 1: two successful reviews; newest wins the join (p3_count=4).
+        _run_line(pr="1", outcome="success", p0_count=0, p1_count=1,
+                  p2_count=0, p3_count=9, score=1.0, author="alice"),
+        _run_line(pr="1", outcome="success", p0_count=0, p1_count=0,
+                  p2_count=0, p3_count=4, score=4.0, author="alice"),
+        # pr 2: one success, merged.
+        _run_line(pr="2", outcome="success", p0_count=0, p1_count=0,
+                  p2_count=0, p3_count=2, score=2.0, author="bob"),
+        # pr 3: reviewed but closed unmerged.
+        _run_line(pr="3", outcome="success", p0_count=0, p1_count=0,
+                  p2_count=0, p3_count=7, score=3.5, author="carol"),
+        # pr 4: merged with NO successful review — counted, not averaged.
+        close_line("1", "merged"),
+        close_line("1", "merged"),   # duplicate closure deduped
+        close_line("2", "merged"),
+        close_line("3", "closed"),
+        close_line("4", "merged"),
+    ])
+    body = client.get("/api/dashboard/analytics").json()
+    # Closure records are not reviews.
+    assert body["reviews_total"] == 4
+    assert body["successes"] == 4
+    res = body["resolution"]
+    assert res["merged_prs"] == 3      # pr 1 (deduped), 2, 4
+    assert res["closed_prs"] == 1       # pr 3
+    assert res["reviews_on_merged"] == 2  # pr 4 had no successful review
+    # avg over pr1 (4 findings / score 4.0) and pr2 (2 / 2.0)
+    assert res["avg_findings_on_merged"] == 3.0
+    assert res["score_on_merged"] == 3.0
+    per_author = {a["author"]: a for a in res["per_author"]}
+    assert per_author["alice"]["merged_prs"] == 1
+    assert per_author["alice"]["avg_findings"] == 4.0
+    assert per_author["alice"]["avg_score"] == 4.0
+    assert per_author["bob"]["avg_findings"] == 2.0
+    # __close__ never leaks into command/outcome tables
+    assert all(c["command"] != "__close__" for c in body["per_command"])
+    assert all(o["outcome"] not in ("merged", "closed")
+               for o in body["per_outcome"])
+
+
+def test_analytics_resolution_empty_store(client):
+    body = client.get("/api/dashboard/analytics").json()
+    res = body["resolution"]
+    assert res["merged_prs"] == 0
+    assert res["closed_prs"] == 0
+    assert res["reviews_on_merged"] == 0
+    assert res["avg_findings_on_merged"] is None
+    assert res["score_on_merged"] is None
+    assert res["per_author"] == []
+
+
 # ---------------------------------------------------------------------------
 # /api/dashboard/eval/run + /api/dashboard/eval/jobs
 # ---------------------------------------------------------------------------

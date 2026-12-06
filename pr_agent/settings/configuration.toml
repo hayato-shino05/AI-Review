@@ -99,6 +99,13 @@ reaction_on_success = ""     # replaces the start reaction when the command succ
 reaction_on_failure = ""     # replaces the start reaction when the command failed (GitHub App, GitLab webhook)
 ignore_repositories = [] # a list of regular expressions of repository full names (e.g. "org/repo") to ignore from PR agent processing
 ignore_language_framework = [] # a list of code-generation languages or frameworks (e.g. 'protobuf', 'go_gen') whose auto-generated source files will be excluded from analysis
+# Review size caps (BugBot parity): oversized pull requests are reviewed
+# PARTIALLY instead of being skipped — files are taken in diff order until the
+# cap, and the rest are listed under the "files changed but omitted" notice.
+# 0 = unlimited. A repo's .shino-review.json "maxFiles"/"maxHunks" override
+# these per repo when set.
+max_review_files = 0 # maximum number of changed files included in one review diff; 0 = unlimited
+max_review_hunks = 0 # maximum cumulative diff hunks (@@ headers) across included files; 0 = unlimited
 # Substring indicators used to skip bot users on webhook events. Currently consumed by
 # the GitLab webhook (`is_bot_user`); other providers may adopt this list in future.
 # The match is case-insensitive against the sender's display name. Overriding this
@@ -248,6 +255,11 @@ num_max_findings = 3
 # pr_agent/algo/repo_review_config.py for the schema. `strictness` 1/2/3 maps
 # to per-run overrides of num_max_findings + finding_confidence_threshold
 # (1 = {5, 0.45} lenient; 2 = defaults {3, 0.6}; 3 = {2, 0.75} strict).
+# `maxFiles`/`maxHunks` (ints >= 0, clamped to 500) override the global
+# [config] max_review_files/max_review_hunks caps for that repo; absent means
+# the global values apply. Files the root .gitattributes marks
+# `linguist-generated` are always excluded from review diffs automatically —
+# no config key needed.
 # `/review deep`  -> num_max_findings=6, finding_confidence_threshold=0.5
 # `/review fast`  -> num_max_findings=2, finding_confidence_threshold=0.75
 # Both presets and strictness are request-scoped and restored after the run.

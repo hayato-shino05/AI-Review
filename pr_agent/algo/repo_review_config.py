@@ -9,12 +9,15 @@ Repos may drop a plain-JSON config at the repository root (or under
       "commentTypes": ["logic", "security", "performance", "style"],
       "autoReview": ["open", "push", "rebase"],
       "reviewDrafts": true,
+      "oncePerPr": false,
       "prFilters": {
         "labels": [], "excludeLabels": [],
         "authors": [], "excludeAuthors": [],
         "branches": [], "excludeBranches": []
       },
-      "statusCheck": true
+      "statusCheck": true,
+      "maxFiles": 100,
+      "maxHunks": 400
     }
 
 Every field is optional; an absent or unreadable file yields ``{}`` and the
@@ -24,6 +27,14 @@ reviewed repo, so the file is fetched through the git provider's
 local checkout — provider ``repo_path``/``repo_root``/``local_repo_path``
 attributes or ``SHINO_REVIEW_CONFIG_ROOT`` — is preferred when present
 because it is mtime-keyed instead of TTL-keyed.
+
+``maxFiles``/``maxHunks`` are per-repo overrides of the global
+``[config] max_review_files``/``max_review_hunks`` caps (0 = unlimited, values
+clamped to 500); when present they win over the global settings for that repo.
+
+``oncePerPr`` (default off) limits AUTO-triggered reviews to the first one per
+PR — subsequent auto commands (push/review triggers) are skipped once a
+successful review run exists in the run store. Manual ``/review`` is unaffected.
 
 ``commentTypes`` is parsed for forward compatibility but currently has no
 effect: the review prompt has no per-type sections and there is no existing
@@ -57,6 +68,8 @@ _ENV_ROOT = "SHINO_REVIEW_CONFIG_ROOT"
 
 _COMMENT_TYPES = frozenset({"logic", "security", "performance", "style"})
 _AUTO_REVIEW_EVENTS = frozenset({"open", "push", "rebase"})
+# Ceiling for repo-level maxFiles/maxHunks overrides.
+_MAX_REVIEW_CAP = 500
 _PR_FILTER_LISTS = (
     "labels", "excludeLabels", "authors", "excludeAuthors",
     "branches", "excludeBranches",
@@ -224,6 +237,9 @@ def _sanitize(data: dict) -> dict:
     if isinstance(data.get("reviewDrafts"), bool):
         cfg["reviewDrafts"] = data["reviewDrafts"]
 
+    if isinstance(data.get("oncePerPr"), bool):
+        cfg["oncePerPr"] = data["oncePerPr"]
+
     filters = data.get("prFilters")
     if isinstance(filters, dict):
         cfg["prFilters"] = {
@@ -232,6 +248,19 @@ def _sanitize(data: dict) -> dict:
 
     if isinstance(data.get("statusCheck"), bool):
         cfg["statusCheck"] = data["statusCheck"]
+
+    # Per-repo review-size caps; ints >= 0, clamped to a sane ceiling. Absent
+    # means "use the global [config] max_review_files/max_review_hunks".
+    for key, out_key in (("maxFiles", "maxFiles"), ("maxHunks", "maxHunks")):
+        value = data.get(key)
+        if isinstance(value, bool):
+            continue
+        if isinstance(value, int) and value >= 0:
+            cfg[out_key] = min(value, _MAX_REVIEW_CAP)
+        elif value is not None:
+            get_logger().warning(
+                f"repo_review_config: {key} must be a non-negative integer, "
+                f"got {value!r}; ignored")
 
     return cfg
 

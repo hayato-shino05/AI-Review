@@ -199,8 +199,16 @@ def _trim_store(path: Path) -> None:
 
 
 def record_learning(repo_slug: str, *, pr: Any, path: str, fingerprint: str,
-                    reply_text: str, author: str, summary: str = "") -> bool:
-    """Append one learning record; returns True when the write succeeded."""
+                    reply_text: str, author: str, summary: str = "",
+                    kind: str = "",
+                    text_max_chars: int = REPLY_MAX_CHARS) -> bool:
+    """Append one learning record; returns True when the write succeeded.
+
+    ``kind`` is an optional producer tag (e.g. ``"manual_rule"`` /
+    ``"false_positive"`` for the ``/remember`` and ``/fp`` PR commands) stored
+    verbatim on the record so downstream consumers can weight it;
+    ``text_max_chars`` overrides the reply-text clip for longer manual input.
+    """
     try:
         store = learnings_path(repo_slug)
         if store is None:
@@ -210,12 +218,14 @@ def record_learning(repo_slug: str, *, pr: Any, path: str, fingerprint: str,
             "pr": pr if isinstance(pr, int) else None,
             "path": (path or "")[:400],
             "fingerprint": (fingerprint or "")[:64],
-            "reply_text": _one_line(reply_text, REPLY_MAX_CHARS),
+            "reply_text": _one_line(reply_text, text_max_chars),
             "sentiment": classify_sentiment(reply_text),
             "author": (author or "")[:120],
         }
         if summary:
             record["summary"] = _one_line(summary, SUMMARY_MAX_CHARS)
+        if kind:
+            record["kind"] = _one_line(kind, 40)
         append_jsonl(store, record)
         _trim_store(store)
         return True
@@ -291,7 +301,9 @@ def build_feedback_block(repo_slug: str, max_chars: int) -> str:
             where = f"PR #{pr_num}" if isinstance(pr_num, int) else "a PR"
             path = _one_line(str(record.get("path") or ""), 200)
             prefix = f"- [{path}] " if path else "- "
-            quotes.append(f'{prefix}"{reply}" — @{author} on {where}')
+            kind = _one_line(str(record.get("kind") or ""), 40)
+            tag = f" [{kind}]" if kind else ""
+            quotes.append(f'{prefix}"{reply}" — @{author} on {where}{tag}')
         if quotes:
             lines.append("Recent replies to earlier findings:")
             lines.extend(quotes)
