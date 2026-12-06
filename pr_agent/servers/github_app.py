@@ -6,11 +6,13 @@ from pr_agent.servers.review_upgrade import (
 import asyncio
 import copy
 import hmac
+import json
 import os
 import re
 import time
 import uuid
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
 import uvicorn
@@ -23,6 +25,7 @@ from starlette_context.middleware import RawContextMiddleware
 from pr_agent.agent.pr_agent import PRAgent, prepare_command
 from pr_agent.agent.request_policy import RequestOutcome
 from pr_agent.algo import pr_processing, repo_review_config, review_run_store
+from pr_agent.algo.repo_memory import repo_memory_root
 from pr_agent.algo.run_details import command_failed, init_run_details
 from pr_agent.algo.setting_utils import normalize_setting_list
 from pr_agent.config_loader import get_settings, global_settings
@@ -232,6 +235,7 @@ async def handle_github_webhooks(background_tasks: BackgroundTasks, request: Req
     body = await get_body(request)
 
     installation_id = body.get("installation", {}).get("id")
+    _record_installation(body.get("repository", {}).get("full_name", ""), installation_id)
     context["installation_id"] = installation_id
     context["settings"] = copy.deepcopy(global_settings)
     context["git_provider"] = {}
@@ -1210,6 +1214,80 @@ async def root():
 
 _retrigger_auth_warned = False
 _REPO_SLUG_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+_INSTALLATIONS_FILENAME = "installations.json"
+_installations_cache: dict | None = None
+
+
+def _installations_path() -> Path:
+    return repo_memory_root() / _INSTALLATIONS_FILENAME
+
+
+def _load_installations() -> dict:
+    """repo -> installation_id map learned from webhook payloads (cached)."""
+    global _installations_cache
+    if _installations_cache is not None:
+        return _installations_cache
+    data: dict = {}
+    try:
+        raw = json.loads(_installations_path().read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            data = {str(k): int(v) for k, v in raw.items()
+                    if isinstance(v, int) or str(v).isdigit()}
+    except Exception:
+        data = {}
+    _installations_cache = data
+    return data
+
+
+def _record_installation(repo: str, installation_id) -> None:
+    """Persist the repo -> installation_id pair carried by each webhook."""
+    try:
+        iid = int(installation_id)
+    except (TypeError, ValueError):
+        return
+    if not repo or "/" not in repo or iid <= 0:
+        return
+    data = _load_installations()
+    if data.get(repo) == iid:
+        return
+    data[repo] = iid
+    _installations_cache = data
+    try:
+        path = _installations_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
+        tmp.replace(path)
+    except OSError as e:
+        get_logger().warning(f"Could not persist installation map: {e}")
+
+
+def _resolve_retrigger_installation_id(repo: str) -> int | None:
+    """Repo -> GitHub App installation id for /retrigger.
+
+    Order: webhook-learned map, then a GitHub API lookup, then None — fail
+    closed rather than retrigger under a guessed installation (confused-
+    deputy risk under multi-install deployments).
+    """
+    known = _load_installations().get(repo)
+    if known:
+        return known
+    owner, _, name = repo.partition("/")
+    if not owner or not name:
+        return None
+    try:
+        from github import Auth, GithubIntegration
+        integration = GithubIntegration(auth=Auth.AppAuth(
+            app_id=str(get_settings().github.app_id),
+            private_key=get_settings().github.private_key))
+        iid = int(getattr(integration.get_repo_installation(owner, name), "id", 0) or 0)
+    except Exception as e:
+        get_logger().warning(f"Installation lookup failed for {repo}: {e}")
+        return None
+    if iid > 0:
+        _record_installation(repo, iid)
+        return iid
+    return None
 
 
 def _retrigger_token() -> str | None:
@@ -1248,12 +1326,17 @@ async def retrigger_review(background_tasks: BackgroundTasks, repo: str = "", pr
             "(bounded by repo-slug validation, AI_REVIEW_ALLOWED_REPOS and the per-PR lock)"
         )
     if repo and pr and _retrigger_repo_allowed(repo):
+        installation_id = _resolve_retrigger_installation_id(repo)
+        if not installation_id:
+            raise HTTPException(
+                status_code=502,
+                detail=f"Could not resolve GitHub App installation for {repo}")
         api_url = f"https://api.github.com/repos/{repo}/pulls/{pr}"
 
         async def _run_retrigger():
             try:
                 from starlette_context import context
-                context["installation_id"] = 178546449
+                context["installation_id"] = installation_id
                 context["api_url"] = api_url
                 context["server_type"] = "github_app"
                 context["sender"] = "shino-review"
