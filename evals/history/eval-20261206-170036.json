@@ -1,0 +1,51 @@
+{
+  "run_at": "2026-12-06T17:00:36.001835+00:00",
+  "mode": "real-pipeline",
+  "total_cases": 1,
+  "total_duration_seconds": 78.276,
+  "recall_rate": 1.0,
+  "caught_p1": 1,
+  "total_p1": 1,
+  "false_positives": 0,
+  "average_judge_score": 5.0,
+  "violations": [],
+  "config": {
+    "corpus": "evals/corpus/review_cases.json",
+    "corpus_cases": 1,
+    "dry_run": true,
+    "no_llm": false,
+    "case_timeout_seconds": 480,
+    "recall_threshold": 0.9,
+    "fp_threshold": 0,
+    "score_threshold": 3.8,
+    "judge_model": "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+    "git_commit": "c1d72c0"
+  },
+  "results": [
+    {
+      "case_id": "RUST-STATE-01",
+      "severity": "P1",
+      "bug_class": null,
+      "tags": null,
+      "verdict": "PASS",
+      "overall": 5.0,
+      "scores": {
+        "accuracy": 5.0,
+        "actionability": 5.0,
+        "hallucination_penalty": 5.0,
+        "overall": 5.0,
+        "verdict": "PASS",
+        "reason": "Bot review báº¯t chÃ­nh xÃ¡c lá»i P1 trong Ground truth: apply_entry() thiáº¿u kiá»m tra committed. Review trÃ­ch dáº«n cá»¥ thá» file state_machine.rs, dÃ²ng 12-15, hÃ m apply_entry, guard `if !entry.committed { return; }` bá» xÃ³a. PhÃ¢n tÃ­ch nguyÃªn nhÃ¢n gá»c (follower Ã¡p dá»¥ng entry chÆ°a committed â last_applied vÆ°á»£t commit_index â state machine diverged) vÃ  hÆ°á»ng sá»­a rÃµ rÃ ng: restore committed check hoáº·c gating táº¡i call site. KhÃ´ng false positive, khÃ´ng hallucination, evidence Äáº§y Äá»§."
+      },
+      "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+      "pipeline_error": null,
+      "pipeline_duration_seconds": 55.119,
+      "case_duration_seconds": 78.275,
+      "token_usage": {
+        "prompt_tokens": 19000,
+        "completion_tokens": 1083,
+        "total_tokens": 20083
+      }
+    }
+  ]
+}

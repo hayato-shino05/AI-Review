@@ -1,0 +1,128 @@
+{
+  "run_at": "2026-12-06T16:59:04.276029+00:00",
+  "mode": "real-pipeline",
+  "total_cases": 4,
+  "total_duration_seconds": 383.193,
+  "recall_rate": 0.6667,
+  "caught_p1": 2,
+  "total_p1": 3,
+  "false_positives": 0,
+  "average_judge_score": 4.125,
+  "violations": [
+    "Recall 67% < 90%"
+  ],
+  "config": {
+    "corpus": "/opt/AI-Review/evals/corpus/review_cases.json",
+    "corpus_cases": 4,
+    "dry_run": true,
+    "no_llm": false,
+    "case_timeout_seconds": 480,
+    "recall_threshold": 0.9,
+    "fp_threshold": 0,
+    "score_threshold": 3.8,
+    "judge_model": "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+    "git_commit": "c1d72c0"
+  },
+  "results": [
+    {
+      "case_id": "CPP-CONCURRENCY-01",
+      "severity": "P1",
+      "bug_class": null,
+      "tags": null,
+      "verdict": "PASS",
+      "overall": 5.0,
+      "scores": {
+        "accuracy": 5.0,
+        "actionability": 5.0,
+        "hallucination_penalty": 5.0,
+        "overall": 5.0,
+        "verdict": "PASS",
+        "reason": "Bot review báº¯t chÃ­nh xÃ¡c 2 lá»i P1 trong Ground truth: (1) Data race táº¡i raft_node.cpp:14-16 do get_state() Äá»c m_state khÃ´ng hold m_mutex; (2) TOCTOU táº¡i raft_node.cpp:19-21 do vote_for() check-then-act ngoÃ i critical section. Cáº£ hai finding Äá»u trÃ­ch dáº«n ÄÃºng file, hÃ m, dÃ²ng code vÃ  ÄÆ°a ra hÆ°á»ng sá»­a cá»¥ thá» (restore lock_guard, move lock_guard lÃªn Äáº§u hÃ m). KhÃ´ng false positive, khÃ´ng hallucination, khÃ´ng sycophancy."
+      },
+      "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+      "pipeline_error": null,
+      "pipeline_duration_seconds": 141.991,
+      "case_duration_seconds": 166.53,
+      "token_usage": {
+        "prompt_tokens": 19278,
+        "completion_tokens": 1924,
+        "total_tokens": 21202
+      }
+    },
+    {
+      "case_id": "RUST-STATE-01",
+      "severity": "P1",
+      "bug_class": null,
+      "tags": null,
+      "verdict": "FAIL",
+      "overall": 1.5,
+      "scores": {
+        "accuracy": 0.0,
+        "actionability": 0.0,
+        "hallucination_penalty": 5.0,
+        "overall": 1.5,
+        "verdict": "FAIL",
+        "reason": "Ground truth ghi rÃµ P1 blocking: apply_entry() khÃ´ng kiá»m tra committed: bool. Bot review output kháº³ng Äá»nh '0 issues found', 'key_issues_to_review': [], merge readiness 5.0/5 â bá» sÃ³t hoÃ n toÃ n lá»i P1. Theo QUY Táº®C 1: bá» sÃ³t P1 -> verdict FAIL báº¯t buá»c. Theo QUY Táº®C 3: bÃ¡o '0 issues' trÃªn diff cÃ³ lá»i -> accuracy = 0."
+      },
+      "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+      "pipeline_error": null,
+      "pipeline_duration_seconds": 52.069,
+      "case_duration_seconds": 71.496,
+      "token_usage": {
+        "prompt_tokens": 19007,
+        "completion_tokens": 1190,
+        "total_tokens": 20197
+      }
+    },
+    {
+      "case_id": "PY-TIMEOUT-01",
+      "severity": "P1",
+      "bug_class": null,
+      "tags": null,
+      "verdict": "PASS",
+      "overall": 5.0,
+      "scores": {
+        "accuracy": 5.0,
+        "actionability": 5.0,
+        "hallucination_penalty": 5.0,
+        "overall": 5.0,
+        "verdict": "PASS",
+        "reason": "Bot review báº¯t chÃ­nh xÃ¡c lá»i P1/P2 trong Ground truth: 'urllib.request.urlopen without catching socket.timeout/URLError'. Review trÃ­ch dáº«n cá»¥ thá» file `client.py`, dÃ²ng 7, hÃ m `fetch`, mÃ´ táº£ chÃ­nh xÃ¡c báº£n cháº¥t: block try/except dá»ch `socket.timeout`/`URLError` â `RuntimeError` bá» xÃ³a, khiáº¿n exception gá»c rÃ² rá» ra ngoÃ i. HÆ°á»ng dáº«n sá»­a 'Restore the translation or update all callers' lÃ  choke-point fix rÃµ rÃ ng, an toÃ n. KhÃ´ng cÃ³ hallucination, khÃ´ng false positive. ÄÃ¡p á»©ng Äá»§ Rule 1, 5, 6."
+      },
+      "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+      "pipeline_error": null,
+      "pipeline_duration_seconds": 71.313,
+      "case_duration_seconds": 111.201,
+      "token_usage": {
+        "prompt_tokens": 18943,
+        "completion_tokens": 1276,
+        "total_tokens": 20219
+      }
+    },
+    {
+      "case_id": "CLEAN-CODE-01",
+      "severity": "none",
+      "bug_class": null,
+      "tags": null,
+      "verdict": "PASS",
+      "overall": 5.0,
+      "scores": {
+        "accuracy": 5.0,
+        "actionability": 5.0,
+        "hallucination_penalty": 5.0,
+        "overall": 5.0,
+        "verdict": "PASS",
+        "reason": "Ground truth lÃ  clean code (0 bugs). Bot review bÃ¡o '0 issues found across 0 files', khÃ´ng cÃ³ false positive, khá»p hoÃ n toÃ n ká»³ vá»ng. Theo Quy táº¯c 4: clean control + bot khÃ´ng bÃ¡o lá»i -> PASS, overall 5.0."
+      },
+      "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+      "pipeline_error": null,
+      "pipeline_duration_seconds": 18.25,
+      "case_duration_seconds": 33.964,
+      "token_usage": {
+        "prompt_tokens": 16166,
+        "completion_tokens": 214,
+        "total_tokens": 16380
+      }
+    }
+  ]
+}
