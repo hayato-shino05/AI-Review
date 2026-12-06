@@ -528,13 +528,13 @@ async def handle_comments_on_pr(body: dict[str, Any],
             if _handle_learning_command(body, api_url, comment_body, provider) is not None:
                 return True
             # /review deep|fast presets become --pr_reviewer.* args; repo
-            # strictness applies per-run. Manual commands always run — repo
-            # prFilters/autoReview gate auto triggers only.
+            # strictness/statusCheck apply per-run. Manual commands always run
+            # — repo prFilters/autoReview gate auto triggers only.
             request_arg = _expand_review_preset(comment_body)
             is_review_cmd = _command_action(comment_body) in _REVIEW_PUBLISH_ACTIONS
             repo_cfg = _load_repo_review_config(api_url) if is_review_cmd else {}
             override_previous = (_apply_repo_review_overrides(
-                repo_review_config.strictness_to_overrides(repo_cfg))
+                _repo_review_overrides(repo_cfg))
                 if is_review_cmd else {})
             async with _review_execution_slot(api_url):
                 try:
@@ -1027,6 +1027,18 @@ def _restore_repo_review_overrides(previous: dict) -> None:
                 f"Failed to restore repo review override {setting_key}: {e}")
 
 
+def _repo_review_overrides(repo_cfg: dict) -> dict:
+    """All ``.shino-review.json``-driven ``pr_reviewer.*`` overrides for a run.
+
+    Combines the strictness mapping with the statusCheck gate so both the
+    auto-command path and the manual /review path apply the same per-repo
+    settings; keys are applied request-scoped by ``_apply_repo_review_overrides``.
+    """
+    overrides = repo_review_config.strictness_to_overrides(repo_cfg)
+    overrides.update(repo_review_config.status_check_override(repo_cfg))
+    return overrides
+
+
 def _is_review_publish_command(command) -> bool:
     return _command_action(command) in _REVIEW_PUBLISH_ACTIONS
 
@@ -1234,10 +1246,10 @@ async def _perform_auto_commands_github(commands_conf: str, agent: PRAgent, body
     # into a later manual command handled by this process.
     previous_is_auto_command = get_settings().get("config.is_auto_command", False)
     get_settings().set("config.is_auto_command", True)
-    # strictness (1-3) maps to pr_reviewer overrides for this run only; the
-    # request-scoped settings are restored in `finally` below.
+    # .shino-review.json strictness/statusCheck map to pr_reviewer overrides
+    # for this run only; the request-scoped settings are restored in `finally` below.
     override_previous = _apply_repo_review_overrides(
-        repo_review_config.strictness_to_overrides(repo_cfg))
+        _repo_review_overrides(repo_cfg))
     provider = _check_run_provider(api_url)
     try:
         command_provider = get_git_provider_with_context(pr_url=api_url)

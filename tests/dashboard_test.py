@@ -90,6 +90,128 @@ def test_activity_missing_log(client):
     assert r.status_code == 200
     body = r.json()
     assert body["events"] == []
+    assert body["error_buckets"] == []
+
+
+def test_activity_error_buckets(client, monkeypatch, tmp_path):
+    log = tmp_path / "pr-agent.log"
+    monkeypatch.setattr(dashboard, "_log_path", lambda: str(log))
+    now = time.time()
+
+    def rec(ts, level, msg):
+        return {"text": "x", "record": {
+            "time": {"repr": "", "timestamp": ts},
+            "level": {"name": level}, "message": msg,
+            "extra": {}, "function": "f"}}
+
+    log.write_text("\n".join(json.dumps(r) for r in [
+        rec(now - 30, "ERROR", "e1"),
+        rec(now - 30, "ERROR", "e2"),
+        rec(now - 90, "CRITICAL", "c1"),
+        rec(now - 30, "INFO", "ignored"),
+        rec(now - 7200, "ERROR", "outside-window"),
+        rec(0, "ERROR", "no-ts"),
+    ]) + "\n")
+    body = client.get("/api/dashboard/activity").json()
+    buckets = body["error_buckets"]
+    assert sum(b["count"] for b in buckets) == 3
+    assert all(b["ts"] % 60 == 0 for b in buckets)
+    assert all(b["ts"] >= now - 3600 for b in buckets)
+    # same-minute errors aggregate into one bucket
+    by_ts = {b["ts"]: b["count"] for b in buckets}
+    m_recent = int((now - 30) // 60) * 60
+    assert by_ts.get(m_recent) == 2
+
+
+# ---------------------------------------------------------------------------
+# /api/dashboard/memory — repo learnings + feedback tail
+# ---------------------------------------------------------------------------
+
+@pytest.fixture()
+def memory_repo(client, monkeypatch):
+    repo = dashboard._REPO_ROOT
+    monkeypatch.setenv("AI_REVIEW_REPO_MEMORY", str(repo / "repo_memory"))
+    return repo
+
+
+def test_memory_empty_store(client, memory_repo):
+    body = client.get("/api/dashboard/memory").json()
+    assert body["repos"] == []
+    assert body["feedback_tail"] == []
+
+
+def test_memory_learnings_whitelisted_and_bounded(client, memory_repo):
+    mem = memory_repo / "repo_memory"
+    learnings = mem / "learnings"
+    learnings.mkdir(parents=True)
+    long_text = "x" * 500
+    # 31 early fillers + a corrupt line push the interesting records out of
+    # iter_jsonl's tail-20 window on the left; 18 late fillers keep the last
+    # 20 lines all-dict so the per-repo cap of 20 is actually exercised.
+    records = (
+        [{"ts": f"2026-02-01T00:{i // 60:02d}:{i % 60:02d}Z",
+          "reply_text": f"r{i}"} for i in range(31)]
+        + ["garbage line",
+           {"ts": "2026-02-02T00:00:00Z", "pr": 1, "path": "a.py",
+            "reply_text": "old", "sentiment": "negative", "author": "ann",
+            "kind": "false_positive", "secret_field": "dropped"},
+           {"ts": "2026-02-03T00:00:00Z", "pr": 2, "path": "b.py",
+            "reply_text": long_text, "sentiment": "positive", "author": "bob",
+            "summary": "s", "nested": {"x": 1}}]
+        + [{"ts": f"2026-02-04T00:{i // 60:02d}:{i % 60:02d}Z",
+            "reply_text": f"n{i}"} for i in range(18)])
+    (learnings / "acme__widgets.jsonl").write_text(
+        "\n".join(json.dumps(r) if isinstance(r, dict) else r
+                  for r in records) + "\n")
+    # second repo sorts older -> still included
+    (learnings / "other__lib.jsonl").write_text(json.dumps(
+        {"ts": "2026-01-01T00:00:00Z", "reply_text": "hi"}) + "\n")
+    # feedback verdict store under a per-repo dir
+    fdir = mem / "acme_widgets"
+    fdir.mkdir()
+    (fdir / "feedback.jsonl").write_text("\n".join([
+        json.dumps({"timestamp": 100.0, "verdict": "FALSE_POSITIVE",
+                    "finding": "old finding", "pr_url": "u1",
+                    "validation": {"distilled_invariant": "inv1",
+                                   "reasoning": "drop me"},
+                    "extra": "dropped"}),
+        json.dumps({"timestamp": 200.0, "verdict": "VALID",
+                    "finding": "newer finding"}),
+    ]) + "\n")
+
+    body = client.get("/api/dashboard/memory").json()
+    repos = {r["repo"]: r for r in body["repos"]}
+    assert set(repos) == {"acme/widgets", "other/lib"}
+    w = repos["acme/widgets"]
+    assert w["count"] == 20                     # capped at _MEMORY_MAX_LEARNINGS
+    assert len(w["learnings"]) == 20
+    learn = w["learnings"]
+    assert learn[0]["reply_text"] == "n17"      # newest first
+    capped = learn[18]                          # the x*500 record, 2nd oldest
+    assert capped["reply_text"] == "x" * 300    # text capped at 300
+    assert "nested" not in capped
+    oldest = learn[-1]                          # oldest kept record
+    assert oldest["kind"] == "false_positive"
+    assert set(oldest) <= {"ts", "pr", "path", "reply_text", "sentiment",
+                           "author", "summary", "kind"}
+    assert "secret_field" not in oldest
+
+    fb = body["feedback_tail"]
+    assert [f["verdict"] for f in fb] == ["VALID", "FALSE_POSITIVE"]
+    assert fb[1]["distilled_invariant"] == "inv1"
+    assert "reasoning" not in fb[1] and "extra" not in fb[1]
+    assert fb[1]["repo"] == "acme_widgets"      # raw <owner>_<repo> dir name
+
+
+def test_memory_repos_capped(client, memory_repo, monkeypatch):
+    mem = memory_repo / "repo_memory" / "learnings"
+    mem.mkdir(parents=True)
+    for i in range(dashboard._MEMORY_MAX_REPOS + 3):
+        (mem / f"owner{i}__repo{i}.jsonl").write_text(
+            json.dumps({"ts": f"2026-02-01T00:00:{i:02d}Z",
+                        "reply_text": f"r{i}"}) + "\n")
+    body = client.get("/api/dashboard/memory").json()
+    assert len(body["repos"]) == dashboard._MEMORY_MAX_REPOS
 
 
 def test_settings_shape(client):

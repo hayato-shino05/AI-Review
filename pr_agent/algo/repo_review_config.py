@@ -479,6 +479,24 @@ def strictness_to_overrides(cfg: dict) -> dict:
     return {}
 
 
+def status_check_override(cfg: dict) -> dict:
+    """Map ``statusCheck`` to the ``pr_reviewer`` status-check gate.
+
+    The repo file is authoritative per repo: ``true`` opts the repo into the
+    commit-status publish even when the global
+    ``pr_reviewer.review_status_check_enabled`` is off, and an explicit
+    ``false`` opts it out even when the global is on. Absent key → ``{}``
+    (global setting decides). Like ``strictness_to_overrides`` the caller
+    applies the keys as ``pr_reviewer`` setting overrides.
+    """
+    value = (cfg or {}).get("statusCheck")
+    if value is True:
+        return {"review_status_check_enabled": True}
+    if value is False:
+        return {"review_status_check_enabled": False}
+    return {}
+
+
 # Review effort presets for ``/review deep`` and ``/review fast``. These are
 # translated into ``--pr_reviewer.<key>=<value>`` command arguments so they
 # flow through the normal settings-override path (CliArgs validation +

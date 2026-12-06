@@ -77,6 +77,44 @@ _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 _LOG_LINE_RE = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d+ \|")
 
 
+def _git_head() -> str | None:
+    """Short SHA of the repo under test; None when git is unavailable."""
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(REPO_ROOT), "rev-parse", "--short", "HEAD"],
+            capture_output=True, text=True, timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    sha = (proc.stdout or "").strip()
+    return sha or None
+
+
+def _config_snapshot(corpus_path: Path, total_cases: int, *, dry_run: bool, no_llm: bool) -> dict:
+    """Arm/config metadata recorded in every history file so runs stay
+    comparable across corpus/model/verifier changes. Consumers (dashboard
+    _eval_summary, alert.py) only read named top-level fields, so this extra
+    section is backward compatible."""
+    snap = {
+        "corpus": str(corpus_path),
+        "corpus_cases": total_cases,
+        "dry_run": dry_run,
+        "no_llm": no_llm,
+        "case_timeout_seconds": CASE_TIMEOUT_SECONDS,
+        "recall_threshold": RECALL_THRESHOLD,
+        "fp_threshold": FP_THRESHOLD,
+        "score_threshold": SCORE_THRESHOLD,
+        "judge_model": getattr(judge_module, "PRIMARY_MODEL", None),
+        "git_commit": _git_head(),
+    }
+    # Ensemble/verifier passes are env-driven; record when set.
+    for env_key in ("SHINO_REVIEW_PASSES", "EVAL_CASE_TIMEOUT_SECONDS"):
+        val = os.environ.get(env_key)
+        if val:
+            snap[env_key.lower()] = val
+    return snap
+
+
 def _load_cases(corpus_path: Path = DEFAULT_CORPUS_PATH) -> list[dict]:
     with open(corpus_path, "r", encoding="utf-8") as fh:
         return json.load(fh)["cases"]
@@ -304,6 +342,9 @@ def run_all(
                     "no LLM review or judge calls were made.",
             "diff_checks": checks,
             "all_diffs_valid": all(c.get("ok") for c in checks),
+            "config": _config_snapshot(
+                corpus_path, len(cases), dry_run=dry_run, no_llm=True
+            ),
             # Giữ schema summary đồng nhất với chế độ real-pipeline.
             "recall_rate": None,
             "average_judge_score": None,
@@ -368,6 +409,8 @@ def run_all(
                 {
                     "case_id": case["id"],
                     "severity": case.get("severity"),
+                    "bug_class": case.get("bug_class"),
+                    "tags": case.get("tags"),
                     "verdict": verdict,
                     "overall": overall,
                     "scores": scores,
@@ -408,6 +451,9 @@ def run_all(
         "false_positives": fp_rate,
         "average_judge_score": round(avg_score, 4),
         "violations": violations,
+        "config": _config_snapshot(
+            corpus_path, len(cases), dry_run=dry_run, no_llm=False
+        ),
         "results": results,
     }
 

@@ -26,6 +26,7 @@ const I18N = {
     "ov.breakers": "Model breakers", "ov.breakers.note": "open circuits retry automatically",
     "ov.chain": "Fallback chain", "ov.chain.note": "primary first, then in order",
     "ov.events": "Recent events", "ov.events.note": "from the service log",
+    "ov.err_bars": "Errors / min — last hour", "tip.ov_err_bars": "ERROR+CRITICAL log lines bucketed per minute over the parsed log tail",
     "stat.uptime": "Uptime", "stat.in_review": "In review",
     "stat.breakers_open": "Breakers open", "stat.errors": "Errors · log tail",
     "stat.pid": "pid {pid}", "stat.reruns": "{n} rerun(s) waiting", "stat.models": "{n} models",
@@ -155,6 +156,7 @@ const I18N = {
     "kbd.filter_focus": "Focus the filter box on this page",
     "kbd.tabs": "Jump to a section (1–7)",
     "kbd.go": "Go to a section — press G then the letter (o r s e b l t)",
+    "kbd.inbox_nav": "Reviews inbox — j/k move, Enter opens the PR",
     "kbd.close": "Close the topmost overlay",
 
     "an.title": "Review analytics", "an.note": "aggregated review runs",
@@ -185,6 +187,9 @@ const I18N = {
     "stats.resolution": "PR resolution", "tip.stats_resolution": "Merged/closed PRs joined to their last review",
     "stats.merged": "Merged", "stats.closed": "Closed",
     "stats.findings_at_close": "Findings at last review", "stats.score_at_close": "Avg score",
+    "stats.memory": "Repo memory", "stats.memory.note": "{n} repos · learnings newest first",
+    "stats.memory.empty": "No learnings recorded yet.",
+    "stats.memory.count": "{n} learnings", "stats.memory.fb": "Feedback verdicts",
     "empty.all_findings": "No findings recorded yet.", "empty.fnd_filter": "No findings match the current filters.",
     "err.findings": "Could not load findings",
 
@@ -296,6 +301,7 @@ const I18N = {
     "ov.breakers": "Bộ ngắt mạch model", "ov.breakers.note": "mạch hở tự thử lại",
     "ov.chain": "Chuỗi fallback", "ov.chain.note": "model chính trước, rồi theo thứ tự",
     "ov.events": "Sự kiện gần đây", "ov.events.note": "từ log dịch vụ",
+    "ov.err_bars": "Lỗi / phút — 1 giờ qua", "tip.ov_err_bars": "Dòng log ERROR+CRITICAL gộp theo phút trong phần cuối log đã đọc",
     "stat.uptime": "Thời gian chạy", "stat.in_review": "Đang review",
     "stat.breakers_open": "Mạch đang hở", "stat.errors": "Lỗi · cuối log",
     "stat.pid": "pid {pid}", "stat.reruns": "{n} lượt chạy lại đang chờ", "stat.models": "{n} model",
@@ -425,6 +431,7 @@ const I18N = {
     "kbd.filter_focus": "Đưa con trỏ vào ô lọc của trang này",
     "kbd.tabs": "Nhảy tới một mục (1–7)",
     "kbd.go": "Đi tới mục — nhấn G rồi phím chữ (o r s e b l t)",
+    "kbd.inbox_nav": "Hộp thư review — j/k di chuyển, Enter mở PR",
     "kbd.close": "Đóng lớp phủ trên cùng",
 
     "an.title": "Phân tích review", "an.note": "tổng hợp các lần chạy review",
@@ -455,6 +462,9 @@ const I18N = {
     "stats.resolution": "PR resolution", "tip.stats_resolution": "PR đã merge/đóng được ghép với review gần nhất",
     "stats.merged": "Đã merge", "stats.closed": "Đã đóng",
     "stats.findings_at_close": "Findings ở review cuối", "stats.score_at_close": "Điểm TB",
+    "stats.memory": "Bộ nhớ repo", "stats.memory.note": "{n} repo · learning mới nhất trước",
+    "stats.memory.empty": "Chưa có learning nào được ghi.",
+    "stats.memory.count": "{n} learning", "stats.memory.fb": "Kết quả feedback",
     "empty.all_findings": "Chưa có finding nào được ghi.", "empty.fnd_filter": "Không có finding nào khớp bộ lọc hiện tại.",
     "err.findings": "Không tải được findings",
 
@@ -805,15 +815,22 @@ function renderChain(m) {
 function renderEvents(a) {
   const el = $("#ov-events"); if (!el) return;
   el.dataset.loaded = "1";
+  const buckets = Array.isArray(a.error_buckets) ? a.error_buckets.slice(-60) : [];
+  const maxErr = Math.max(1, ...buckets.map(b => b.count || 0));
+  const errChart = buckets.length
+    ? `<div class="faint" style="font-size:11px;margin-bottom:4px" title="${esc(t("tip.ov_err_bars"))}">${esc(t("ov.err_bars"))}</div>
+       <div class="bars" style="height:36px;margin-bottom:12px">${buckets.map((b, i) =>
+         `<div class="bar-col" title="${esc(fmtClock(b.ts))}: ${fmtNum(b.count)}"><div class="bar ${i === buckets.length - 1 ? "latest" : ""}" style="height:${Math.max(4, ((b.count || 0) / maxErr) * 100)}%;background:var(--err)"></div></div>`).join("")}</div>`
+    : "";
   const rows = (a.events || []).filter(e => e.level !== "DEBUG").slice(0, 10);
-  el.innerHTML = !rows.length ? empty(t("empty.events"),
+  el.innerHTML = errChart + (!rows.length ? empty(t("empty.events"),
     `<a class="e-action" href="#/logs">${esc(t("empty.open_stream"))}</a>`)
     : `<table class="tbl"><thead><tr><th>${t("th.when")}</th><th>${t("th.level")}</th><th>${t("th.event")}</th></tr></thead><tbody>${
       rows.map(e => `<tr>
         <td class="nowrap faint mono" style="font-size:11px">${esc(fmtClock(e.ts) || e.time.slice(11))}</td>
         <td><span class="lvl lvl-${e.level}"${lvlTitle(e.level) ? ` title="${esc(lvlTitle(e.level))}"` : ""}>${e.level}</span></td>
         <td class="dim" style="max-width:520px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(e.message)}">${esc(e.message)}</td>
-      </tr>`).join("")}</tbody></table>`;
+      </tr>`).join("")}</tbody></table>`);
 }
 
 /* ---------- Reviews ---------- */
@@ -825,6 +842,7 @@ const rvHref = (repo, pr) => `#/reviews/${encodeURIComponent(repo)}/${encodeURIC
 let _rvEvents = [];
 let _rvRuns = null;   // null = /runs endpoint unavailable; [] = loaded, empty
 let _rvInbox = [];    // last rendered inbox rows (used by the command palette)
+let _rvFocus = -1;    // j/k row cursor inside the reviews inbox table
 
 const prNum = (v) => (String(v ?? "").match(/\d+/) || [""])[0];
 /* run.ts is an ISO-8601 string from review_run_store; tolerate unix seconds too. */
@@ -1003,6 +1021,37 @@ function renderInbox(rows) {
       </tr>`;
     }).join("")}</tbody></table>`;
   el.querySelectorAll("[data-repo]").forEach(b => b.onclick = (ev) => { ev.preventDefault(); ev.stopPropagation(); retrigger(b.dataset.repo, b.dataset.pr, b); });
+  // The 20s poll rebuilds innerHTML — restore the j/k cursor if it still fits.
+  if (_rvFocus >= 0) {
+    const trs = el.querySelectorAll("tbody tr");
+    if (_rvFocus < trs.length) trs[_rvFocus].classList.add("row-focus");
+    else _rvFocus = -1;
+  }
+}
+
+/* j/k row cursor on the Reviews inbox (list view only, never the detail
+   route or the raw feed). Enter opens the focused row's PR detail. */
+function rvInboxActive() {
+  return /^#\/reviews(\?|$)/.test(location.hash) &&
+         !!document.getElementById("rv-inbox");
+}
+function rvInboxRows() {
+  return [...document.querySelectorAll("#rv-inbox tbody tr")];
+}
+function rvMoveFocus(delta) {
+  const rows = rvInboxRows();
+  if (!rows.length) { _rvFocus = -1; return; }
+  _rvFocus = delta > 0 ? Math.min(rows.length - 1, _rvFocus + 1)
+                       : Math.max(-1, _rvFocus - 1);
+  rows.forEach((r, i) => r.classList.toggle("row-focus", i === _rvFocus));
+  if (_rvFocus >= 0) rows[_rvFocus].scrollIntoView({ block: "nearest" });
+}
+function rvOpenFocused() {
+  const rows = rvInboxRows();
+  if (_rvFocus < 0 || _rvFocus >= rows.length) return;
+  const a = rows[_rvFocus].querySelector("td a");
+  const href = a && a.getAttribute("href");   // "#/reviews/<repo>/<pr>"
+  if (href) location.hash = href;
 }
 
 async function renderReviews(params) {
@@ -1790,8 +1839,54 @@ async function loadStatsView() {
     return;
   }
   setConn("ok");
-  host.innerHTML = renderStatsData(d) + statsFindingsPanel();
+  host.innerHTML = renderStatsData(d) + statsFindingsPanel() +
+    `<div id="st-memory">${skel(3)}</div>`;
   bindStatsFindings();
+  loadMemoryPanel();
+}
+
+/* ---------- Stats: repo memory (learnings + feedback tail) ---------- */
+async function loadMemoryPanel() {
+  const host = $("#st-memory"); if (!host) return;
+  let d = null;
+  try { d = await api("/memory"); } catch (e) { d = null; }
+  if (!host.isConnected) return;   // view changed while fetching
+  host.innerHTML = renderMemoryPanel(d);
+}
+
+function renderMemoryPanel(d) {
+  if (d === null) return "";   // endpoint absent on older backends — hide
+  const repos = Array.isArray(d.repos) ? d.repos : [];
+  const body = repos.length ? repos.map(r => {
+    const items = (r.learnings || []).map(l => {
+      const tag = l.kind || l.sentiment || "";
+      const meta = [l.author, l.path].filter(Boolean).join(" · ");
+      const when = l.ts ? String(l.ts).slice(0, 16).replace("T", " ") : "";
+      return `<div class="mem-item">
+        <div class="mem-head">
+          ${tag ? `<span class="mem-tag">${esc(tag)}</span>` : ""}
+          <span class="faint mono" style="font-size:10.5px">${esc([when, meta].filter(Boolean).join(" · "))}</span>
+        </div>
+        <div class="mem-text">${esc(l.reply_text || l.summary || "")}</div>
+      </div>`;
+    }).join("");
+    return `<details class="mem-repo"><summary>
+        <span class="mono" style="font-size:12px">${esc(r.repo)}</span>
+        <span class="faint" style="font-size:11px">${esc(t("stats.memory.count", { n: r.count ?? (r.learnings || []).length }))}</span>
+      </summary><div class="mem-list">${items}</div></details>`;
+  }).join("") : `<div class="faint" style="padding:4px 0">${esc(t("stats.memory.empty"))}</div>`;
+  const fb = Array.isArray(d.feedback_tail) ? d.feedback_tail : [];
+  const fbBody = fb.length ? `<div style="margin-top:12px;border-top:1px solid var(--line);padding-top:10px">
+      <div class="faint" style="font-size:12px;margin-bottom:6px">${esc(t("stats.memory.fb"))}</div>
+      ${fb.map(f => `<div class="mem-item">
+        <div class="mem-head">
+          ${f.verdict ? `<span class="mem-tag">${esc(f.verdict)}</span>` : ""}
+          <span class="faint mono" style="font-size:10.5px">${esc([f.repo, f.pr_url].filter(Boolean).join(" · "))}</span>
+        </div>
+        <div class="mem-text">${esc(f.finding || f.distilled_invariant || f.evidence || "")}</div>
+      </div>`).join("")}</div>` : "";
+  return panel(t("stats.memory"), t("stats.memory.note", { n: repos.length }),
+    body + fbBody);
 }
 
 const ST_SEV_KEYS = ["p0", "p1", "p2", "p3"];
@@ -2530,6 +2625,7 @@ function kbdRows() {
     ["/", t("kbd.filter_focus")],
     ["1 – 6", t("kbd.tabs")],
     ["G + letter", t("kbd.go")],
+    ["J / K · Enter", t("kbd.inbox_nav")],
     ["R", t("act.refresh")],
     ["Esc", t("kbd.close")],
   ];
@@ -2577,6 +2673,12 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "/") {
     const f = document.getElementById("rv-filter") || document.getElementById("log-filter");
     if (f) { e.preventDefault(); f.focus(); f.select && f.select(); }
+    return;
+  }
+  if (rvInboxActive() && (e.key === "j" || e.key === "k" || e.key === "Enter")) {
+    e.preventDefault();
+    if (e.key === "Enter") { if (_rvFocus >= 0) rvOpenFocused(); }
+    else rvMoveFocus(e.key === "j" ? 1 : -1);
     return;
   }
   if (SECTION_KEYS[e.key]) { e.preventDefault(); goSection(SECTION_KEYS[e.key]); return; }

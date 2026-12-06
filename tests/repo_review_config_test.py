@@ -256,6 +256,24 @@ def test_strictness_to_overrides():
         "num_max_findings": 2, "finding_confidence_threshold": 0.75}
 
 
+# ---------------------------------------------------------------------------
+# statusCheck -> review_status_check_enabled override
+# ---------------------------------------------------------------------------
+
+def test_status_check_override():
+    # Repo file is per-repo authoritative: explicit true opts in even when the
+    # global setting is off; explicit false opts out even when it is on.
+    assert rrc.status_check_override({"statusCheck": True}) == {
+        "review_status_check_enabled": True}
+    assert rrc.status_check_override({"statusCheck": False}) == {
+        "review_status_check_enabled": False}
+    # Absent key and non-bool junk (sanitizer normally drops it) -> no override.
+    assert rrc.status_check_override({}) == {}
+    assert rrc.status_check_override({"statusCheck": "yes"}) == {}
+    assert rrc.status_check_override({"statusCheck": 1}) == {}
+    assert rrc.status_check_override(None) == {}
+
+
 def test_preset_to_args():
     deep = rrc.preset_to_args("deep")
     assert "--pr_reviewer.num_max_findings=6" in deep

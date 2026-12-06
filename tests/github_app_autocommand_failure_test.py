@@ -238,3 +238,68 @@ class TestClosedPrRecording:
         monkeypatch.setattr(rrs, "record_pr_closure", _boom)
         ga.handle_closed_pr(_closed_body(False), "pull_request",
                             "closed", {})  # must not raise
+
+
+# --- statusCheck (.shino-review.json) -> pr_reviewer.review_status_check_enabled --
+
+
+class _SettingRecordingAgent:
+    """Captures the request-scoped pr_reviewer setting during handle_request."""
+
+    def __init__(self, result=True):
+        self.result = result
+        self.observed = []
+
+    async def handle_request(self, api_url, request, notify=None, **kwargs):
+        self.observed.append(
+            ga.get_settings().pr_reviewer.get("review_status_check_enabled"))
+        return self.result
+
+
+class TestRepoReviewOverrides:
+    def test_repo_review_overrides_merge(self):
+        overrides = ga._repo_review_overrides(
+            {"strictness": 1, "statusCheck": True})
+        assert overrides["num_max_findings"] == 5
+        assert overrides["finding_confidence_threshold"] == 0.45
+        assert overrides["review_status_check_enabled"] is True
+
+        assert ga._repo_review_overrides({"statusCheck": False}) == {
+            "review_status_check_enabled": False}
+        assert ga._repo_review_overrides({}) == {}
+        assert ga._repo_review_overrides({"statusCheck": "yes"}) == {}
+
+    def test_status_check_true_scopes_setting_during_run(
+            self, auto_command_env, monkeypatch):
+        provider, _ = auto_command_env
+        agent = _SettingRecordingAgent(result=True)
+        monkeypatch.setattr(ga, "_load_repo_review_config",
+                            lambda api_url, body=None: {"statusCheck": True})
+        settings = ga.get_settings()
+        previous = settings.pr_reviewer.get("review_status_check_enabled")
+        try:
+            settings.set("pr_reviewer.review_status_check_enabled", False)
+            result = _run_auto_commands(agent)
+        finally:
+            settings.set("pr_reviewer.review_status_check_enabled", previous)
+        assert result is True
+        assert agent.observed == [True]
+        # Request-scoped: restored after the run so it cannot leak.
+        assert settings.pr_reviewer.get("review_status_check_enabled") == previous
+        assert provider.comments == []
+
+    def test_status_check_absent_leaves_global_setting(
+            self, auto_command_env, monkeypatch):
+        _, _ = auto_command_env
+        agent = _SettingRecordingAgent(result=True)
+        monkeypatch.setattr(ga, "_load_repo_review_config",
+                            lambda api_url, body=None: {})
+        settings = ga.get_settings()
+        previous = settings.pr_reviewer.get("review_status_check_enabled")
+        try:
+            settings.set("pr_reviewer.review_status_check_enabled", True)
+            result = _run_auto_commands(agent)
+        finally:
+            settings.set("pr_reviewer.review_status_check_enabled", previous)
+        assert result is True
+        assert agent.observed == [True]  # global setting still applies

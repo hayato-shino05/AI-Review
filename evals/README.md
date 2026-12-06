@@ -20,7 +20,7 @@ Two complementary harnesses live here:
 | `--dry-run` | Same, but never creates the GitHub issue. |
 | `--no-llm` | Validates corpus diffs against the real unidiff parser only — zero LLM calls, no history write. |
 | `--case ID` | Run a subset of cases (repeatable). |
-| `--corpus PATH` | Alternate corpus JSON (default `corpus/review_cases.json`; hard corpus is `corpus/review_cases_hard.json`, 24 cases). |
+| `--corpus PATH` | Alternate corpus JSON (default `corpus/review_cases.json`; hard corpus is `corpus/review_cases_hard.json`, 31 cases). |
 | `--check-baseline` | After the run, compare summary metrics vs `baseline.json["metrics"]`; exit 1 on regression. |
 | `--update-baseline` | Rewrite `baseline.json["metrics"]` from the run just completed (intentional upgrades). |
 
@@ -67,6 +67,26 @@ tolerance. `tolerances` in `baseline.json` override the runner defaults
 - `corpus/review_cases_hard.json` grew 15 → 24 cases: JS async lost-update,
   SQLi via ORDER BY interpolation, IDOR/authz bypass, Go `sql.Rows` leak,
   ReDoS, TS off-by-one, Go nil-deref, plus 2 clean FP-trap cases.
+- `corpus/review_cases_hard.json` grew 24 → 31 cases (2026-12): new bug
+  classes not previously covered — `JAVA-INT-OVERFLOW-01` (int overflow
+  wrapping to a small positive that bypasses a money cap),
+  `PHP-DESER-01` (`unserialize` on a client cookie → object injection),
+  `GO-TOCTOU-01` (`os.Stat`→`os.Open` race + `..` path traversal),
+  `PY-HANDLE-01` (bare `open()` regressing a `with` block → fd leak),
+  `PY-UTF8-01` (UTF-8 byte-slice decode without error handler →
+  `UnicodeDecodeError` on split codepoints), `PHP-XXE-01`
+  (`LIBXML_NOENT|LIBXML_DTDLOAD` on untrusted XML → file read/SSRF), and
+  `CLEAN-TIMING-01` (correct `timingSafeEqual` webhook check — new FP
+  trap). All new cases carry a `bug_class` label; existing cases were
+  backfilled with one too. `bug_class`/`tags` are optional schema keys —
+  `runner.py` ignores unknown keys and now echoes both into each history
+  `results[]` entry for per-class recall analysis.
+- History files (`history/eval-*.json`) now include a top-level `config`
+  object: corpus path + case count, `dry_run`/`no_llm`, per-case timeout,
+  recall/FP/score thresholds, judge model, git commit SHA, and
+  `shino_review_passes`/`eval_case_timeout_seconds` env overrides when
+  set. Dashboard `_eval_summary` reads only named top-level fields, so the
+  extra section is backward compatible.
 
 ### Updating the baseline
 
