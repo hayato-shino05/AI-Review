@@ -39,4 +39,5 @@ repo_memory/delta_state.json
 repo_memory/eval_jobs/
 repo_memory/dashboard_overrides.toml
 repo_memory/auto_approve_state.json
+repo_memory/installations.json
 pr-agent.log.*
