@@ -1303,6 +1303,15 @@ async def retrigger_review(background_tasks: BackgroundTasks, repo: str = "", pr
 if get_settings().github_app.override_deployment_type:
     # Override the deployment type to app
     get_settings().set("GITHUB.DEPLOYMENT_TYPE", "app")
+if str(get_settings().get("GITHUB.DEPLOYMENT_TYPE", "app")).lower() != "app":
+    # The webhook server reviews every installed/authorized repo under one
+    # identity; running it on a user PAT attributes all reviews to that user
+    # and breaks per-installation scoping. Loud warning, not a hard fail, so
+    # local/dev deployments keep working.
+    get_logger().warning(
+        "GITHUB.DEPLOYMENT_TYPE is not 'app' — the webhook server is running "
+        "under a user token; all reviews will be attributed to that user"
+    )
 # get_settings().set("CONFIG.PUBLISH_OUTPUT_PROGRESS", False)
 middleware = [Middleware(RawContextMiddleware)]
 if prometheus_metrics_enabled():
