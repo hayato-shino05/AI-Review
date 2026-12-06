@@ -48,6 +48,7 @@ from __future__ import annotations
 import fnmatch
 import json
 import os
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -76,11 +77,13 @@ _PR_FILTER_LISTS = (
 )
 
 _cache: dict[str, dict[str, Any]] = {}
+_cache_lock = threading.Lock()
 
 
 def clear_cache() -> None:
     """Drop all cached configs (tests and explicit invalidation)."""
-    _cache.clear()
+    with _cache_lock:
+        _cache.clear()
 
 
 def _repo_slug_from_provider(provider: Any) -> str:
@@ -266,24 +269,26 @@ def _sanitize(data: dict) -> dict:
 
 
 def _cache_get(key: str) -> dict | None:
-    entry = _cache.get(key)
-    if entry is None:
-        return None
-    if entry["kind"] == "local":
-        # Re-stat cheaply; a changed file busts the entry.
-        sig = _file_signature(Path(entry["path"]))
-        if sig != entry["sig"]:
+    with _cache_lock:
+        entry = _cache.get(key)
+        if entry is None:
             return None
-    elif time.monotonic() - entry["fetched_at"] > _REMOTE_CACHE_TTL_SECONDS:
-        return None
-    return entry["cfg"]
+        if entry["kind"] == "local":
+            # Re-stat cheaply; a changed file busts the entry.
+            sig = _file_signature(Path(entry["path"]))
+            if sig != entry["sig"]:
+                return None
+        elif time.monotonic() - entry["fetched_at"] > _REMOTE_CACHE_TTL_SECONDS:
+            return None
+        return entry["cfg"]
 
 
 def _cache_put(key: str, entry: dict) -> None:
-    if len(_cache) >= _CACHE_MAX_ENTRIES:
-        oldest = min(_cache, key=lambda k: _cache[k]["fetched_at"])
-        _cache.pop(oldest, None)
-    _cache[key] = entry
+    with _cache_lock:
+        if len(_cache) >= _CACHE_MAX_ENTRIES:
+            oldest = min(_cache, key=lambda k: _cache[k]["fetched_at"])
+            _cache.pop(oldest, None)
+        _cache[key] = entry
 
 
 def load_repo_review_config(repo: str = "", source: Any = None) -> dict:

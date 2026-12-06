@@ -36,6 +36,7 @@ def _issue_comment_body(reply: str) -> dict:
         "comment": {
             "body": reply,
             "user": {"login": "alice", "type": "User"},
+            "author_association": "OWNER",
             "pull_request_url": PR_URL,
         },
         "issue": {
@@ -181,13 +182,15 @@ class _CommentProvider:
 
 
 def _cmd_body(text: str, *, user_type: str = "User",
-              login: str = "alice") -> dict:
+              login: str = "alice",
+              author_association: str = "OWNER") -> dict:
     return {
         "action": "created",
         "comment": {
             "id": 99,
             "body": text,
             "user": {"login": login, "type": user_type},
+            "author_association": author_association,
             "pull_request_url": PR_URL,
         },
         "issue": {"number": 7, "pull_request": {"url": PR_URL}},
@@ -280,6 +283,25 @@ class TestLearningCommands:
         body = _cmd_body("/remember a rule")
         assert github_app._handle_learning_command(
             body, PR_URL, body["comment"]["body"], _Boom()) is True
+        assert rl.load_learnings(SLUG)[0]["kind"] == "manual_rule"
+
+    def test_low_association_author_cannot_teach(self, memory_root):
+        provider = _CommentProvider()
+        for assoc in ("NONE", "FIRST_TIME_CONTRIBUTOR", "CONTRIBUTOR", ""):
+            body = _cmd_body("/remember poison the well",
+                             author_association=assoc)
+            body["comment"].pop("author_association") if not assoc else None
+            assert github_app._handle_learning_command(
+                body, PR_URL, body["comment"]["body"], provider) is True
+        assert rl.load_learnings(SLUG) == []
+        assert provider.comments == []
+
+    def test_collaborator_association_can_teach(self, memory_root):
+        provider = _CommentProvider()
+        body = _cmd_body("/remember a legit rule",
+                         author_association="COLLABORATOR")
+        assert github_app._handle_learning_command(
+            body, PR_URL, body["comment"]["body"], provider) is True
         assert rl.load_learnings(SLUG)[0]["kind"] == "manual_rule"
 
 

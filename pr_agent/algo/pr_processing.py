@@ -276,11 +276,13 @@ def _diff_file_review_paths(file) -> list[str]:
 _GITATTRIBUTES_CACHE_TTL_SECONDS = 300.0
 _GITATTRIBUTES_CACHE_MAX_ENTRIES = 128
 _gitattributes_cache: dict[str, dict] = {}
+_gitattributes_cache_lock = threading.Lock()
 
 
 def clear_gitattributes_cache() -> None:
     """Drop cached .gitattributes lookups (tests and explicit invalidation)."""
-    _gitattributes_cache.clear()
+    with _gitattributes_cache_lock:
+        _gitattributes_cache.clear()
 
 
 def parse_linguist_generated_patterns(text: str) -> tuple[str, ...]:
@@ -388,32 +390,36 @@ def load_linguist_generated_patterns(git_provider) -> tuple[str, ...]:
     """Return cached linguist-generated patterns for the provider's repo."""
     repo = repo_review_config._repo_slug_from_provider(git_provider)
     key = repo or f"provider:{id(git_provider)}"
-    entry = _gitattributes_cache.get(key)
-    if entry is not None:
-        if entry["kind"] == "local":
-            sig = repo_review_config._file_signature(Path(entry["path"]))
-            if sig == entry["sig"]:
+    with _gitattributes_cache_lock:
+        entry = _gitattributes_cache.get(key)
+        if entry is not None:
+            if entry["kind"] == "local":
+                sig = repo_review_config._file_signature(Path(entry["path"]))
+                if sig == entry["sig"]:
+                    return entry["patterns"]
+            elif (time.monotonic() - entry["fetched_at"]
+                    <= _GITATTRIBUTES_CACHE_TTL_SECONDS):
                 return entry["patterns"]
-        elif time.monotonic() - entry["fetched_at"] <= _GITATTRIBUTES_CACHE_TTL_SECONDS:
-            return entry["patterns"]
 
     kind, source, text = _load_gitattributes_raw(git_provider)
     patterns = parse_linguist_generated_patterns(text) if text else ()
-    if kind == "local":
-        _gitattributes_cache[key] = {
-            "kind": "local", "path": source,
-            "sig": repo_review_config._file_signature(Path(source)) if source else None,
-            "patterns": patterns, "fetched_at": time.monotonic(),
-        }
-    else:
-        _gitattributes_cache[key] = {
-            "kind": "remote", "patterns": patterns,
-            "fetched_at": time.monotonic(),
-        }
-    if len(_gitattributes_cache) > _GITATTRIBUTES_CACHE_MAX_ENTRIES:
-        oldest = min(_gitattributes_cache,
-                     key=lambda k: _gitattributes_cache[k]["fetched_at"])
-        _gitattributes_cache.pop(oldest, None)
+    with _gitattributes_cache_lock:
+        if kind == "local":
+            _gitattributes_cache[key] = {
+                "kind": "local", "path": source,
+                "sig": (repo_review_config._file_signature(Path(source))
+                        if source else None),
+                "patterns": patterns, "fetched_at": time.monotonic(),
+            }
+        else:
+            _gitattributes_cache[key] = {
+                "kind": "remote", "patterns": patterns,
+                "fetched_at": time.monotonic(),
+            }
+        if len(_gitattributes_cache) > _GITATTRIBUTES_CACHE_MAX_ENTRIES:
+            oldest = min(_gitattributes_cache,
+                         key=lambda k: _gitattributes_cache[k]["fetched_at"])
+            _gitattributes_cache.pop(oldest, None)
     return patterns
 
 

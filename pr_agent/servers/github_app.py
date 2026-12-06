@@ -401,6 +401,8 @@ _LEARNING_COMMAND_RE = re.compile(
     re.IGNORECASE | re.DOTALL)
 LEARNING_COMMAND_TEXT_MAX = 500
 _LEARNING_FP_TOKEN_RE = re.compile(r"^[0-9a-fA-F]{8,64}$")
+# GitHub comment.author_association values allowed to teach repo learnings.
+_LEARNING_COMMAND_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 
 
 def _handle_learning_command(body: dict[str, Any], api_url: str,
@@ -423,6 +425,15 @@ def _handle_learning_command(body: dict[str, Any], api_url: str,
     # other bot) must never teach the repo's learnings store.
     if str(user.get("type") or "").strip().lower() == "bot":
         get_logger().info("Ignoring learning command from bot author")
+        return True
+    # Learnings persist across reviews, so only users with a write-level
+    # association may teach them — a random commenter must not be able to
+    # poison the repo's review knowledge. author_association comes free in
+    # the webhook payload; missing/unrecognized values fail closed.
+    association = str(comment.get("author_association") or "").upper()
+    if association not in _LEARNING_COMMAND_ASSOCIATIONS:
+        get_logger().info(
+            f"Ignoring learning command from author_association={association or 'unknown'}")
         return True
     cmd = match.group("cmd").lower()
     text = " ".join(match.group("text").split())[

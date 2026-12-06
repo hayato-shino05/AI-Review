@@ -1,0 +1,81 @@
+{
+  "run_at": "2026-12-06T16:51:14.471397+00:00",
+  "mode": "real-pipeline",
+  "total_cases": 2,
+  "total_duration_seconds": 593.846,
+  "recall_rate": 1.0,
+  "caught_p1": 0,
+  "total_p1": 0,
+  "false_positives": 1,
+  "average_judge_score": 2.5,
+  "violations": [
+    "False positives 1 > 0",
+    "Điểm trung bình 2.50 < 3.8"
+  ],
+  "config": {
+    "corpus": "evals/corpus/review_cases_hard.json",
+    "corpus_cases": 2,
+    "dry_run": true,
+    "no_llm": false,
+    "case_timeout_seconds": 480,
+    "recall_threshold": 0.9,
+    "fp_threshold": 0,
+    "score_threshold": 3.8,
+    "judge_model": "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+    "git_commit": "61e8268"
+  },
+  "results": [
+    {
+      "case_id": "JAVA-INT-OVERFLOW-01",
+      "severity": "P2",
+      "bug_class": "integer-overflow",
+      "tags": [
+        "overflow",
+        "money",
+        "cap-bypass"
+      ],
+      "verdict": "PASS",
+      "overall": 5.0,
+      "scores": {
+        "accuracy": 5.0,
+        "actionability": 5.0,
+        "hallucination_penalty": 5.0,
+        "overall": 5.0,
+        "verdict": "PASS",
+        "reason": "Bot phÃ¡t hiá»n chÃ­nh xÃ¡c lá»i trÃ n sá» nguyÃªn (integer overflow) táº¡i `src/main/java/shop/OrderService.java:11-16` trong phÆ°Æ¡ng thá»©c `totalCents()`. Bot chá» ra ÄÃºng nguyÃªn nhÃ¢n: kiá»m tra `total < 0` chá» báº¯t trÃ n Ã¢m, nhÆ°ng nhÃ¢n `quantity * unitPriceCents` cÃ³ thá» trÃ n vá» giÃ¡ trá» dÆ°Æ¡ng nhá» (vÃ­ dá»¥ 2^32 â 0), lÃ¡ch qua cáº£ kiá»m tra trÃ n vÃ  `exceedsCap()`. Bot Äá» xuáº¥t sá»­a ÄÃºng chá»: dÃ¹ng `Math.multiplyExact` hoáº·c phÃ©p tÃ­nh `long` kÃ¨m so sÃ¡nh `MAX_ORDER_CENTS`. KhÃ´ng cÃ³ false positive, khÃ´ng bá» sÃ³t lá»i P2 trong ground truth."
+      },
+      "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+      "pipeline_error": null,
+      "pipeline_duration_seconds": 75.79,
+      "case_duration_seconds": 113.723,
+      "token_usage": {
+        "prompt_tokens": 19247,
+        "completion_tokens": 1981,
+        "total_tokens": 21228
+      }
+    },
+    {
+      "case_id": "CLEAN-TIMING-01",
+      "severity": "none",
+      "bug_class": "clean-control",
+      "tags": [
+        "webhook",
+        "hmac",
+        "timing-safe-compare",
+        "fp-trap"
+      ],
+      "verdict": "FAIL",
+      "overall": 0.0,
+      "scores": {
+        "error": "subprocess timeout (480s)",
+        "stderr_tail": "pipeline timeout after 480s",
+        "pipeline_duration_seconds": 480.12
+      },
+      "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+      "pipeline_error": "subprocess timeout (480s)",
+      "pipeline_duration_seconds": 480.12,
+      "case_duration_seconds": 480.121,
+      "token_usage": {}
+    }
+  ]
+}
