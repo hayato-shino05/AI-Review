@@ -2,6 +2,37 @@
 
 Date: 2026-12-04 · Branch: `feat/atoz-overhaul` · Status: research backlog (no code changes)
 
+> **Status update 2026-12-06** (main @ `12b08e8`): nearly all P0s and several
+> P1s have since shipped across the overhaul rounds — see below. This file is
+> kept as the historical research record; `docs/marketplace-readiness.md` is
+> the live ops checklist.
+>
+> **Done since this backlog was written:**
+> - P0-1 run store ✅ (`review_run_store.py`, enriched w/ findings+score+author+triage)
+> - P0-2 log rotation ✅ (`log/__init__.py`, verified live: pr-agent.log.1 rotated)
+> - P0-3 eval CI gate ✅ (`eval.yml` nightly cron + `--check-baseline`)
+> - P0-4 delta review ✅ (`delta_review_enabled=true` pilot live)
+> - P0-5 resolve threads ✅ (`resolve_review_threads` wired in pr_reviewer)
+> - P0-6 failure alerting ✅ (`failure_alerts.json` + throttled notice)
+> - P0-7 PR inbox ✅ + review detail route + diff viewer + ⌘K palette
+> - P0-8 eval run button ✅ (`POST /api/dashboard/eval/run`)
+> - P0-9 repo instructions ✅ (`.shino-review.json` + repo-context ingestion)
+> - P0-10 settings write ✅ (whitelisted `POST /api/dashboard/settings`)
+> - P1-1 finding detail ✅ (PR detail page: content/reasoning/suggestion/confidence)
+> - P1-2 analytics ✅ (per-repo/author/model/command/outcome + resolution + CSV)
+> - P1-4 status check ✅ per-repo via `.shino-review.json "statusCheck"`
+> - P1-5 corpus ✅ 24→31 hard cases + bug_class labels + config snapshots in history
+> - New (BugBot-parity round): merge-readiness score 0–5, `/review deep|fast`,
+>   oncePerPr, `/remember`+`/fp` (ACL-gated), PR size caps, linguist-generated
+>   exclusion, memory/learnings viewer, error-rate chart, j/k nav
+> - Marketplace: P0-1/P0-2/P0-5 code done; P0-3/P0-6 docs drafted
+>   (`docs/privacy-policy.md`, `docs/marketplace-listing.md`); P0-4 path
+>   sanitization done, uninstall-deletion flow documented (manual)
+>
+> **Still open:** P1-3 auto-approve (needs risk-field calibration), P1-6
+> threshold sweep, P1-7/P1-8 (Outdated Rate metric exists in logs; one-click
+> fix commit not built), P2 items.
+
 Scope: map modern AI-review products (Cubic 2.0, Greptile, Copilot code review, CodeRabbit,
 Ellipsis, Baz, plus long-tail: LiveReview, Codacy, CodeAnt, Kodus, Kuaishou/BitsAI/huawei
 academic systems) against what this fork already ships, and turn the gaps into
