@@ -146,3 +146,105 @@ def format_checks_error_comment(head_sha: str) -> str:
         "Could not fetch check runs for this PR "
         "(missing `checks:read` permission or the Checks API is unavailable).",
     ])
+
+
+# ---------------------------------------------------------------------------
+# preMergeChecks (.shino-review.json) — deterministic post-review check gate
+# ---------------------------------------------------------------------------
+
+PRE_MERGE_BLOCK_HEADER = "### ⚠️ Pre-merge checks"
+# Configured check names are repo-trusted but still clipped before rendering.
+PRE_MERGE_CHECK_NAME_MAX = 100
+# Whole warning block stays under ~1.5KB so it cannot flood the summary.
+PRE_MERGE_BLOCK_MAX_CHARS = 1536
+# Detail suffix (details_url / conclusion / target_url) is clipped too.
+_PRE_MERGE_DETAIL_MAX = 200
+
+
+def match_pre_merge_checks(names, check_runs=None, statuses=None) -> list[dict]:
+    """Classify each configured check name against the PR's CI payload.
+
+    ``names`` are the repo-config ``preMergeChecks`` entries; ``check_runs``
+    and ``statuses`` are the raw payloads from ``provider.get_pr_check_runs()``.
+    Matching is exact and case-insensitive against ``check_runs[].name`` first,
+    then commit-status ``context``. Each result is
+    ``{"name", "state", "detail"}`` with state one of ``"passing"``,
+    ``"failing"`` or ``"not reported"``: a missing check is "not reported", a
+    failure conclusion/state is "failing", everything else "passing".
+    """
+    runs_by_name: dict[str, dict] = {}
+    for run in check_runs or []:
+        if not isinstance(run, dict):
+            continue
+        key = str(run.get("name") or "").strip().lower()
+        if key and key not in runs_by_name:
+            runs_by_name[key] = run
+    statuses_by_name: dict[str, dict] = {}
+    for status in statuses or []:
+        if not isinstance(status, dict):
+            continue
+        key = str(status.get("context") or "").strip().lower()
+        if key and key not in statuses_by_name:
+            statuses_by_name[key] = status
+
+    results = []
+    for raw in names or []:
+        name = str(raw or "").strip()
+        if not name:
+            continue
+        key = name.lower()
+        run = runs_by_name.get(key)
+        status = statuses_by_name.get(key)
+        if run is not None:
+            conclusion = str(run.get("conclusion") or "")
+            detail = str(run.get("details_url") or conclusion or "")
+            if conclusion.lower() in FAILURE_CONCLUSIONS:
+                results.append({"name": name, "state": "failing",
+                                "detail": _clip(detail, _PRE_MERGE_DETAIL_MAX)})
+            else:
+                results.append({"name": name, "state": "passing", "detail": ""})
+        elif status is not None:
+            state = str(status.get("state") or "").lower()
+            detail = str(status.get("target_url")
+                          or status.get("description") or "")
+            if state in FAILURE_STATES:
+                results.append({"name": name, "state": "failing",
+                                "detail": _clip(detail, _PRE_MERGE_DETAIL_MAX)})
+            else:
+                results.append({"name": name, "state": "passing", "detail": ""})
+        else:
+            results.append({"name": name, "state": "not reported", "detail": ""})
+    return results
+
+
+def format_pre_merge_block(results, max_chars: int = PRE_MERGE_BLOCK_MAX_CHARS) -> str:
+    """Render the ``### ⚠️ Pre-merge checks`` summary block, or "".
+
+    Only non-passing checks produce bullets; when every configured check
+    passes (or none were configured) the block is empty so the caller can
+    append unconditionally. The block is capped at ``max_chars`` by dropping
+    trailing bullets.
+    """
+    problems = [r for r in (results or [])
+                if isinstance(r, dict) and r.get("state") != "passing"]
+    if not problems:
+        return ""
+    bullets = []
+    for r in problems:
+        name = str(r.get("name") or "")[:PRE_MERGE_CHECK_NAME_MAX]
+        if r.get("state") == "failing":
+            detail = str(r.get("detail") or "").strip()
+            bullets.append(f"- {name}: failing — {detail}" if detail
+                           else f"- {name}: failing")
+        else:
+            bullets.append(f"- {name}: not reported")
+    lines = [PRE_MERGE_BLOCK_HEADER]
+    for bullet in bullets:
+        if len("\n".join(lines + [bullet])) > max_chars:
+            break
+        lines.append(bullet)
+    if len(lines) == 1:
+        # Even the header plus one clipped bullet can exceed a tiny budget;
+        # emit a minimal block rather than nothing at all.
+        lines.append("- …")
+    return "\n".join(lines)

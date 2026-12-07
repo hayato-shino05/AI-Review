@@ -53,6 +53,7 @@ from pr_agent.algo.pr_processing import (
 )
 from pr_agent.algo.prompt_fragments import render_diff_hunk_format
 from pr_agent.algo.repo_context import build_repo_context
+from pr_agent.algo import ci_feedback
 from pr_agent.algo import repo_review_config
 from pr_agent.algo import review_run_store
 from pr_agent.algo.repo_knowledge import collect_repo_knowledge
@@ -362,6 +363,11 @@ _MERGE_RISK_FACTOR_LIMIT = 3
 # mergeRiskLabels (Qodo pr_risk publish_labels): exactly one "merge-risk:*"
 # label is kept on the PR, banded by the merge-readiness score.
 MERGE_RISK_LABEL_PREFIX = "merge-risk:"
+# reviewEffortLabels: exactly one "review-effort:*" label is kept on the PR,
+# banded by the autoEffort PR-size preset (fast->lite, deep->comprehensive,
+# standard/unknown->moderate).
+REVIEW_EFFORT_LABEL_PREFIX = "review-effort:"
+_EFFORT_BAND_BY_PRESET = {"fast": "lite", "deep": "comprehensive"}
 # Command tokens whose successful runs count as review history for
 # notifyOnReReview / showPreviousReviews ("answer" reuses the reviewer but
 # does not re-review the diff).
@@ -484,6 +490,18 @@ def merge_risk_label_for_score(score) -> str:
     if value >= 3.0:
         return f"{MERGE_RISK_LABEL_PREFIX} medium"
     return f"{MERGE_RISK_LABEL_PREFIX} high"
+
+
+def review_effort_label_for_preset(preset) -> str:
+    """``review-effort:*`` label for an ``auto_effort_preset`` result.
+
+    ``fast`` -> ``lite``, ``deep`` -> ``comprehensive``, anything else
+    (``standard`` or unrecognized) -> ``moderate`` so an unclassifiable PR
+    size never claims a lighter or heavier review than ran.
+    """
+    band = _EFFORT_BAND_BY_PRESET.get(
+        str(preset or "").strip().lower(), "moderate")
+    return f"{REVIEW_EFFORT_LABEL_PREFIX} {band}"
 
 
 def _finding_section_enabled(repo_cfg, key: str) -> bool:
@@ -1113,6 +1131,12 @@ class PRReviewer:
             # merge-risk:* label to the deterministic score now that the review
             # completed. Best-effort — a label failure never affects the run.
             self._maybe_apply_merge_risk_label()
+            # reviewEffortLabels: same replace-one-label pattern for the
+            # review-effort:* band derived from PR size.
+            self._maybe_apply_review_effort_label()
+            # preMergeChecks: append a bounded warning block to the summary
+            # when a configured check is failing or unreported.
+            pr_review = self._maybe_append_pre_merge_checks(pr_review)
 
             state_result = getattr(self, "_review_state_result", None)
             state_changed = bool(state_result and state_result.changed)
@@ -1867,25 +1891,127 @@ class PRReviewer:
             label = merge_risk_label_for_score(self._merge_readiness_score)
             if not label:
                 return
-            provider = self.git_provider
-            if not provider.is_supported("get_labels"):
-                return
-            current = provider.get_pr_labels(update=True)
-            if current is None:
-                # Same guard as set_review_labels: publish_labels replaces the
-                # whole set, so an unreadable snapshot must skip the publish.
-                get_logger().warning(
-                    "mergeRiskLabels: existing labels unreadable; skipping publish")
-                return
-            kept = [name for name in current
-                    if not str(name).lower().startswith(MERGE_RISK_LABEL_PREFIX)]
-            desired = kept + [label]
-            if sorted(desired) != sorted(current):
-                provider.publish_labels(desired)
-                get_logger().info(f"mergeRiskLabels: published {label}")
+            self._sync_pr_label(MERGE_RISK_LABEL_PREFIX, label, "mergeRiskLabels")
         except Exception as e:
             get_logger().warning(
                 f"mergeRiskLabels label update failed: {type(e).__name__}: {e}")
+
+    def _sync_pr_label(self, prefix: str, label: str, log_tag: str) -> None:
+        """Replace the single ``<prefix>*`` label on the PR with ``label``.
+
+        Shared by the merge-risk and review-effort label syncs. Any previous
+        label carrying ``prefix`` is removed so exactly one band stays; every
+        failure — unreadable label set, unsupported provider, API error — is
+        logged by the caller's wrapper and skipped because labels must never
+        break a review.
+        """
+        provider = self.git_provider
+        if not provider.is_supported("get_labels"):
+            return
+        current = provider.get_pr_labels(update=True)
+        if current is None:
+            # Same guard as set_review_labels: publish_labels replaces the
+            # whole set, so an unreadable snapshot must skip the publish.
+            get_logger().warning(
+                f"{log_tag}: existing labels unreadable; skipping publish")
+            return
+        kept = [name for name in current
+                if not str(name).lower().startswith(prefix)]
+        desired = kept + [label]
+        if sorted(desired) != sorted(current):
+            provider.publish_labels(desired)
+            get_logger().info(f"{log_tag}: published {label}")
+
+    def _pr_size_counts(self) -> tuple:
+        """``(changed_lines, num_files)`` for effort routing; None when unknown.
+
+        Reads the PR payload attributes first (additions+deletions,
+        changed_files — already fetched, no extra API call), then falls back
+        to the diff file list for the count. A fully unknown size returns
+        ``(None, None)`` so the preset picker cannot misclassify it.
+        """
+        lines = None
+        files = None
+        pr = getattr(self.git_provider, "pr", None)
+        try:
+            additions = getattr(pr, "additions", None)
+            deletions = getattr(pr, "deletions", None)
+            if additions is not None and deletions is not None:
+                lines = int(additions) + int(deletions)
+        except (TypeError, ValueError):
+            lines = None
+        try:
+            changed = getattr(pr, "changed_files", None)
+            if changed is not None:
+                files = int(changed)
+        except (TypeError, ValueError):
+            files = None
+        if files is None:
+            try:
+                count = len(self.git_provider.get_diff_files() or [])
+                files = count if count > 0 else None
+            except Exception:
+                files = None
+        if lines == 0 and files == 0:
+            return None, None
+        return lines, files
+
+    def _maybe_apply_review_effort_label(self) -> None:
+        """Sync the ``review-effort:*`` PR label to the PR-size effort band.
+
+        Gated by the repo config's ``reviewEffortLabels`` (default off).
+        The band comes from ``auto_effort_preset`` on the PR size — the same
+        deterministic routing ``autoEffort`` uses — so the label describes
+        the review depth actually applied. Unknown sizes fall back to
+        ``moderate``. Best-effort like the merge-risk sync.
+        """
+        try:
+            if getattr(self, "is_answer", False) or not get_settings().config.publish_output:
+                return
+            if self._repo_review_config().get("reviewEffortLabels") is not True:
+                return
+            lines, files = self._pr_size_counts()
+            preset = repo_review_config.auto_effort_preset(lines, files)
+            label = review_effort_label_for_preset(preset)
+            self._sync_pr_label(REVIEW_EFFORT_LABEL_PREFIX, label,
+                                "reviewEffortLabels")
+        except Exception as e:
+            get_logger().warning(
+                f"reviewEffortLabels label update failed: {type(e).__name__}: {e}")
+
+    def _maybe_append_pre_merge_checks(self, pr_review: str) -> str:
+        """Append the ``preMergeChecks`` warning block to the review summary.
+
+        Repo-config ``preMergeChecks`` names are matched (case-insensitive)
+        against the PR's check runs / commit statuses via
+        ``ci_feedback.match_pre_merge_checks``; any failing or unreported
+        check produces a bounded ``### ⚠️ Pre-merge checks`` block. All-pass,
+        unsupported providers and fetch failures return the input unchanged
+        (fail-open, debug-logged only). Only runs when the review will be
+        published and not in answer mode.
+        """
+        try:
+            if getattr(self, "is_answer", False) or not get_settings().config.publish_output:
+                return pr_review
+            names = self._repo_review_config().get("preMergeChecks")
+            if not isinstance(names, list) or not names:
+                return pr_review
+            fetch = getattr(self.git_provider, "get_pr_check_runs", None)
+            if not callable(fetch):
+                return pr_review
+            payload = fetch() or {}
+            results = ci_feedback.match_pre_merge_checks(
+                names,
+                payload.get("check_runs") if isinstance(payload, dict) else None,
+                payload.get("statuses") if isinstance(payload, dict) else None)
+            block = ci_feedback.format_pre_merge_block(results)
+            if not block:
+                return pr_review
+            return f"{pr_review}\n\n{block}" if pr_review else block
+        except Exception as e:
+            get_logger().debug(
+                f"preMergeChecks skipped: {type(e).__name__}: {e}")
+            return pr_review
 
     def _load_dismissed_key_issues(self) -> list[dict]:
         """Return inline key issues whose threads indicate an eligible dismissal, newest first.
@@ -2274,6 +2400,19 @@ class PRReviewer:
         if isinstance(flag, str):
             flag = flag.strip().lower() in ("1", "true", "on", "yes", "enabled")
         cfg.enabled = bool(cfg.enabled or flag)
+        if not cfg.enabled:
+            # Skip the repo-config lookup entirely when triage is off — it can
+            # cost a provider file-API call per review.
+            return cfg
+        # Repo-config ``tools`` toggles override the env/default tool
+        # selection for this repo (absent key -> None -> untouched).
+        try:
+            override = _static_triage.enabled_tools_override(
+                self._repo_review_config())
+        except Exception:
+            override = None
+        if override is not None:
+            cfg.tools = sorted(override)
         return cfg
 
     def _apply_static_triage(self, data: dict) -> None:

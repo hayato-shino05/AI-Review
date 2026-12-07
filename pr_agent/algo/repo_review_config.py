@@ -23,6 +23,9 @@ Repos may drop a plain-JSON config at the repository root (or under
       "showContextSources": true,
       "autoEffort": false,
       "mergeRiskLabels": false,
+      "reviewEffortLabels": false,
+      "preMergeChecks": ["<check-run name>"],
+      "tools": {"<tool>": true | false},
       "publishInProgressComment": false,
       "notifyOnReReview": true,
       "showPreviousReviews": false,
@@ -81,6 +84,15 @@ store proves a prior successful review. ``showPreviousReviews`` (default
 false) renders a compact previous-reviews footer from the run store.
 ``findingSections`` toggles the description/code/recommendation parts of
 rendered inline findings; absent keys default to true.
+
+``reviewEffortLabels`` (default false) publishes a single
+``review-effort: lite|moderate|comprehensive`` PR label derived from the
+same PR-size preset routing as ``autoEffort``. ``preMergeChecks`` (max 20
+check-run names) appends a bounded warning block to the review summary when
+a configured check is failing or absent — deterministic, no LLM cost.
+``tools`` maps static-triage tool names to booleans: ``false`` disables that
+tool for the repo, ``true`` keeps/enables it; an absent key leaves the
+env/default tool selection untouched.
 
 CodeRabbit-parity keys (``.shino-review.json`` or a root
 ``.coderabbit.yaml``/``.coderabbit.yml`` — the shino file always wins when
@@ -159,6 +171,13 @@ _PATH_INSTRUCTIONS_MAX_ENTRIES = 10
 _PATH_INSTRUCTIONS_MAX_CHARS = 2000
 # Total characters of path-instruction blocks injected into repo_context.
 PATH_INSTRUCTIONS_CONTEXT_MAX_CHARS = 8192
+# preMergeChecks bounds: at most this many check names survive sanitizing,
+# each truncated to this many characters.
+_PRE_MERGE_CHECKS_MAX = 20
+_PRE_MERGE_CHECK_NAME_MAX = 200
+# tools map bounds for the static-triage per-repo tool toggles.
+_TOOLS_MAX_ENTRIES = 50
+_TOOL_NAME_MAX = 100
 
 # Filenames already warned about for malformed YAML — warn once per file per
 # process instead of once per review.
@@ -416,10 +435,37 @@ def _sanitize(data: dict) -> dict:
     if isinstance(data.get("showContextSources"), bool):
         cfg["showContextSources"] = data["showContextSources"]
 
-    for key in ("autoEffort", "mergeRiskLabels", "publishInProgressComment",
-                "notifyOnReReview", "showPreviousReviews"):
+    for key in ("autoEffort", "mergeRiskLabels", "reviewEffortLabels",
+                "publishInProgressComment", "notifyOnReReview",
+                "showPreviousReviews"):
         if isinstance(data.get(key), bool):
             cfg[key] = data[key]
+
+    # preMergeChecks: check-run/commit-status names verified after the review;
+    # non-empty strings only, capped count and per-name length.
+    pre_merge = _str_list(data.get("preMergeChecks"))
+    if pre_merge:
+        cfg["preMergeChecks"] = [
+            name[:_PRE_MERGE_CHECK_NAME_MAX]
+            for name in pre_merge[:_PRE_MERGE_CHECKS_MAX]
+        ]
+
+    # tools: static-triage per-tool toggles {"ruff": false, ...}; only boolean
+    # values survive. An empty/absent map is dropped — it would mean "current
+    # behavior" anyway.
+    tools = data.get("tools")
+    if isinstance(tools, dict):
+        tools_out: dict[str, bool] = {}
+        for raw_name, enabled in tools.items():
+            if len(tools_out) >= _TOOLS_MAX_ENTRIES:
+                break
+            if not isinstance(raw_name, str) or not raw_name.strip():
+                continue
+            if not isinstance(enabled, bool):
+                continue
+            tools_out[" ".join(raw_name.split())[:_TOOL_NAME_MAX]] = enabled
+        if tools_out:
+            cfg["tools"] = tools_out
 
     # findingSections: per-section render toggles for inline findings. Only
     # boolean values survive; absent keys keep their default (rendered).

@@ -234,8 +234,9 @@ def _resolve_tool_exe(exe: str) -> Optional[str]:
 def _detect_tools(requested: Optional[Iterable[str]] = None) -> list[str]:
     """Return names of linters available on PATH.  ``requested`` narrows the
     set; unknown names are kept (they may be user-provided scripts that
-    emit the generic JSON format)."""
-    if requested:
+    emit the generic JSON format). ``None`` means auto-detect all; an empty
+    iterable means "no tools" (an explicit repo-config disable)."""
+    if requested is not None:
         candidates = list(requested)
     else:
         candidates = sorted(_TOOL_EXTENSIONS)
@@ -246,6 +247,44 @@ def _detect_tools(requested: Optional[Iterable[str]] = None) -> list[str]:
         if _resolve_tool_exe(exe):
             found.append(name)
     return found
+
+
+def _tool_base_name(name: str) -> str:
+    """First token of a tool request, lowercased (``"python -m ruff"`` -> ``ruff``)."""
+    return str(name or "").split()[0].lower() if str(name or "").split() else ""
+
+
+def enabled_tools_override(repo_cfg: Optional[Mapping[str, Any]]) -> Optional[set]:
+    """Per-repo ``tools`` toggles -> the set of tool names to request, or None.
+
+    ``.shino-review.json`` ``tools`` is a ``{name: bool}`` map consumed by
+    ``PRReviewer._static_triage_config``: ``false`` disables that tool for the
+    repo, ``true`` explicitly enables it (a no-op under auto-detection unless
+    it is a custom tool). The base set is every built-in tool — matching the
+    auto-detect default — minus disabled names, plus explicitly enabled custom
+    names. Returns ``None`` when the repo config has no usable ``tools`` key,
+    which leaves env/default selection untouched. An empty set is meaningful:
+    the repo disabled every tool.
+    """
+    tools = (repo_cfg or {}).get("tools")
+    if not isinstance(tools, Mapping) or not tools:
+        return None
+    disabled: set[str] = set()
+    enabled_names: list[str] = []
+    for raw, value in tools.items():
+        if not isinstance(raw, str) or not raw.strip():
+            continue
+        name = " ".join(raw.split())
+        if value is True:
+            enabled_names.append(name)
+        elif value is False:
+            disabled.add(_tool_base_name(name))
+    enabled = {name for name in _TOOL_EXTENSIONS
+               if _tool_base_name(name) not in disabled}
+    for name in enabled_names:
+        if _tool_base_name(name) not in disabled:
+            enabled.add(name)
+    return enabled
 
 
 def _argv_for(tool: str, target: Path) -> list[str]:
@@ -994,6 +1033,7 @@ __all__ = [
     "StaticTriageConfig",
     "triage_changed_files",
     "match_llm_finding",
+    "enabled_tools_override",
     "format_for_prompt",
     "format_context_block",
 ]
