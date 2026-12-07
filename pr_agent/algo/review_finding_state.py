@@ -452,8 +452,33 @@ def render_previous_findings(
     return json.dumps(entries, ensure_ascii=False, indent=2) if entries else ""
 
 
-def _render_resolved_section(state: Mapping[str, Any]) -> str:
+_RESOLVED_SECTION_MAX_ITEMS = 10
+
+
+def _render_resolved_section(
+    state: Mapping[str, Any],
+    max_items: int | None = _RESOLVED_SECTION_MAX_ITEMS,
+    extra_findings: Iterable[Mapping[str, Any]] = (),
+) -> str:
+    """Collapsed "Resolved findings" block for the review comment.
+
+    ``extra_findings`` are normalized finding dicts from outside the state
+    store (e.g. DISMISSED inline threads); ids already present are skipped.
+    The list is capped at ``max_items`` (None = no cap) with a "+N more" tail.
+    """
     resolved = [finding for finding in state.get("findings", []) if finding.get("state") == "RESOLVED"]
+    seen = {finding.get("finding_id") for finding in resolved}
+    for finding in extra_findings or []:
+        if not isinstance(finding, Mapping):
+            continue
+        if not finding.get("path") or not finding.get("body"):
+            continue
+        finding_id = finding.get("finding_id")
+        if finding_id and finding_id in seen:
+            continue
+        resolved.append(finding)
+        if finding_id:
+            seen.add(finding_id)
     if not resolved:
         return ""
     resolved.sort(
@@ -463,18 +488,23 @@ def _render_resolved_section(state: Mapping[str, Any]) -> str:
         ),
         reverse=True,
     )
+    shown = resolved if max_items is None else resolved[:max(0, int(max_items))]
     lines = [
         "<details>",
         "<summary>✅ Resolved findings</summary>",
         "",
     ]
-    for finding in resolved:
+    for finding in shown:
         location = finding["path"]
         if finding.get("line_start"):
             location += f":{finding['line_start']}"
             if finding.get("line_end") and finding["line_end"] != finding["line_start"]:
                 location += f"-{finding['line_end']}"
         lines.extend([f"### {location}", "", finding["body"], ""])
+    overflow = len(resolved) - len(shown)
+    if overflow > 0:
+        lines.append(f"_…and {overflow} more resolved finding{'s' if overflow != 1 else ''}._")
+        lines.append("")
     lines.extend(["</details>", ""])
     return "\n".join(lines).rstrip()
 
@@ -483,10 +513,15 @@ def append_review_state(
     review_body: str,
     state: Mapping[str, Any],
     max_chars: int | None = None,
+    include_resolved: bool = True,
+    extra_resolved: Iterable[Mapping[str, Any]] = (),
 ) -> str:
     """Append the resolved section and hidden marker within an optional limit.
 
     The optional limit is reserved for the complete hidden marker.
+    ``include_resolved=False`` suppresses only the visible resolved-findings
+    section (the state marker is still appended); ``extra_resolved`` merges
+    additional resolved/dismissed findings into that section.
     """
     raw_body = review_body or ""
     namespace_count = raw_body.count(_STATE_MARKER_NAMESPACE)
@@ -498,9 +533,13 @@ def append_review_state(
         body = raw_body.split(_STATE_MARKER_NAMESPACE, 1)[0].rstrip()
     else:
         body = raw_body.rstrip()
+    resolved_section = (
+        _render_resolved_section(state, extra_findings=extra_resolved)
+        if include_resolved else ""
+    )
     human_body = "\n\n".join(
         section
-        for section in (body, _render_resolved_section(state))
+        for section in (body, resolved_section)
         if section
     )
     marker = serialize_review_state(state)

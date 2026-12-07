@@ -13,9 +13,21 @@ Repos may drop a plain-JSON config at the repository root (or under
       "prFilters": {
         "labels": [], "excludeLabels": [],
         "authors": [], "excludeAuthors": [],
-        "branches": [], "excludeBranches": []
+        "branches": [], "excludeBranches": [],
+        "ignoreTitles": [], "allowOnlyFolders": [], "ignoreBotAuthors": []
       },
       "statusCheck": true,
+      "commentRouting": {"inlineMinSeverity": "P1", "maxInlineFindings": 10,
+                         "maxSummaryFindings": 10},
+      "showResolvedFindings": true,
+      "showContextSources": true,
+      "autoEffort": false,
+      "mergeRiskLabels": false,
+      "publishInProgressComment": false,
+      "notifyOnReReview": true,
+      "showPreviousReviews": false,
+      "findingSections": {"description": true, "code": true,
+                          "recommendation": true},
       "maxFiles": 100,
       "maxHunks": 400
     }
@@ -41,6 +53,34 @@ effect: the review prompt has no per-type sections and there is no existing
 severity/type filter knob in ``configuration.toml`` to map it onto, so
 silently dropping finding classes would be dishonest. ``statusCheck`` is
 likewise parsed but unused (reserved for status-check publishing).
+
+``commentRouting`` is the per-repo comment-placement policy (Qodo
+``comments_location_policy``/``inline_comments_severity_threshold``
+equivalent): its mere presence opts the repo into inline key-issue comments
+even when the global ``pr_reviewer.inline_key_issues`` is false.
+``inlineMinSeverity`` (P0-P3) keeps only findings at or above that severity
+for inline comments — the rest stay summary-only. ``maxInlineFindings``
+caps new inline comments per review (0/absent = no cap). ``maxSummaryFindings``
+caps the findings rendered in the summary comment (absent = 10, 0 = no cap).
+
+``showResolvedFindings`` (default true) gates the collapsed "Resolved
+findings" section; ``showContextSources`` (default true) gates the one-line
+context-feeds footer. Both only suppress rendering — the underlying data is
+still computed.
+
+``autoEffort`` (default false) enables PR-size effort routing for plain
+``/review`` commands: small diffs get the ``fast`` preset, large diffs the
+``deep`` preset (see :func:`auto_effort_preset`); an explicit
+``/review deep|fast`` always wins. ``mergeRiskLabels`` (default false)
+publishes a single ``merge-risk: low|medium|high`` PR label derived from the
+deterministic merge-readiness score. ``publishInProgressComment`` (default
+false) posts a temporary "reviewing…" comment for auto-triggered reviews
+(the manual-command progress comment already exists). ``notifyOnReReview``
+(default true) appends an "Updated for latest commit" line when the run
+store proves a prior successful review. ``showPreviousReviews`` (default
+false) renders a compact previous-reviews footer from the run store.
+``findingSections`` toggles the description/code/recommendation parts of
+rendered inline findings; absent keys default to true.
 """
 
 from __future__ import annotations
@@ -48,6 +88,7 @@ from __future__ import annotations
 import fnmatch
 import json
 import os
+import re
 import threading
 import time
 from pathlib import Path
@@ -74,7 +115,10 @@ _MAX_REVIEW_CAP = 500
 _PR_FILTER_LISTS = (
     "labels", "excludeLabels", "authors", "excludeAuthors",
     "branches", "excludeBranches",
+    "ignoreTitles", "allowOnlyFolders", "ignoreBotAuthors",
 )
+_COMMENT_ROUTING_SEVERITIES = frozenset({"P0", "P1", "P2", "P3"})
+_FINDING_SECTION_KEYS = ("description", "code", "recommendation")
 
 _cache: dict[str, dict[str, Any]] = {}
 _cache_lock = threading.Lock()
@@ -252,6 +296,33 @@ def _sanitize(data: dict) -> dict:
     if isinstance(data.get("statusCheck"), bool):
         cfg["statusCheck"] = data["statusCheck"]
 
+    # Presence of the key (even an empty object) is the per-repo opt-in for
+    # inline comments; consumers must check `isinstance(..., dict)`, not truth.
+    routing = data.get("commentRouting")
+    if isinstance(routing, dict):
+        cfg["commentRouting"] = _sanitize_comment_routing(routing)
+
+    if isinstance(data.get("showResolvedFindings"), bool):
+        cfg["showResolvedFindings"] = data["showResolvedFindings"]
+
+    if isinstance(data.get("showContextSources"), bool):
+        cfg["showContextSources"] = data["showContextSources"]
+
+    for key in ("autoEffort", "mergeRiskLabels", "publishInProgressComment",
+                "notifyOnReReview", "showPreviousReviews"):
+        if isinstance(data.get(key), bool):
+            cfg[key] = data[key]
+
+    # findingSections: per-section render toggles for inline findings. Only
+    # boolean values survive; absent keys keep their default (rendered).
+    sections = data.get("findingSections")
+    if isinstance(sections, dict):
+        cfg["findingSections"] = {
+            key: sections[key]
+            for key in _FINDING_SECTION_KEYS
+            if isinstance(sections.get(key), bool)
+        }
+
     # Per-repo review-size caps; ints >= 0, clamped to a sane ceiling. Absent
     # means "use the global [config] max_review_files/max_review_hunks".
     for key, out_key in (("maxFiles", "maxFiles"), ("maxHunks", "maxHunks")):
@@ -266,6 +337,35 @@ def _sanitize(data: dict) -> dict:
                 f"got {value!r}; ignored")
 
     return cfg
+
+
+def _nonneg_int(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int) and value >= 0:
+        return value
+    return None
+
+
+def _sanitize_comment_routing(routing: dict) -> dict:
+    """Keep only known commentRouting keys with sane types."""
+    out: dict[str, Any] = {}
+    severity = routing.get("inlineMinSeverity")
+    if isinstance(severity, str) and severity.strip().upper() in _COMMENT_ROUTING_SEVERITIES:
+        out["inlineMinSeverity"] = severity.strip().upper()
+    elif severity is not None:
+        get_logger().warning(
+            f"repo_review_config: commentRouting.inlineMinSeverity must be one of "
+            f"P0-P3, got {severity!r}; ignored")
+    for key in ("maxInlineFindings", "maxSummaryFindings"):
+        value = _nonneg_int(routing.get(key))
+        if value is not None:
+            out[key] = value
+        elif routing.get(key) is not None:
+            get_logger().warning(
+                f"repo_review_config: commentRouting.{key} must be a non-negative "
+                f"integer, got {routing.get(key)!r}; ignored")
+    return out
 
 
 def _cache_get(key: str) -> dict | None:
@@ -408,8 +508,10 @@ def should_review_pr(cfg: dict, pr_meta: dict) -> tuple[bool, str]:
 
     ``pr_meta`` keys (all optional): ``labels``, ``author``, ``head_branch``,
     ``base_branch``, ``draft``, ``event`` (an ``autoReview`` event name or a
-    raw webhook action, normalized via :func:`webhook_action_to_review_event`).
-    Returns ``(allowed, reason)``; ``reason`` is "" when allowed.
+    raw webhook action, normalized via :func:`webhook_action_to_review_event`),
+    ``title`` (PR title, for ``ignoreTitles``), ``changed_files`` (iterable of
+    paths or file-like dicts, for ``allowOnlyFolders`` — absent/empty fails
+    open). Returns ``(allowed, reason)``; ``reason`` is "" when allowed.
     """
     if not cfg:
         return True, ""
@@ -432,6 +534,25 @@ def should_review_pr(cfg: dict, pr_meta: dict) -> tuple[bool, str]:
             return False, "prFilters.excludeAuthors: author excluded"
     # No author in pr_meta: author filters cannot be evaluated, fail open.
 
+    # ignoreBotAuthors: case-insensitive substring match on the login, so
+    # "dependabot" covers "dependabot[bot]" and "renovate-bot".
+    bot_authors = {_norm(v) for v in filters.get("ignoreBotAuthors", []) if _norm(v)}
+    if author and bot_authors and any(b in author for b in bot_authors):
+        return False, "prFilters.ignoreBotAuthors: bot author excluded"
+
+    # ignoreTitles: case-insensitive regex search on the PR title. A pattern
+    # that does not compile is warned about and skipped (fail open).
+    title = str(pr_meta.get("title") or "")
+    if title:
+        for pattern in filters.get("ignoreTitles") or []:
+            try:
+                if re.search(str(pattern), title, re.IGNORECASE):
+                    return False, f"prFilters.ignoreTitles: title matches {pattern!r}"
+            except re.error:
+                get_logger().warning(
+                    f"repo_review_config: ignoreTitles pattern {pattern!r} is not a "
+                    "valid regex; ignored")
+
     head = _norm(pr_meta.get("head_branch"))
     base = _norm(pr_meta.get("base_branch"))
     # Branch filters are fnmatch globs so "release/*" works; labels and
@@ -446,6 +567,24 @@ def should_review_pr(cfg: dict, pr_meta: dict) -> tuple[bool, str]:
         return False, "prFilters.branches: neither head nor base branch matches"
     if _branch_match(exclude_branches, head) or _branch_match(exclude_branches, base):
         return False, "prFilters.excludeBranches: branch excluded"
+
+    # allowOnlyFolders: skip auto-review unless the diff touches an allowlisted
+    # folder (fnmatch globs, same semantics as ignorePatterns). Without a file
+    # list the filter cannot be evaluated — fail open.
+    allow_folders = filters.get("allowOnlyFolders") or []
+    if allow_folders:
+        changed_names = []
+        for item in _as_list(pr_meta.get("changed_files")):
+            if isinstance(item, str):
+                changed_names.append(item)
+            elif isinstance(item, dict):
+                for key in ("filename", "new_path", "old_path", "path"):
+                    if item.get(key):
+                        changed_names.append(str(item[key]))
+                        break
+        if changed_names and not any(
+                _match_any(name, allow_folders) for name in changed_names):
+            return False, "prFilters.allowOnlyFolders: no changed file under an allowed folder"
 
     if pr_meta.get("draft") and cfg.get("reviewDrafts") is False:
         return False, "reviewDrafts=false: draft PR"
@@ -521,3 +660,40 @@ def preset_to_args(preset: str) -> list[str]:
     if not overrides:
         return []
     return [f"--pr_reviewer.{key}={value}" for key, value in overrides.items()]
+
+
+# autoEffort (Qodo smart_router lite): PR-size thresholds for picking a
+# REVIEW_PRESETS entry on a plain ``/review``. Small = quick pass, large =
+# deeper pass; anything in between (or unmeasurable) keeps the defaults.
+_AUTO_EFFORT_SMALL_MAX_LINES = 200
+_AUTO_EFFORT_SMALL_MAX_FILES = 5
+_AUTO_EFFORT_LARGE_MIN_LINES = 800
+_AUTO_EFFORT_LARGE_MIN_FILES = 15
+
+
+def _effort_int(value: Any) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value
+
+
+def auto_effort_preset(changed_lines: Any, num_files: Any) -> str:
+    """Pick a ``REVIEW_PRESETS`` name from PR size for the ``autoEffort`` router.
+
+    ``changed_lines`` is additions+deletions, ``num_files`` the changed-file
+    count; either may be None when the provider cannot supply it. Small wins
+    over large only when both small conditions hold; large triggers on either
+    large condition. Returns ``"fast"``, ``"deep"`` or ``"standard"``
+    (standard = no override, current defaults apply).
+    """
+    lines = _effort_int(changed_lines)
+    files = _effort_int(num_files)
+    small = (lines is not None and lines < _AUTO_EFFORT_SMALL_MAX_LINES
+             and files is not None and files < _AUTO_EFFORT_SMALL_MAX_FILES)
+    large = (lines is not None and lines > _AUTO_EFFORT_LARGE_MIN_LINES
+             or files is not None and files > _AUTO_EFFORT_LARGE_MIN_FILES)
+    if small:
+        return "fast"
+    if large:
+        return "deep"
+    return "standard"

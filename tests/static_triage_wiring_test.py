@@ -6,15 +6,21 @@ The real-linter test needs `ruff` (and optionally `bandit`) on PATH; the
 mocked tests do not.
 """
 import os
+import shutil
 import sys
 import types
 from pathlib import Path
 
+import pytest
+
 REPO = str(Path(__file__).resolve().parent.parent)
 sys.path.insert(0, REPO)
 # venv bin holds ruff/bandit installed for this proof; PATH is what
-# static_triage._detect_tools searches.
-os.environ["PATH"] = "/opt/devbox/opt/AI-Review/venv/bin:" + os.environ.get("PATH", "")
+# static_triage._detect_tools searches. Resolve repo-relative so the
+# path survives checkout location changes.
+_VENV_BIN = os.path.join(REPO, "venv", "bin")
+if os.path.isdir(_VENV_BIN):
+    os.environ["PATH"] = _VENV_BIN + os.pathsep + os.environ.get("PATH", "")
 
 
 from pr_agent.algo import static_triage  # noqa: E402
@@ -67,6 +73,8 @@ def test_disabled_by_default(monkeypatch):
     assert "static_triage_corroboration" not in data["review"]["key_issues_to_review"][0]
 
 
+@pytest.mark.skipif(shutil.which("ruff") is None,
+                    reason="ruff not on PATH")
 def test_enabled_real_linter_match(monkeypatch):
     _enable(monkeypatch)
     issues = [dict(MATCHING_ISSUE), dict(OTHER_FILE_ISSUE)]

@@ -2522,6 +2522,63 @@ class GithubProvider(GitProvider):
                 return None
         return label_names
 
+    def get_pr_check_runs(self) -> dict:
+        """Fetch check runs and commit statuses for the PR head via REST.
+
+        Returns ``{"check_runs": [...], "statuses": [...]}`` raw payloads.
+        Check-run fetch errors propagate so the caller can fail open; a
+        missing/failed statuses response yields an empty list instead, since
+        check runs are the primary signal.
+        """
+        sha = self.get_pr_head_sha()
+        if not sha:
+            return {"check_runs": [], "statuses": []}
+        base = f"{self.base_url}/repos/{self.repo}/commits/{sha}"
+        check_runs: list = []
+        url = f"{base}/check-runs"
+        parameters = {"per_page": 100}
+        # Cap pagination so a pathological run count cannot stall the command.
+        for _ in range(3):
+            if not url:
+                break
+            headers, data = self.pr._requester.requestJsonAndCheck(
+                "GET", url, parameters=parameters)
+            if isinstance(data, dict):
+                check_runs.extend(data.get("check_runs") or [])
+            url = _next_page_url(headers)
+            parameters = None  # next-page URL carries its own query
+        statuses: list = []
+        try:
+            _, data = self.pr._requester.requestJsonAndCheck(
+                "GET", f"{base}/status")
+            if isinstance(data, dict):
+                statuses = data.get("statuses") or []
+        except (GithubException, RequestException) as e:
+            get_logger().warning(f"Failed to fetch commit statuses: {e}")
+        return {"check_runs": check_runs, "statuses": statuses}
+
+    def get_pr_file_names(self, max_pages: int = 5) -> list[str]:
+        """Return changed file paths for the PR via REST ``pulls/{n}/files``.
+
+        Bounded pagination (``max_pages`` × 100) — used by repo-config filters
+        like ``allowOnlyFolders``; a truncated list can only fail open.
+        """
+        names: list[str] = []
+        url = f"{self.base_url}/repos/{self.repo}/pulls/{self.pr_num}/files"
+        parameters = {"per_page": 100}
+        for _ in range(max_pages):
+            if not url:
+                break
+            headers, data = self.pr._requester.requestJsonAndCheck(
+                "GET", url, parameters=parameters)
+            if isinstance(data, list):
+                for item in data:
+                    if isinstance(item, dict) and item.get("filename"):
+                        names.append(str(item["filename"]))
+            url = _next_page_url(headers)
+            parameters = None
+        return names
+
     def get_commit_messages(self) -> str:
         """
         Retrieves the commit messages of a pull request.
