@@ -1058,8 +1058,8 @@ async def handle_comments_on_pr(body: dict[str, Any],
             if _handle_state_command(body, api_url, comment_body, provider) is not None:
                 return True
             # /review full (and /full) forces a full-diff review for this run —
-            # the keyword is stripped before argv parsing and delta scoping is
-            # disabled for this request only.
+            # the keyword is stripped before argv parsing (manual comments
+            # never delta-scope anyway; see below).
             comment_body, full_review = _expand_full_review_command(comment_body)
             # /review deep|fast presets become --pr_reviewer.* args; repo
             # strictness/statusCheck apply per-run. Manual commands always run
@@ -1076,18 +1076,13 @@ async def handle_comments_on_pr(body: dict[str, Any],
             override_previous = (_apply_repo_review_overrides(
                 _repo_review_overrides(repo_cfg))
                 if is_review_cmd else {})
-            # /review full: disable the delta-review path for this request
-            # only; restored in `finally` alongside the repo overrides.
-            delta_flag_previous = None
-            if full_review:
-                try:
-                    delta_flag_previous = get_settings().get(
-                        "github_app.delta_review_enabled", False)
-                    get_settings().set("github_app.delta_review_enabled", False)
-                except Exception as e:
-                    get_logger().warning(
-                        f"Failed to disable delta review for /review full: {e}")
-                    delta_flag_previous = None
+            # /review full: the keyword is stripped above; no delta bypass is
+            # needed here. Delta scoping is request-scoped (pr_processing's
+            # ContextVar) and is only ever installed for push-triggered auto
+            # commands — a manual comment already reviews the full diff.
+            # Toggling the shared github_app.delta_review_enabled setting for
+            # this request would race with concurrent /review full commands
+            # and auto reviews and could leave the flag stuck off.
             async with _review_execution_slot(api_url):
                 try:
                     succeeded = await agent.handle_request(
@@ -1097,13 +1092,6 @@ async def handle_comments_on_pr(body: dict[str, Any],
                         propagate_tool_errors=True)
                 finally:
                     _restore_repo_review_overrides(override_previous)
-                    if delta_flag_previous is not None:
-                        try:
-                            get_settings().set(
-                                "github_app.delta_review_enabled", delta_flag_previous)
-                        except Exception as e:
-                            get_logger().warning(
-                                f"Failed to restore delta_review_enabled: {e}")
             # Optional, and disabled by default: tell the author how the command ended without
             # adding another comment to the thread.
             if succeeded is RequestOutcome.SKIPPED:

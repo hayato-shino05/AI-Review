@@ -877,6 +877,14 @@ def strictness_to_overrides(cfg: dict) -> dict:
             return {"num_max_findings": 5, "finding_confidence_threshold": 0.45}
         if level == 3:
             return {"num_max_findings": 2, "finding_confidence_threshold": 0.75}
+        # 2 is the documented "defaults" level; anything else is likely a
+        # typo and would otherwise silently no-op (_sanitize already warns
+        # and drops these on the loaded-config path — this covers direct
+        # callers that bypass sanitization).
+        if not (isinstance(level, int) and not isinstance(level, bool) and level == 2):
+            get_logger().warning(
+                f"repo_review_config: strictness must be 1, 2 or 3, "
+                f"got {level!r}; defaults apply")
         return {}
     profile = str(cfg.get("profile") or "").strip().lower()
     if profile == "quiet":

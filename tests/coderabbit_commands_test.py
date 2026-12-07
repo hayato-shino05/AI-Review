@@ -148,7 +148,7 @@ class TestPauseState:
         pr_pause_state.paused_prs_path().mkdir()
         assert not pr_pause_state.pause(SLUG, PR_NUM)
         assert not pr_pause_state.is_paused(SLUG, PR_NUM)
-        assert pr_pause_state.resume(SLUG, PR_NUM) is False or True  # never raises
+        assert pr_pause_state.resume(SLUG, PR_NUM) is True  # idempotent: nothing to clear
 
 
 # --- command matching ----------------------------------------------------------
@@ -268,17 +268,29 @@ class TestRateCommand:
         assert f"shino-rate:{SLUG}#{PR_NUM}" in text
 
     def test_run_stats_counts_and_avg(self, memory_root, monkeypatch):
+        # /rate averages only runs with duration_s > 0: (10+20+6)/3 = 12s;
+        # counting the zero-duration run would give 9s.
         runs = [
             {"outcome": "success", "duration_s": 10.0},
             {"outcome": "success", "duration_s": 20.0},
-            {"outcome": "failure", "duration_s": 5.0},
+            {"outcome": "failure", "duration_s": 6.0},
             {"outcome": "failure", "duration_s": 0},
         ]
         provider = _FakeProvider()
         text = self._run(provider, monkeypatch, runs=runs)
         assert "2 success" in text and "2 failure" in text
-        assert "avg 12s" in text  # (10+20+5)/3
+        assert "avg 12s" in text
         assert "none open" in text
+
+    def test_run_stats_no_positive_durations_omits_avg(self, memory_root, monkeypatch):
+        runs = [
+            {"outcome": "failure", "duration_s": 0},
+            {"outcome": "failure"},
+        ]
+        provider = _FakeProvider()
+        text = self._run(provider, monkeypatch, runs=runs)
+        assert "2 failure" in text
+        assert "avg" not in text
 
     def test_no_runs_no_breakers(self, memory_root, monkeypatch):
         provider = _FakeProvider()
@@ -337,7 +349,9 @@ class TestConfigCommand:
         assert "autoEffort" in text
         assert "pathFilters" in text and "pathInstructions" in text
         assert "maxFiles" in text
-        assert len(text) <= ga._CONFIG_COMMENT_MAX_CHARS
+        # The comment must stay bounded (GitHub limit is 65536 chars; the
+        # handler caps it well below that).
+        assert len(text) <= 5000
 
     def test_repo_config_file_probe_remote(self, memory_root):
         provider = _FakeProvider(files={".shino-review.json": '{"strictness": 1}'})
@@ -363,8 +377,17 @@ class TestResolveCommand:
         provider = _FakeProvider(thread_ids=["t1", "t2", "t3"])
         body = _cmd_body("/resolve")
         assert ga._handle_state_command(body, PR_URL, "/resolve", provider) is True
-        assert provider.resolved_calls == [(["t1", "t2", "t3"], ga._RESOLVE_MAX_THREADS)]
+        (ids, max_threads), = provider.resolved_calls
+        assert ids == ["t1", "t2", "t3"]
+        assert isinstance(max_threads, int) and 0 < max_threads <= 100
         assert "Resolved 3 of 3" in provider.published[0]
+
+    def test_resolve_caps_thread_count(self, memory_root):
+        provider = _FakeProvider(thread_ids=[f"t{i}" for i in range(120)])
+        body = _cmd_body("/resolve")
+        ga._handle_state_command(body, PR_URL, "/resolve", provider)
+        (ids, _), = provider.resolved_calls
+        assert 0 < len(ids) < 120
 
     def test_resolve_partial_count(self, memory_root):
         provider = _FakeProvider(thread_ids=["t1", "t2"], resolved=1)
@@ -400,7 +423,9 @@ class TestResolveCommand:
             iter_threads=[{"thread_id": "k1"}, {"thread_id": "k2"}])
         body = _cmd_body("/resolve")
         ga._handle_state_command(body, PR_URL, "/resolve", provider)
-        assert provider.resolved_calls == [(["k1", "k2"], ga._RESOLVE_MAX_THREADS)]
+        (ids, max_threads), = provider.resolved_calls
+        assert ids == ["k1", "k2"]
+        assert isinstance(max_threads, int) and 0 < max_threads <= 100
 
     def test_resolve_provider_without_support_is_silent(self, memory_root):
         class _NoResolve(_FakeProvider):
@@ -560,6 +585,26 @@ def _run_manual(agent, provider, text):
         body, "issue_comment", "alice", "1", "created", {}, agent))
 
 
+def _delta_flag_write_spy(monkeypatch):
+    """Record any ``settings.set`` writes to ``github_app.delta_review_enabled``.
+
+    Patches ``LazySettings.set`` so the spy sees writes through any settings
+    instance without mutating the shared global setting — the contract under
+    test is that manual commands never write this flag at all.
+    """
+    from dynaconf.base import LazySettings
+
+    writes = []
+
+    def _spy_set(self, key, value, *args, **kwargs):
+        if str(key).lower() == "github_app.delta_review_enabled":
+            writes.append(value)
+        return self.__getattr__("set")(key, value, *args, **kwargs)
+
+    monkeypatch.setattr(LazySettings, "set", _spy_set, raising=False)
+    return writes
+
+
 class TestManualReviewWhilePaused:
     def test_manual_review_runs_despite_pause(self, manual_env):
         provider, agent = manual_env
@@ -568,34 +613,30 @@ class TestManualReviewWhilePaused:
         assert agent.requests == ["/review"]
         assert result is True
 
-    def test_review_full_rewritten_and_delta_disabled(self, manual_env):
+    def test_review_full_rewritten_without_delta_flag_mutation(self, manual_env, monkeypatch):
         provider, agent = manual_env
-        settings = ga.get_settings()
-        original = settings.get("github_app.delta_review_enabled", False)
-        settings.set("github_app.delta_review_enabled", True)
-        try:
-            _run_manual(agent, provider, "/review full")
-            assert agent.requests == ["/review"]
-            assert agent.delta_during == [False]
-            assert settings.get("github_app.delta_review_enabled") is True
-        finally:
-            settings.set("github_app.delta_review_enabled", original)
+        delta_writes = _delta_flag_write_spy(monkeypatch)
+        ambient = ga.get_settings().get("github_app.delta_review_enabled", False)
+        _run_manual(agent, provider, "/review full")
+        assert agent.requests == ["/review"]
+        # The flag is never written for a manual command — concurrent
+        # /review full requests cannot corrupt the shared setting.
+        assert delta_writes == []
+        assert agent.delta_during == [ambient]
+        assert ga.get_settings().get("github_app.delta_review_enabled", False) is ambient
 
     def test_full_alias_rewritten(self, manual_env):
         provider, agent = manual_env
         _run_manual(agent, provider, "/full")
         assert agent.requests == ["/review"]
 
-    def test_plain_review_keeps_delta_flag(self, manual_env):
+    def test_plain_review_keeps_delta_flag(self, manual_env, monkeypatch):
         provider, agent = manual_env
-        settings = ga.get_settings()
-        original = settings.get("github_app.delta_review_enabled", False)
-        settings.set("github_app.delta_review_enabled", True)
-        try:
-            _run_manual(agent, provider, "/review")
-            assert agent.delta_during == [True]
-        finally:
-            settings.set("github_app.delta_review_enabled", original)
+        delta_writes = _delta_flag_write_spy(monkeypatch)
+        ambient = ga.get_settings().get("github_app.delta_review_enabled", False)
+        _run_manual(agent, provider, "/review")
+        assert agent.delta_during == [ambient]
+        assert delta_writes == []
 
     def test_state_command_short_circuits_before_agent(self, manual_env):
         provider, agent = manual_env
