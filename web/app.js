@@ -120,7 +120,7 @@ const I18N = {
     "tip.run_error": "Error detail when the run failed",
     "tip.retrigger": "Queue a fresh /review for this PR — coalesces if one is running",
     "th.outcome": "Outcome", "th.trigger": "Trigger", "th.model": "Model", "th.error": "Error",
-    "th.sev": "P1/P2/P3",
+    "th.sev": "P1/P2/P3", "th.score": "Score",
     "rv.fnd.none": "No findings recorded for this run.",
     "rv.findings.title": "Findings", "rv.findings.note": "from the latest completed run",
     "rv.findings.latest": "latest run", "rv.findings.pending": "Findings appear here when the review completes.",
@@ -395,7 +395,7 @@ const I18N = {
     "tip.run_error": "Chi tiết lỗi khi lần chạy thất bại",
     "tip.retrigger": "Xếp một /review mới cho PR này — gộp nếu đang chạy",
     "th.outcome": "Kết quả", "th.trigger": "Trigger", "th.model": "Model", "th.error": "Lỗi",
-    "th.sev": "P1/P2/P3",
+    "th.sev": "P1/P2/P3", "th.score": "Điểm",
     "rv.fnd.none": "Lần chạy này chưa ghi nhận finding nào.",
     "rv.findings.title": "Findings", "rv.findings.note": "từ lần chạy hoàn tất gần nhất",
     "rv.findings.latest": "lần chạy gần nhất", "rv.findings.pending": "Findings sẽ xuất hiện ở đây khi review hoàn tất.",
@@ -737,11 +737,18 @@ async function loadOverviewData() {
       const el = document.getElementById(id);
       if (el && !el.dataset.loaded) el.innerHTML = errBox(t("err.api"));
     });
+    const ost = $("#ov-stats");
+    if (ost && !ost.dataset.loaded) {
+      ost.className = "";
+      ost.innerHTML = errBox(t("err.api"));
+      ost.dataset.loaded = "1";
+    }
   }
 }
 
 function renderStats(ov, q, c, a) {
   const el = $("#ov-stats"); if (!el) return;
+  el.dataset.loaded = "1";
   const active = q.items.filter(i => i.active).length;
   const pending = q.items.filter(i => i.pending_rerun).length;
   const open = c.models.filter(m => m.open).length;
@@ -892,12 +899,17 @@ function runStatus(run) {
 }
 const stLabel = (st) => st === "reviewing" ? t("st.reviewing")
   : st === "done" ? t("st.done")
-  : st === "failed" ? t("st.failed") : (st || "—");
+  : st === "failed" ? t("st.failed")
+  : st === "merged" ? t("rv.state.merged")
+  : st === "closed" ? t("rv.state.closed")
+  : (st || "—");
 const stClass = (st) => st === "reviewing" ? "st-run" : st === "done" ? "st-run"
   : st === "failed" ? "st-err" : "st-idle";
 
 function runFindings(run) {
   if (!run) return null;
+  // PR-closure records carry zeroed counts — show "—" instead of 0/0/0.
+  if (run.command === "__close__") return null;
   if (run.p1_count != null || run.p2_count != null || run.p3_count != null)
     return { p1: run.p1_count ?? 0, p2: run.p2_count ?? 0, p3: run.p3_count ?? 0 };
   if (run.findings_count != null) return { total: run.findings_count };
@@ -994,7 +1006,9 @@ function renderInbox(rows) {
   const el = $("#rv-inbox"); if (!el) return;
   el.dataset.loaded = "1";
   const note = $("#rv-inbox-note");
-  if (note) note.textContent = t("rv.inbox.note");
+  if (note) note.textContent = rows.length > 100
+    ? `${t("rv.inbox.note")} — ${t("stats.fnd_showing", { shown: 100, total: rows.length })}`
+    : t("rv.inbox.note");
   const filtered = rvFilterOpts().outcome !== "all" || !!rvFilterOpts().repo || !!($("#rv-filter") || {}).value;
   if (!rows.length) { el.innerHTML = empty(filtered ? t("empty.inbox_filter") : t("empty.inbox"),
     `<a class="e-action" href="#/logs">${esc(t("empty.open_stream"))}</a>`); _rvInbox = []; return; }
@@ -1244,7 +1258,7 @@ function findingsDetailRow(r) {
   const body = items.length
     ? `<ul class="findings-list">${items.map(f => findingItem(r, f)).join("")}</ul>`
     : `<div class="faint" style="padding:6px 0">${esc(t("rv.fnd.none"))}</div>`;
-  return `<tr class="fnd-row"><td colspan="7"><details class="fnd" data-key="${esc(key)}">
+  return `<tr class="fnd-row"><td colspan="8"><details class="fnd" data-key="${esc(key)}">
     <summary><span class="fnd-sum">${t("th.findings")}</span> <span class="faint mono">${items.length}</span></summary>
     <div class="fnd-body">${body}</div></details></td></tr>`;
 }
@@ -1253,9 +1267,14 @@ function renderRunRow(r) {
   const st = runStatus(r);
   const f = runFindings(r);
   const ts = runTs(r);
+  const sc = typeof r.score === "number" ? r.score : parseFloat(r.score);
+  const scoreHtml = Number.isFinite(sc)
+    ? `<span class="score ${sc >= 4 ? "ok" : sc >= 3 ? "mid" : "bad"}" title="${esc(t("tip.score"))}">${sc.toFixed(1)}</span>`
+    : '<span class="faint">—</span>';
   return `<tr>
     <td class="nowrap faint mono" style="font-size:11px">${ts ? esc(fmtClock(ts)) : "—"}</td>
     <td><span class="st ${stClass(st)}" title="${esc(t("tip.run_outcome"))}">${esc(stLabel(st))}</span></td>
+    <td>${scoreHtml}</td>
     <td>${findingsCell(f, null)}</td>
     <td class="dim nowrap" title="${esc(t("th.duration"))}">${fmtDur(r.duration_s)}</td>
     <td class="mono dim" title="${esc(t("tip.run_model"))}">${esc(r.model || "—")}</td>
@@ -1311,7 +1330,7 @@ async function renderReviewDetail(repo, pr) {
 
 /* ---------- PR detail: header / findings / diff ---------- */
 
-function renderPrHead(prd, repo, pr, score) {
+function renderPrHead(prd, repo, pr, score, authorFb) {
   const el = $("#rvd-head");
   if (!el) return;
   const meta = prd && prd.meta && typeof prd.meta === "object" ? prd.meta : null;
@@ -1319,9 +1338,12 @@ function renderPrHead(prd, repo, pr, score) {
   const scoreChip = score == null ? "" :
     `<span class="sev score ${score >= 4 ? "ok" : score >= 3 ? "mid" : "bad"}" title="${esc(t("tip.score"))}">${esc(t("rv.score", { score: score.toFixed(1) }))}</span>`;
   if (!meta) {
+    const segs = [`<span class="faint">${esc(t("rv.pr.meta_err"))}</span>`];
+    if (authorFb)
+      segs.push(`<span title="${esc(t("rv.pr.author"))}">${esc(t("rv.pr.author"))}: <b>${esc(authorFb)}</b></span>`);
     el.innerHTML = `<div class="panel"><div class="pr-head">
       <div class="pr-title mono">${esc(repo)} <span class="faint">#${esc(pr)}</span>${scoreChip}</div>
-      <div class="pr-meta"><span class="faint">${esc(t("rv.pr.meta_err"))}</span></div>
+      <div class="pr-meta">${segs.join("")}</div>
       <div style="margin-top:10px">${ghBtn}</div>
     </div></div>`;
     return;
@@ -1331,7 +1353,7 @@ function renderPrHead(prd, repo, pr, score) {
   const stCls = state === "open" ? "st-run" : state === "merged" ? "st-info"
     : state === "closed" ? "st-err" : "st-idle";
   const seg = [];
-  const user = meta.user && typeof meta.user === "object" ? (meta.user.login || meta.user.name || "") : meta.user;
+  const user = (meta.user && typeof meta.user === "object" ? (meta.user.login || meta.user.name || "") : meta.user) || authorFb || "";
   if (user) seg.push(`<span title="${esc(t("rv.pr.author"))}">${esc(t("rv.pr.author"))}: <b>${esc(user)}</b></span>`);
   if (meta.additions != null)
     seg.push(`<span title="${esc(t("rv.stat.additions"))}"><span class="pr-add">+${fmtNum(meta.additions)}</span></span>`);
@@ -1601,6 +1623,7 @@ async function loadReviewDetail(repo, pr) {
   ]);
   const evEl = $("#rvd-events"), runEl = $("#rvd-runs");
   if (!evEl || !runEl) return;
+  if (a === null && runs === null) setConn("err"); else setConn("ok");
   const sorted = Array.isArray(runs) ? runs.slice().sort((x, y) => runTs(y) - runTs(x)) : [];
   const numOrNull = (v) => {
     const n = typeof v === "number" ? v : parseFloat(v);
@@ -1608,7 +1631,8 @@ async function loadReviewDetail(repo, pr) {
   };
   const score = numOrNull(prd && prd.score) ??
     sorted.map(r => numOrNull(r && r.score)).find(v => v != null) ?? null;
-  renderPrHead(prd, repo, pr, score);
+  const authorFb = sorted.map(r => r && r.author).find(a => typeof a === "string" && a) || "";
+  renderPrHead(prd, repo, pr, score, authorFb);
   renderPrTriage(sorted);
   renderPrFindings(prd, sorted, repo, pr);
   renderPrFiles(prd, repo, pr);
@@ -1622,7 +1646,7 @@ async function loadReviewDetail(repo, pr) {
   } else {
     if (runNote) runNote.textContent = t("ev.ledger.note", { n: sorted.length });
     runEl.innerHTML = sorted.length ? `<table class="tbl"><thead><tr>
-        <th>${t("th.when")}</th><th>${t("th.outcome")}</th><th title="${esc(t("tip.run_findings"))}">${t("th.sev")}</th>
+        <th>${t("th.when")}</th><th>${t("th.outcome")}</th><th title="${esc(t("tip.score"))}">${t("th.score")}</th><th title="${esc(t("tip.run_findings"))}">${t("th.sev")}</th>
         <th>${t("th.duration")}</th><th>${t("th.model")}</th><th>${t("th.trigger")}</th><th>${t("th.error")}</th>
       </tr></thead><tbody>${sorted.map(renderRunRow).join("")}</tbody></table>`
       : empty(t("empty.runs"), `<div class="e-hint">${esc(t("empty.runs.hint"))}</div>`);
@@ -1698,7 +1722,10 @@ async function renderEval() {
     renderEvalData(d);
   } catch (e) {
     setConn("err");
-    $("#ev-runs").innerHTML = errBox(t("err.eval"));
+    ["#ev-recall", "#ev-judge", "#ev-runs", "#ev-cases", "#ev-specs"].forEach(s => {
+      const el = $(s);
+      if (el) el.innerHTML = errBox(t("err.eval"));
+    });
   }
 }
 
@@ -1801,7 +1828,7 @@ function renderAnalytics(d) {
         sr == null ? "" : `<span style="display:inline-block;width:72px;height:4px;background:var(--bg-sunken);border-radius:2px;vertical-align:middle;margin-right:6px"><span style="display:block;height:100%;width:${Math.round(Math.min(1, Math.max(0, sr)) * 100)}%;background:${sr >= 0.8 ? "var(--ok)" : "var(--accent)"}"></span></span>`)}
       ${stat(t("an.avg_dur"), fmtDur(d.avg_duration_s))}
     </div>
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:0 24px">
+    <div class="an-grid">
       <div style="padding:10px 0;border-bottom:1px solid var(--line)">
         <div class="faint" style="font-size:12px;margin-bottom:6px">${t("an.findings")}</div>
         <div style="display:flex;gap:18px;align-items:center">${sevDonut}${sevLegend}</div>
@@ -2237,20 +2264,43 @@ function renderEvalData(d) {
 }
 
 /* ---------- Benchmark ---------- */
+function benchResearchPanel(b) {
+  const files = (b && b.files) || [];
+  return panel(t("bm.research"), t("bm.research.note"),
+    files.length ? `<table class="tbl"><thead><tr><th>${t("th.file")}</th><th>${t("th.title")}</th><th>${t("th.size")}</th></tr></thead><tbody>${files.map(f => `<tr>
+      <td class="mono nowrap" style="font-size:11.5px">${esc(f.file)}</td>
+      <td class="dim">${esc(f.title || "—")}</td>
+      <td class="num dim nowrap">${fmtBytes(f.size)}</td>
+    </tr>`).join("")}</tbody></table>` : empty(t("empty.bench_files")));
+}
+
 async function renderBenchmark() {
   view.innerHTML = head(t("page.benchmark"), t("page.benchmark.note")) +
     `<div class="panel"><div class="stats" id="bm-stats">${skel(5)}</div></div>` +
     `<div id="bm-compare">${skel(5)}</div>` +
     `<div id="bm-research">${skel(3)}</div>`;
-  try {
-    const [d, b] = await Promise.all([api("/eval"), api("/benchmarks")]);
-    setConn("ok");
-    renderBenchmarkData(d, b);
-  } catch (e) {
+  const [d, b] = await Promise.all([
+    api("/eval").catch(() => null),
+    api("/benchmarks").catch(() => null),
+  ]);
+  if (d === null && b === null) {
     setConn("err");
-    $("#bm-compare").innerHTML = errBox(t("err.benchmark"));
+    $("#bm-stats").className = "";
+    $("#bm-stats").innerHTML = errBox(t("err.benchmark"));
+    $("#bm-compare").innerHTML = "";
     $("#bm-research").innerHTML = "";
+    return;
   }
+  setConn("ok");
+  if (d === null) {
+    // /eval down but research notes still render — don't fake an empty ledger.
+    $("#bm-stats").className = "";
+    $("#bm-stats").innerHTML = errBox(t("err.benchmark"));
+    $("#bm-compare").innerHTML = "";
+    $("#bm-research").innerHTML = benchResearchPanel(b);
+    return;
+  }
+  renderBenchmarkData(d, b);
 }
 
 function renderBenchmarkData(d, b) {
@@ -2310,13 +2360,7 @@ function renderBenchmarkData(d, b) {
     }).join("")}</tbody></table>` : empty(t("empty.benchmark"),
       `<div class="e-hint">${esc(t("empty.benchmark.hint"))}</div>`));
 
-  const files = (b && b.files) || [];
-  $("#bm-research").innerHTML = panel(t("bm.research"), t("bm.research.note"),
-    files.length ? `<table class="tbl"><thead><tr><th>${t("th.file")}</th><th>${t("th.title")}</th><th>${t("th.size")}</th></tr></thead><tbody>${files.map(f => `<tr>
-      <td class="mono nowrap" style="font-size:11.5px">${esc(f.file)}</td>
-      <td class="dim">${esc(f.title || "—")}</td>
-      <td class="num dim nowrap">${fmtBytes(f.size)}</td>
-    </tr>`).join("")}</tbody></table>` : empty(t("empty.bench_files")));
+  $("#bm-research").innerHTML = benchResearchPanel(b);
 }
 
 /* ---------- Settings ---------- */
@@ -2396,7 +2440,20 @@ function startSettingEdit(btn) {
   try { raw = JSON.parse(btn.dataset.value || "null"); } catch (e) { raw = null; }
   dd.innerHTML = settingEditorHtml(btn.dataset.key, btn.dataset.type || "unknown", raw);
   const input = dd.querySelector(".set-input");
-  if (input) { input.focus(); input.select && input.select(); }
+  if (input) {
+    input.focus(); input.select && input.select();
+    input.onkeydown = (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        const box = dd.querySelector(".set-editbox");
+        if (box) saveSetting(box);
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        const cancel = dd.querySelector(".set-cancel");
+        if (cancel) cancel.click();
+      }
+    };
+  }
 }
 
 function readSettingEditor(box) {
@@ -2676,9 +2733,17 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   if (rvInboxActive() && (e.key === "j" || e.key === "k" || e.key === "Enter")) {
-    e.preventDefault();
-    if (e.key === "Enter") { if (_rvFocus >= 0) rvOpenFocused(); }
-    else rvMoveFocus(e.key === "j" ? 1 : -1);
+    if (e.key === "Enter") {
+      // Don't steal Enter from a focused control (retrigger button, link…).
+      const ae = document.activeElement;
+      const interactive = ae && /^(BUTTON|A|SUMMARY|SELECT|TEXTAREA)$/.test(ae.tagName);
+      if (interactive || (ae && ae.isContentEditable)) return;
+      e.preventDefault();
+      if (_rvFocus >= 0) rvOpenFocused();
+    } else {
+      e.preventDefault();
+      rvMoveFocus(e.key === "j" ? 1 : -1);
+    }
     return;
   }
   if (SECTION_KEYS[e.key]) { e.preventDefault(); goSection(SECTION_KEYS[e.key]); return; }

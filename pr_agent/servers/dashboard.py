@@ -887,6 +887,7 @@ def _fetch_pr_detail(repo: str, pr_number: int):
         "html_url": getattr(pull, "html_url", None),
         "base_ref": getattr(base, "ref", None),
         "head_ref": getattr(head, "ref", None),
+        "head_sha": getattr(head, "sha", None),
     }
     # PaginatedList slicing fetches only the pages needed for the cap.
     files = _cap_file_patches(pull.get_files()[:_PR_DETAIL_FILES_MAX])

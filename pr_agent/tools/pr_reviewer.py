@@ -54,6 +54,7 @@ from pr_agent.algo.pr_processing import (
 from pr_agent.algo.prompt_fragments import render_diff_hunk_format
 from pr_agent.algo.repo_context import build_repo_context
 from pr_agent.algo import repo_review_config
+from pr_agent.algo import review_run_store
 from pr_agent.algo.repo_knowledge import collect_repo_knowledge
 from pr_agent.algo.review_fingerprint import (
     compute_review_fingerprint,
@@ -200,6 +201,10 @@ def _fix_commit_suggestions_enabled(git_provider) -> bool:
 
 
 REVIEW_PROGRESS_COMMENT = "Preparing review..."
+# publishInProgressComment (Qodo publish_in_progress_comment): the temporary
+# comment auto-triggered reviews post when the repo opts in; removed in run()'s
+# finally like the manual-command progress comment above.
+IN_PROGRESS_REVIEW_COMMENT = "🔍 shino-review is reviewing this PR…"
 
 _REVIEW_FAILURE_REASONS = (
     (
@@ -354,6 +359,13 @@ _DEFAULT_SUMMARY_FINDINGS_CAP = 10
 _LARGE_DIFF_MIN_FILES = 20
 _LARGE_DIFF_MIN_HUNKS = 100
 _MERGE_RISK_FACTOR_LIMIT = 3
+# mergeRiskLabels (Qodo pr_risk publish_labels): exactly one "merge-risk:*"
+# label is kept on the PR, banded by the merge-readiness score.
+MERGE_RISK_LABEL_PREFIX = "merge-risk:"
+# Command tokens whose successful runs count as review history for
+# notifyOnReReview / showPreviousReviews ("answer" reuses the reviewer but
+# does not re-review the diff).
+_REVIEW_HISTORY_COMMANDS = frozenset({"review", "review_pr", "auto_review"})
 # Canonical display order for the context-sources footer line.
 _CONTEXT_SOURCE_ORDER = (
     "repo knowledge", "repo instructions", "team learnings",
@@ -452,6 +464,61 @@ def _merge_risk_factor_hints(issues, *, num_files=0, num_hunks=0,
     if has_security:
         factors.append("security")
     return factors[:_MERGE_RISK_FACTOR_LIMIT]
+
+
+def merge_risk_label_for_score(score) -> str:
+    """``merge-risk:*`` label for a 0-5 merge-readiness score; "" when invalid.
+
+    Bands (Qodo ``pr_risk.publish_labels``): >=4 low, >=3 medium, else high.
+    """
+    if isinstance(score, bool):
+        return ""
+    try:
+        value = float(score)
+    except (TypeError, ValueError):
+        return ""
+    if not 0.0 <= value <= 5.0:
+        return ""
+    if value >= 4.0:
+        return f"{MERGE_RISK_LABEL_PREFIX} low"
+    if value >= 3.0:
+        return f"{MERGE_RISK_LABEL_PREFIX} medium"
+    return f"{MERGE_RISK_LABEL_PREFIX} high"
+
+
+def _finding_section_enabled(repo_cfg, key: str) -> bool:
+    """``findingSections`` toggle for one inline-finding section.
+
+    Absent config or absent key renders the section (all defaults on); only
+    an explicit ``false`` strips it.
+    """
+    sections = (repo_cfg or {}).get("findingSections")
+    if not isinstance(sections, dict):
+        return True
+    return sections.get(key) is not False
+
+
+def _strip_fenced_code_blocks(text: str) -> str:
+    """Remove fenced code blocks (``` ... ```) from finding text.
+
+    Backs the ``findingSections.code`` toggle: prose outside fences is kept
+    verbatim; an unclosed fence drops through end of text, matching the
+    committable-suggestion scanner's convention.
+    """
+    out = []
+    in_fence = False
+    fence_len = 0
+    for line in str(text or "").splitlines(keepends=True):
+        if not in_fence:
+            stripped = line.strip()
+            if stripped.startswith("```"):
+                in_fence = True
+                fence_len = len(stripped) - len(stripped.lstrip("`"))
+                continue
+            out.append(line)
+        elif _is_fence_only_line(line, fence_len):
+            in_fence = False
+    return "".join(out)
 
 
 def _format_context_sources(sources) -> str:
@@ -944,6 +1011,7 @@ class PRReviewer:
         review_failed = False
         persistent_write_failed = False
         self._progress_response = None
+        self._progress_prefix = REVIEW_PROGRESS_COMMENT
         self._chunk_progress = None
         self._structured_review_data = None
         self._review_status_findings = None
@@ -992,9 +1060,21 @@ class PRReviewer:
             await extract_and_cache_pr_tickets(self.git_provider, self.vars)
             self._raw_prompt_vars = copy.deepcopy(self.vars)
 
-            if get_settings().config.publish_output and not get_settings().config.get('is_auto_command', False):
+            # publishInProgressComment (Qodo publish_in_progress_comment):
+            # auto commands publish no progress comment by default; the repo
+            # config opts them into the same temporary-comment mechanism
+            # manual commands already use — one comment, removed in `finally`.
+            in_progress_comment = (
+                get_settings().config.publish_output
+                and self._repo_review_config().get("publishInProgressComment") is True)
+            if get_settings().config.publish_output and (
+                    not get_settings().config.get('is_auto_command', False)
+                    or in_progress_comment):
+                self._progress_prefix = (IN_PROGRESS_REVIEW_COMMENT
+                                         if in_progress_comment
+                                         else REVIEW_PROGRESS_COMMENT)
                 progress_response = self.git_provider.publish_comment(
-                    REVIEW_PROGRESS_COMMENT, is_temporary=True)
+                    self._progress_prefix, is_temporary=True)
                 # A chunked run rewrites this temporary comment in place. The chunk count is
                 # only known once the diff is split, so the reporter is built there; all this
                 # run keeps is the handle.
@@ -1023,6 +1103,11 @@ class PRReviewer:
 
             if not pr_review:
                 raise ValueError("Failed to prepare review output")
+
+            # mergeRiskLabels (Qodo pr_risk publish_labels): sync the single
+            # merge-risk:* label to the deterministic score now that the review
+            # completed. Best-effort — a label failure never affects the run.
+            self._maybe_apply_merge_risk_label()
 
             state_result = getattr(self, "_review_state_result", None)
             state_changed = bool(state_result and state_result.changed)
@@ -1681,6 +1766,112 @@ class PRReviewer:
                 cached = {}
             self._repo_review_cfg_cache = cached
         return cached
+
+    def _prior_review_runs(self, limit: int = 3) -> list[dict]:
+        """Newest-first successful review runs recorded for this PR.
+
+        Reads only the local run store (``repo_memory/review_runs.jsonl``) —
+        the current run is recorded after this tool returns, so every record
+        returned here is genuinely prior. Backs ``notifyOnReReview`` and
+        ``showPreviousReviews``; any store problem yields ``[]``.
+        """
+        try:
+            repo, pr = review_run_store.parse_repo_pr(
+                getattr(self, "pr_url", "") or "")
+            if not repo or pr is None:
+                return []
+            return review_run_store.recent_runs_for_pr(
+                repo, pr, limit=limit, outcome="success",
+                commands=_REVIEW_HISTORY_COMMANDS)
+        except Exception as e:
+            get_logger().warning(
+                f"Prior review lookup failed: {type(e).__name__}: {e}")
+            return []
+
+    def _re_review_marker(self) -> str:
+        """``*Updated for latest commit <sha>*`` line for re-reviews; "" otherwise.
+
+        ``notifyOnReReview`` (default on) gates the caller; this only proves a
+        prior successful review exists — no provider API call is made.
+        """
+        try:
+            if not self._prior_review_runs(limit=1):
+                return ""
+            sha = ""
+            try:
+                sha = str(self.git_provider.get_pr_head_sha() or "")[:7]
+            except Exception:
+                sha = ""
+            if sha:
+                return f"\n\n*Updated for latest commit {sha}*"
+            return "\n\n*Updated for latest commit*"
+        except Exception:
+            return ""
+
+    def _previous_reviews_line(self) -> str:
+        """Compact "Previous reviews" footer; "" when history is unprovable.
+
+        Last up-to-3 successful review runs as
+        ``commit <sha> — score X.X — N findings`` entries.
+        """
+        try:
+            runs = self._prior_review_runs(limit=3)
+            if not runs:
+                return ""
+            entries = []
+            for run in runs:
+                sha = str(run.get("head_sha") or "")[:7] or "unknown"
+                try:
+                    count = int(run.get("findings_count") or 0)
+                except (TypeError, ValueError):
+                    count = 0
+                noun = "finding" if count == 1 else "findings"
+                score = run.get("score")
+                if isinstance(score, (int, float)) and not isinstance(score, bool):
+                    entries.append(
+                        f"commit {sha} — score {score:.1f} — {count} {noun}")
+                else:
+                    entries.append(f"commit {sha} — {count} {noun}")
+            return "\n\n<sub>Previous reviews: " + "; ".join(entries) + "</sub>"
+        except Exception:
+            return ""
+
+    def _maybe_apply_merge_risk_label(self) -> None:
+        """Sync the ``merge-risk:*`` PR label to the merge-readiness score.
+
+        Qodo ``pr_risk.publish_labels`` parity, gated by the repo config's
+        ``mergeRiskLabels`` (default off). Any previous ``merge-risk:*``
+        label is replaced so exactly one band stays on the PR; every failure
+        — unreadable label set, unsupported provider, API error — is logged
+        and skipped because labels must never break a review.
+        """
+        try:
+            if getattr(self, "is_answer", False) or not get_settings().config.publish_output:
+                return
+            if self._repo_review_config().get("mergeRiskLabels") is not True:
+                return
+            label = merge_risk_label_for_score(self._merge_readiness_score)
+            if not label:
+                return
+            provider = self.git_provider
+            if not provider.is_supported("get_labels"):
+                return
+            current = provider.get_pr_labels(update=True)
+            if current is None:
+                # Same guard as set_review_labels: publish_labels replaces the
+                # whole set, so an unreadable snapshot must skip the publish.
+                get_logger().warning(
+                    "mergeRiskLabels: existing labels unreadable; skipping publish")
+                return
+            kept = [name for name in current
+                    if not str(name).lower().startswith(MERGE_RISK_LABEL_PREFIX)]
+            desired = kept + [label]
+            if sorted(desired) != sorted(current):
+                provider.publish_labels(desired)
+                get_logger().info(f"mergeRiskLabels: published {label}")
+        except Exception as e:
+            get_logger().warning(
+                f"mergeRiskLabels label update failed: {type(e).__name__}: {e}")
 
     def _load_dismissed_key_issues(self) -> list[dict]:
         """Return inline key issues whose threads indicate an eligible dismissal, newest first.
@@ -2738,7 +2929,8 @@ class PRReviewer:
 
     def _review_progress_body(self, line: str) -> str:
         """Render the temporary review placeholder plus the current chunk progress line."""
-        return f"{REVIEW_PROGRESS_COMMENT} {line}" if line else REVIEW_PROGRESS_COMMENT
+        prefix = getattr(self, "_progress_prefix", REVIEW_PROGRESS_COMMENT)
+        return f"{prefix} {line}" if line else prefix
 
     def _chunk_progress_reporter(self, total: int, completed: int = 0) -> ChunkProgressReporter | None:
         """Report chunk progress by rewriting the temporary review comment in place.
@@ -2757,7 +2949,7 @@ class PRReviewer:
         return ChunkProgressReporter.create(
             self.git_provider,
             comment,
-            REVIEW_PROGRESS_COMMENT,
+            getattr(self, "_progress_prefix", REVIEW_PROGRESS_COMMENT),
             total=total,
             body_builder=self._review_progress_body,
             label="review",
@@ -3451,6 +3643,21 @@ class PRReviewer:
             if context_line:
                 markdown_text = (markdown_text or "") + f"\n\n{context_line}"
 
+        # Re-review marker (notifyOnReReview, default on; Qodo
+        # persistent_comment_notification): the run store proves a prior
+        # successful review, so this comment updates an earlier verdict.
+        if repo_cfg.get("notifyOnReReview") is not False:
+            re_review_marker = self._re_review_marker()
+            if re_review_marker:
+                markdown_text = (markdown_text or "") + re_review_marker
+
+        # Previous-reviews footer (showPreviousReviews, default off; Qodo
+        # show_persistent_review_section): compact run-store history.
+        if repo_cfg.get("showPreviousReviews") is True:
+            previous_reviews = self._previous_reviews_line()
+            if previous_reviews:
+                markdown_text = (markdown_text or "") + previous_reviews
+
         # Resolved-findings section gate (showResolvedFindings, default on);
         # DISMISSED inline threads merge in as extras when the state store is
         # in play. Only computed when a state result exists to render against.
@@ -3531,6 +3738,17 @@ class PRReviewer:
             return None
         relevant_file = (issue.get("relevant_file") or "").strip()
         raw_issue_content = (issue.get("issue_content") or "").strip()
+        # findingSections (Qodo render_description/code/recommendation):
+        # repo-config toggles strip parts of the rendered inline finding.
+        # Severity classification and finding state keep the full content —
+        # only the published comment body is affected.
+        repo_cfg_fn = getattr(self, "_repo_review_config", None)
+        repo_cfg = repo_cfg_fn() if callable(repo_cfg_fn) else {}
+        show_description = _finding_section_enabled(repo_cfg, "description")
+        show_code = _finding_section_enabled(repo_cfg, "code")
+        show_recommendation = _finding_section_enabled(repo_cfg, "recommendation")
+        if not show_code:
+            raw_issue_content = _strip_fenced_code_blocks(raw_issue_content)
         if _fix_commit_suggestions_enabled(getattr(self, "git_provider", None)):
             issue_content = _preserve_commit_suggestion_fences(raw_issue_content)
         else:
@@ -3546,6 +3764,9 @@ class PRReviewer:
                                  artifact={"relevant_file": relevant_file, "start_line": start_line,
                                            "end_line": end_line})
             return None
+        # description:false renders a header-only finding; the content check
+        # above already ran on the untruncated text.
+        display_content = issue_content if show_description else ""
 
         file = diff_files.get(relevant_file) or diff_files.get(relevant_file.lstrip("/"))
         if file is None:
@@ -3582,13 +3803,25 @@ class PRReviewer:
         line_str = f"{start_line}-{end_line}" if start_line != end_line else f"{start_line}"
 
         from pr_agent.servers.review_upgrade import format_severity_badges
-        content_formatted = format_severity_badges(issue_content)
+        content_formatted = format_severity_badges(display_content)
         # Model-supplied "why this is a bug" rationale (P3.12). Collapsed to a
         # single line and capped so a runaway value cannot blow the comment
         # budget; absent on older prompts, so the line is simply omitted.
+        # Part of the description section: hidden with it.
         reasoning = re.sub(r"\s+", " ", str(issue.get("reasoning") or "")).strip()[:400]
-        reasoning_html = f"\n\n**Why:** {reasoning}" if reasoning else ""
-        body = f"""{badge_html}{sec_html} **{issue_header}**\n\n{content_formatted}{reasoning_html}\n\n<details><summary>Prompt To Fix With AI</summary>\n\n`````markdown\nThis is a comment left during a code review.\nPath: {relevant_file}\nLine: {line_str}\n\nComment:\n**{issue_header}**\n\n{content_formatted}{reasoning_html}\n\n---\n\nFor each issue above, determine whether it is valid and should be fixed. If so, fix it directly.\n`````\n</details>"""
+        reasoning_html = f"\n\n**Why:** {reasoning}" if (reasoning and show_description) else ""
+        # recommendation:false drops the "Prompt To Fix With AI" details block.
+        recommendation_html = ""
+        if show_recommendation:
+            recommendation_html = (
+                "\n\n<details><summary>Prompt To Fix With AI</summary>\n\n"
+                "`````markdown\nThis is a comment left during a code review.\n"
+                f"Path: {relevant_file}\nLine: {line_str}\n\nComment:\n"
+                f"**{issue_header}**\n\n{content_formatted}{reasoning_html}\n\n---\n\n"
+                "For each issue above, determine whether it is valid and should be "
+                "fixed. If so, fix it directly.\n`````\n</details>")
+        body = (f"{badge_html}{sec_html} **{issue_header}**\n\n"
+                f"{content_formatted}{reasoning_html}{recommendation_html}")
         return {"body": body,
                 "relevant_file": relevant_file,
                 "relevant_lines_start": start_line,

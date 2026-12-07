@@ -762,6 +762,38 @@ def _iter_lines_reversed(path: Path) -> Iterator[str]:
         return
 
 
+def _run_record_matches(record: dict, want_repo: str, want_pr: str,
+                        want_outcome: str | None,
+                        cmd_filter: set[str] | None) -> bool:
+    """Shared repo+pr(+outcome/command) match for the tail-scan lookups."""
+    if str(record.get("repo") or "").strip().lower() != want_repo:
+        return False
+    if str(record.get("pr") or "").strip() != want_pr:
+        return False
+    if want_outcome is not None and (
+            str(record.get("outcome") or "").strip().lower()
+            != want_outcome):
+        return False
+    if cmd_filter is not None and (
+            str(record.get("command") or "").strip().lower()
+            not in cmd_filter):
+        return False
+    return True
+
+
+def _scan_match_args(repo, pr, outcome, commands):
+    """Normalize the match arguments shared by the tail-scan lookups."""
+    want_repo = str(repo or "").strip().lower()
+    want_pr = str(pr).strip()
+    if not want_repo or not want_pr or want_pr == "None":
+        return None
+    want_outcome = str(outcome).strip().lower() if outcome else None
+    cmd_filter = (
+        {str(c).strip().lower() for c in commands} if commands else None
+    )
+    return want_repo, want_pr, want_outcome, cmd_filter
+
+
 def latest_run_for_pr(repo: str, pr, *, path: Path | None = None,
                       outcome: str | None = None,
                       commands: Iterable[str] | None = None) -> dict | None:
@@ -776,14 +808,10 @@ def latest_run_for_pr(repo: str, pr, *, path: Path | None = None,
     "cannot prove a prior run", never as an error.
     """
     try:
-        want_repo = str(repo or "").strip().lower()
-        want_pr = str(pr).strip()
-        if not want_repo or not want_pr or want_pr == "None":
+        match_args = _scan_match_args(repo, pr, outcome, commands)
+        if match_args is None:
             return None
-        want_outcome = str(outcome).strip().lower() if outcome else None
-        cmd_filter = (
-            {str(c).strip().lower() for c in commands} if commands else None
-        )
+        want_repo, want_pr, want_outcome, cmd_filter = match_args
         target = path or runs_path()
         for line in _iter_lines_reversed(target):
             # Cheap gate before json.loads: a matching record must contain
@@ -796,19 +824,45 @@ def latest_run_for_pr(repo: str, pr, *, path: Path | None = None,
                 continue
             if not isinstance(record, dict):
                 continue
-            if str(record.get("repo") or "").strip().lower() != want_repo:
-                continue
-            if str(record.get("pr") or "").strip() != want_pr:
-                continue
-            if want_outcome is not None and (
-                    str(record.get("outcome") or "").strip().lower()
-                    != want_outcome):
-                continue
-            if cmd_filter is not None and (
-                    str(record.get("command") or "").strip().lower()
-                    not in cmd_filter):
-                continue
-            return record
+            if _run_record_matches(
+                    record, want_repo, want_pr, want_outcome, cmd_filter):
+                return record
         return None
     except Exception:
         return None
+
+
+def recent_runs_for_pr(repo: str, pr, *, limit: int = 3,
+                       path: Path | None = None,
+                       outcome: str | None = None,
+                       commands: Iterable[str] | None = None) -> list[dict]:
+    """Return up to ``limit`` newest-first run records for ``repo`` + ``pr``.
+
+    Same matching rules as :func:`latest_run_for_pr` (``outcome`` and
+    ``commands`` filters included) but collects matches instead of stopping
+    at the first. Any read or parse problem yields ``[]`` — callers must
+    treat an empty list as "no provable history", never as an error.
+    """
+    try:
+        match_args = _scan_match_args(repo, pr, outcome, commands)
+        if match_args is None or limit <= 0:
+            return []
+        want_repo, want_pr, want_outcome, cmd_filter = match_args
+        matches: list[dict] = []
+        for line in _iter_lines_reversed(path or runs_path()):
+            if want_repo not in line.lower():
+                continue
+            try:
+                record = json.loads(line)
+            except (ValueError, TypeError):
+                continue
+            if not isinstance(record, dict):
+                continue
+            if _run_record_matches(
+                    record, want_repo, want_pr, want_outcome, cmd_filter):
+                matches.append(record)
+                if len(matches) >= limit:
+                    break
+        return matches
+    except Exception:
+        return []

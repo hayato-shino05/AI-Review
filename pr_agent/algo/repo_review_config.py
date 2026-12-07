@@ -21,6 +21,13 @@ Repos may drop a plain-JSON config at the repository root (or under
                          "maxSummaryFindings": 10},
       "showResolvedFindings": true,
       "showContextSources": true,
+      "autoEffort": false,
+      "mergeRiskLabels": false,
+      "publishInProgressComment": false,
+      "notifyOnReReview": true,
+      "showPreviousReviews": false,
+      "findingSections": {"description": true, "code": true,
+                          "recommendation": true},
       "maxFiles": 100,
       "maxHunks": 400
     }
@@ -60,6 +67,20 @@ caps the findings rendered in the summary comment (absent = 10, 0 = no cap).
 findings" section; ``showContextSources`` (default true) gates the one-line
 context-feeds footer. Both only suppress rendering — the underlying data is
 still computed.
+
+``autoEffort`` (default false) enables PR-size effort routing for plain
+``/review`` commands: small diffs get the ``fast`` preset, large diffs the
+``deep`` preset (see :func:`auto_effort_preset`); an explicit
+``/review deep|fast`` always wins. ``mergeRiskLabels`` (default false)
+publishes a single ``merge-risk: low|medium|high`` PR label derived from the
+deterministic merge-readiness score. ``publishInProgressComment`` (default
+false) posts a temporary "reviewing…" comment for auto-triggered reviews
+(the manual-command progress comment already exists). ``notifyOnReReview``
+(default true) appends an "Updated for latest commit" line when the run
+store proves a prior successful review. ``showPreviousReviews`` (default
+false) renders a compact previous-reviews footer from the run store.
+``findingSections`` toggles the description/code/recommendation parts of
+rendered inline findings; absent keys default to true.
 """
 
 from __future__ import annotations
@@ -97,6 +118,7 @@ _PR_FILTER_LISTS = (
     "ignoreTitles", "allowOnlyFolders", "ignoreBotAuthors",
 )
 _COMMENT_ROUTING_SEVERITIES = frozenset({"P0", "P1", "P2", "P3"})
+_FINDING_SECTION_KEYS = ("description", "code", "recommendation")
 
 _cache: dict[str, dict[str, Any]] = {}
 _cache_lock = threading.Lock()
@@ -285,6 +307,21 @@ def _sanitize(data: dict) -> dict:
 
     if isinstance(data.get("showContextSources"), bool):
         cfg["showContextSources"] = data["showContextSources"]
+
+    for key in ("autoEffort", "mergeRiskLabels", "publishInProgressComment",
+                "notifyOnReReview", "showPreviousReviews"):
+        if isinstance(data.get(key), bool):
+            cfg[key] = data[key]
+
+    # findingSections: per-section render toggles for inline findings. Only
+    # boolean values survive; absent keys keep their default (rendered).
+    sections = data.get("findingSections")
+    if isinstance(sections, dict):
+        cfg["findingSections"] = {
+            key: sections[key]
+            for key in _FINDING_SECTION_KEYS
+            if isinstance(sections.get(key), bool)
+        }
 
     # Per-repo review-size caps; ints >= 0, clamped to a sane ceiling. Absent
     # means "use the global [config] max_review_files/max_review_hunks".
@@ -623,3 +660,40 @@ def preset_to_args(preset: str) -> list[str]:
     if not overrides:
         return []
     return [f"--pr_reviewer.{key}={value}" for key, value in overrides.items()]
+
+
+# autoEffort (Qodo smart_router lite): PR-size thresholds for picking a
+# REVIEW_PRESETS entry on a plain ``/review``. Small = quick pass, large =
+# deeper pass; anything in between (or unmeasurable) keeps the defaults.
+_AUTO_EFFORT_SMALL_MAX_LINES = 200
+_AUTO_EFFORT_SMALL_MAX_FILES = 5
+_AUTO_EFFORT_LARGE_MIN_LINES = 800
+_AUTO_EFFORT_LARGE_MIN_FILES = 15
+
+
+def _effort_int(value: Any) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value
+
+
+def auto_effort_preset(changed_lines: Any, num_files: Any) -> str:
+    """Pick a ``REVIEW_PRESETS`` name from PR size for the ``autoEffort`` router.
+
+    ``changed_lines`` is additions+deletions, ``num_files`` the changed-file
+    count; either may be None when the provider cannot supply it. Small wins
+    over large only when both small conditions hold; large triggers on either
+    large condition. Returns ``"fast"``, ``"deep"`` or ``"standard"``
+    (standard = no override, current defaults apply).
+    """
+    lines = _effort_int(changed_lines)
+    files = _effort_int(num_files)
+    small = (lines is not None and lines < _AUTO_EFFORT_SMALL_MAX_LINES
+             and files is not None and files < _AUTO_EFFORT_SMALL_MAX_FILES)
+    large = (lines is not None and lines > _AUTO_EFFORT_LARGE_MIN_LINES
+             or files is not None and files > _AUTO_EFFORT_LARGE_MIN_FILES)
+    if small:
+        return "fast"
+    if large:
+        return "deep"
+    return "standard"

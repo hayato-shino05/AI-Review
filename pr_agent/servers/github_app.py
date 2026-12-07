@@ -703,9 +703,15 @@ async def handle_comments_on_pr(body: dict[str, Any],
             # /review deep|fast presets become --pr_reviewer.* args; repo
             # strictness/statusCheck apply per-run. Manual commands always run
             # — repo prFilters/autoReview gate auto triggers only.
-            request_arg = _expand_review_preset(comment_body)
             is_review_cmd = _command_action(comment_body) in _REVIEW_PUBLISH_ACTIONS
             repo_cfg = _load_repo_review_config(api_url) if is_review_cmd else {}
+            # autoEffort (Qodo smart_router lite): a plain /review picks the
+            # preset by PR size; an explicit deep|fast always wins because the
+            # injector leaves preset commands untouched.
+            auto_effort_args = (_auto_effort_preset_args(provider, repo_cfg)
+                                if is_review_cmd else [])
+            request_arg = _expand_review_preset(
+                _inject_review_preset_args(comment_body, auto_effort_args))
             override_previous = (_apply_repo_review_overrides(
                 _repo_review_overrides(repo_cfg))
                 if is_review_cmd else {})
@@ -1110,6 +1116,12 @@ def _command_action(command) -> str:
 _REVIEW_PRESET_RE = re.compile(r"^(\s*\S+)\s+(deep|fast)\b(.*)$", re.IGNORECASE | re.DOTALL)
 
 
+def _explicit_review_preset(command) -> bool:
+    """True when ``command`` carries an explicit ``deep``/``fast`` preset word."""
+    match = _REVIEW_PRESET_RE.match(command) if isinstance(command, str) else None
+    return bool(match and match.group(1).lstrip("/").lower() in _REVIEW_PUBLISH_ACTIONS)
+
+
 def _expand_review_preset(command):
     """Rewrite ``/review deep`` / ``/review fast`` into settings-override args.
 
@@ -1132,6 +1144,75 @@ def _expand_review_preset(command):
     if not preset_args:
         return command
     return f"{action_token} {' '.join(preset_args)}{rest}"
+
+
+def _pr_size_for_auto_effort(provider) -> tuple[int | None, int | None]:
+    """``(changed_lines, num_files)`` for effort routing; None when unknown.
+
+    Reads the PR payload attributes first (free — already fetched); falls
+    back to the bounded ``get_pr_file_names`` listing only for the file
+    count. Every failure degrades to None, which the preset picker treats
+    as "cannot classify".
+    """
+    lines = None
+    try:
+        additions = _provider_pr_attr(provider, "additions")
+        deletions = _provider_pr_attr(provider, "deletions")
+        lines = int(additions) + int(deletions)
+    except (TypeError, ValueError):
+        lines = None
+    files = None
+    try:
+        files = int(_provider_pr_attr(provider, "changed_files"))
+    except (TypeError, ValueError):
+        files = None
+    if files is None:
+        try:
+            names = provider.get_pr_file_names()
+            if isinstance(names, list):
+                files = len(names)
+        except Exception as e:
+            get_logger().warning(
+                f"autoEffort file-count fetch failed: {type(e).__name__}: {e}")
+    return lines, files
+
+
+def _auto_effort_preset_args(provider, repo_cfg: dict) -> list[str]:
+    """``--pr_reviewer.*`` args for the PR-size-chosen preset, or ``[]``.
+
+    Only runs when the repo opted in via ``autoEffort``; ``standard``
+    (the common middle case) yields no args so defaults apply untouched.
+    """
+    try:
+        if (repo_cfg or {}).get("autoEffort") is not True:
+            return []
+        lines, files = _pr_size_for_auto_effort(provider)
+        preset = repo_review_config.auto_effort_preset(lines, files)
+        return repo_review_config.preset_to_args(preset)
+    except Exception as e:
+        get_logger().warning(
+            f"autoEffort preset selection failed: {type(e).__name__}: {e}")
+        return []
+
+
+def _inject_review_preset_args(command, preset_args: list[str]):
+    """Insert preset args after the action token of a plain review command.
+
+    Explicit ``deep``/``fast`` always wins (the command is returned
+    unchanged); non-review commands and already-expanded commands pass
+    through. Mirrors ``_expand_review_preset``'s arg placement so both flow
+    through the same CliArgs validation.
+    """
+    if not preset_args or not isinstance(command, str):
+        return command
+    if _command_action(command) not in _REVIEW_PUBLISH_ACTIONS:
+        return command
+    if _explicit_review_preset(command):
+        return command
+    match = re.match(r"^(\s*\S+)(.*)$", command, re.DOTALL)
+    if not match:
+        return command
+    return f"{match.group(1)} {' '.join(preset_args)}{match.group(2)}"
 
 
 def _pr_meta_from_body(body: dict[str, Any]) -> dict[str, Any]:
@@ -1448,6 +1529,9 @@ async def _perform_auto_commands_github(commands_conf: str, agent: PRAgent, body
     # since the last published review's head SHA. "" keeps the full-diff path.
     delta_base_sha = (_delta_review_base_sha(api_url, command_provider)
                       if commands_conf == "push_commands" else "")
+    # autoEffort preset args for plain /review commands in this batch; ""
+    # args means defaults apply (feature off or "standard" size).
+    auto_effort_args = _auto_effort_preset_args(command_provider, repo_cfg)
     try:
         for command in commands:
             check_run = None
@@ -1457,7 +1541,10 @@ async def _perform_auto_commands_github(commands_conf: str, agent: PRAgent, body
                 reset_diff_cache = getattr(command_provider, "reset_diff_cache_for_command", None)
                 if callable(reset_diff_cache):
                     reset_diff_cache()
-                new_command = prepare_command(_expand_review_preset(command))
+                # autoEffort applies to auto-triggered plain /review too; the
+                # size lookup runs once per event, not once per command.
+                new_command = prepare_command(_expand_review_preset(
+                    _inject_review_preset_args(command, auto_effort_args)))
                 get_logger().info(f"{commands_conf}. Performing auto command '{new_command}', for {api_url=}")
                 def notify_start(new_command=new_command):
                     nonlocal check_run
