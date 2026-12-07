@@ -639,7 +639,14 @@ class PRHelpMessage:
                 pr_comment += (
                     "\n\nAdditional commands: `/checks` summarizes CI check results for the "
                     "PR head, `/labels` suggests labels from the changed files, and "
-                    "`/remember` + `/fp` teach repo review learnings (collaborators only)."
+                    "`/remember` + `/fp` teach repo review learnings (collaborators only). "
+                    "`/review full` (or `/full`) forces a full review instead of an "
+                    "incremental one, `/pause` (alias `/ignore`) and `/resume` toggle "
+                    "automatic reviews on this PR (collaborators only), `/resolve` "
+                    "resolves this app's open review threads (collaborators only), "
+                    "`/rate` (aliases `/rate-limit`, `/limits`, `/quota`) shows usage "
+                    "and circuit-breaker status, and `/repo-config` shows the resolved "
+                    "repo review configuration."
                 )
 
                 if get_settings().config.publish_output:

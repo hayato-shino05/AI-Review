@@ -114,7 +114,8 @@ def test_load_remote_fetch_and_candidate_order():
     })
     cfg = rrc.load_repo_review_config("o/r", provider)
     assert cfg["strictness"] == 1
-    # Root candidate probed first, then .github/ fallback.
+    # Root candidate probed first, then .github/ fallback (CodeRabbit YAML
+    # candidates are only reached when every shino file is absent).
     assert provider.fetches == [".shino-review.json", ".github/shino-review.json"]
 
 
@@ -123,7 +124,7 @@ def test_load_remote_absent_caches_negative():
     assert rrc.load_repo_review_config("o/r", provider) == {}
     assert rrc.load_repo_review_config("o/r", provider) == {}
     # Second call served from cache: no additional fetches.
-    assert provider.fetches == [".shino-review.json", ".github/shino-review.json"]
+    assert provider.fetches == list(rrc.CONFIG_FILE_CANDIDATES)
 
 
 def test_load_no_provider_or_repo_returns_empty():

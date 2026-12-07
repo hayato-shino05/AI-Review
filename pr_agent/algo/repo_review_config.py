@@ -81,6 +81,31 @@ store proves a prior successful review. ``showPreviousReviews`` (default
 false) renders a compact previous-reviews footer from the run store.
 ``findingSections`` toggles the description/code/recommendation parts of
 rendered inline findings; absent keys default to true.
+
+CodeRabbit-parity keys (``.shino-review.json`` or a root
+``.coderabbit.yaml``/``.coderabbit.yml`` — the shino file always wins when
+both exist; other CodeRabbit keys are ignored silently):
+
+    "pathInstructions": [{"path": "<glob>", "instructions": "<text>"}],
+    "pathFilters": {"include": ["<glob>"], "exclude": ["<glob>"]},
+    "profile": "quiet" | "chill" | "assertive"
+
+``pathInstructions`` (max 10 entries, instructions capped at 2000 chars each)
+injects a ``### Path instructions: <glob>`` block into ``repo_context`` for
+every changed file matching the entry's glob (fnmatch, same semantics as
+``ignorePatterns``); see :func:`path_instruction_blocks`.
+
+``pathFilters`` further restricts which files are reviewed, evaluated inside
+``is_ignored_path`` after ``ignorePatterns``: a file matching any
+``exclude`` glob is ignored, and when ``include`` is non-empty only files
+matching at least one include glob survive (exclusions always win).
+
+``profile`` maps onto the same ``pr_reviewer`` overrides as ``strictness``
+when no explicit ``strictness`` key is present (an explicit ``strictness``
+always wins): ``quiet`` ≈ strictness 3 with tighter caps
+(``num_max_findings=1``, ``finding_confidence_threshold=0.8``), ``chill`` is
+the current defaults (no overrides), ``assertive`` surfaces more findings
+(``num_max_findings=5``, ``finding_confidence_threshold=0.45``).
 """
 
 from __future__ import annotations
@@ -96,7 +121,15 @@ from typing import Any
 
 from pr_agent.log import get_logger
 
-CONFIG_FILE_CANDIDATES = (".shino-review.json", ".github/shino-review.json")
+# Shino JSON candidates first so `.shino-review.json` always wins over a
+# CodeRabbit file when both exist; the YAML fallbacks are only probed when
+# every shino candidate is absent (V2 tolerant import).
+CONFIG_FILE_CANDIDATES = (
+    ".shino-review.json",
+    ".github/shino-review.json",
+    ".coderabbit.yaml",
+    ".coderabbit.yml",
+)
 
 # Remote (provider-API) fetches cannot be keyed on mtime, so they refresh on
 # a short TTL instead. Local files re-stat on every call and are free.
@@ -119,6 +152,17 @@ _PR_FILTER_LISTS = (
 )
 _COMMENT_ROUTING_SEVERITIES = frozenset({"P0", "P1", "P2", "P3"})
 _FINDING_SECTION_KEYS = ("description", "code", "recommendation")
+_PROFILES = frozenset({"quiet", "chill", "assertive"})
+# pathInstructions bounds: at most this many entries survive sanitizing, and
+# each entry's instructions text is truncated to this many characters.
+_PATH_INSTRUCTIONS_MAX_ENTRIES = 10
+_PATH_INSTRUCTIONS_MAX_CHARS = 2000
+# Total characters of path-instruction blocks injected into repo_context.
+PATH_INSTRUCTIONS_CONTEXT_MAX_CHARS = 8192
+
+# Filenames already warned about for malformed YAML — warn once per file per
+# process instead of once per review.
+_yaml_warned: set[str] = set()
 
 _cache: dict[str, dict[str, Any]] = {}
 _cache_lock = threading.Lock()
@@ -128,6 +172,7 @@ def clear_cache() -> None:
     """Drop all cached configs (tests and explicit invalidation)."""
     with _cache_lock:
         _cache.clear()
+    _yaml_warned.clear()
 
 
 def _repo_slug_from_provider(provider: Any) -> str:
@@ -236,7 +281,10 @@ def _fetch_remote_config(provider: Any) -> tuple[str, str] | None:
     return None
 
 
-def _parse_config(raw: str, source_desc: str) -> dict:
+def _parse_config(raw: str, source_desc: str, filename: str = "") -> dict:
+    name = filename or source_desc.rsplit(":", 1)[-1]
+    if name.endswith((".yaml", ".yml")):
+        return _parse_yaml_config(raw, source_desc)
     try:
         data = json.loads(raw)
     except (json.JSONDecodeError, ValueError) as e:
@@ -248,6 +296,66 @@ def _parse_config(raw: str, source_desc: str) -> dict:
             f"repo_review_config: {source_desc} is not a JSON object; ignoring")
         return {}
     return _sanitize(data)
+
+
+def _parse_yaml_config(raw: str, source_desc: str) -> dict:
+    """Parse a CodeRabbit ``.coderabbit.yaml`` subset into our config shape.
+
+    Only the V2 keys we honor are mapped — ``reviews.path_filters`` (list of
+    globs, ``!`` prefix marks an exclusion), ``reviews.profile`` and
+    ``reviews.path_instructions``. Everything else is ignored silently, like
+    CodeRabbit's own tolerant config handling. A YAML parse failure or a
+    non-mapping document is treated as "no config" and warned about once per
+    file.
+    """
+    try:
+        import yaml
+    except ImportError:
+        get_logger().warning(
+            "repo_review_config: PyYAML unavailable; ignoring "
+            f"{source_desc}")
+        return {}
+    try:
+        data = yaml.safe_load(raw)
+    except yaml.YAMLError as e:
+        if source_desc not in _yaml_warned:
+            _yaml_warned.add(source_desc)
+            get_logger().warning(
+                f"repo_review_config: invalid YAML in {source_desc}: {e}; ignoring")
+        return {}
+    if not isinstance(data, dict):
+        if source_desc not in _yaml_warned:
+            _yaml_warned.add(source_desc)
+            get_logger().warning(
+                f"repo_review_config: {source_desc} is not a YAML mapping; ignoring")
+        return {}
+    reviews = data.get("reviews")
+    if not isinstance(reviews, dict):
+        return {}
+    mapped: dict[str, Any] = {}
+    path_filters = reviews.get("path_filters")
+    if isinstance(path_filters, dict):
+        # Tolerate {"include": [...], "exclude": [...]} too.
+        mapped["pathFilters"] = path_filters
+    elif isinstance(path_filters, list):
+        include: list[str] = []
+        exclude: list[str] = []
+        for item in path_filters:
+            if not isinstance(item, str) or not item.strip():
+                continue
+            glob = item.strip()
+            if glob.startswith("!"):
+                exclude.append(glob[1:].strip())
+            else:
+                include.append(glob)
+        mapped["pathFilters"] = {"include": include, "exclude": exclude}
+    profile = reviews.get("profile")
+    if isinstance(profile, str):
+        mapped["profile"] = profile
+    path_instructions = reviews.get("path_instructions")
+    if isinstance(path_instructions, list):
+        mapped["pathInstructions"] = path_instructions
+    return _sanitize(mapped)
 
 
 def _str_list(value: Any) -> list[str]:
@@ -322,6 +430,50 @@ def _sanitize(data: dict) -> dict:
             for key in _FINDING_SECTION_KEYS
             if isinstance(sections.get(key), bool)
         }
+
+    # pathFilters (CodeRabbit path_filters parity): {"include": [...],
+    # "exclude": [...]} globs. Absent/empty lists are dropped; an entirely
+    # empty object is meaningless and also dropped.
+    path_filters = data.get("pathFilters")
+    if isinstance(path_filters, dict):
+        pf_out = {
+            key: _str_list(path_filters.get(key))
+            for key in ("include", "exclude")
+        }
+        pf_out = {k: v for k, v in pf_out.items() if v}
+        if pf_out:
+            cfg["pathFilters"] = pf_out
+
+    # pathInstructions: per-glob review instructions, max 10 entries with
+    # instructions truncated to 2000 chars each.
+    path_instructions = data.get("pathInstructions")
+    if isinstance(path_instructions, list):
+        entries = []
+        for item in path_instructions:
+            if len(entries) >= _PATH_INSTRUCTIONS_MAX_ENTRIES:
+                break
+            if not isinstance(item, dict):
+                continue
+            path = item.get("path")
+            instructions = item.get("instructions")
+            if not isinstance(path, str) or not path.strip():
+                continue
+            if not isinstance(instructions, str) or not instructions.strip():
+                continue
+            entries.append({
+                "path": path.strip(),
+                "instructions": instructions.strip()[:_PATH_INSTRUCTIONS_MAX_CHARS],
+            })
+        if entries:
+            cfg["pathInstructions"] = entries
+
+    profile = data.get("profile")
+    if isinstance(profile, str) and profile.strip().lower() in _PROFILES:
+        cfg["profile"] = profile.strip().lower()
+    elif profile is not None:
+        get_logger().warning(
+            f"repo_review_config: profile must be one of "
+            f"{sorted(_PROFILES)}, got {profile!r}; ignored")
 
     # Per-repo review-size caps; ints >= 0, clamped to a sane ceiling. Absent
     # means "use the global [config] max_review_files/max_review_hunks".
@@ -414,7 +566,7 @@ def load_repo_review_config(repo: str = "", source: Any = None) -> dict:
             cached = _cache_get(key)
             if cached is not None:
                 return cached
-            cfg = _parse_config(raw, f"{root / rel_path}")
+            cfg = _parse_config(raw, f"{root / rel_path}", filename=rel_path)
             sig = _file_signature(root / rel_path)
             _cache_put(key, {
                 "kind": "local", "path": str(root / rel_path),
@@ -449,7 +601,7 @@ def load_repo_review_config(repo: str = "", source: Any = None) -> dict:
         return {}
     rel_path, raw = found
     key = f"{repo}|api|{rel_path}"
-    cfg = _parse_config(raw, f"{repo}:{rel_path}")
+    cfg = _parse_config(raw, f"{repo}:{rel_path}", filename=rel_path)
     _cache_put(key, {
         "kind": "remote", "cfg": cfg, "fetched_at": time.monotonic(),
     })
@@ -471,7 +623,12 @@ def _match_any(filename: str, patterns: list[str]) -> bool:
 
 
 def is_ignored_path(cfg: dict, filename: str) -> bool:
-    """True when ``filename`` matches any ``ignorePatterns`` glob.
+    """True when ``filename`` is excluded from review by repo config.
+
+    ``ignorePatterns`` globs are checked first; ``pathFilters`` then applies
+    on top (CodeRabbit ``path_filters`` semantics): any ``exclude`` glob
+    match ignores the file, and when ``include`` is non-empty a file matching
+    no include glob is ignored too — exclusions always win over inclusions.
 
     Matching is fnmatch-style against the repo-relative path AND the bare
     basename, so ``*.snap`` ignores the file anywhere while ``docs/**`` is
@@ -479,8 +636,56 @@ def is_ignored_path(cfg: dict, filename: str) -> bool:
     """
     if not cfg or not filename:
         return False
+    name = str(filename)
     patterns = cfg.get("ignorePatterns") or []
-    return _match_any(str(filename), patterns)
+    if _match_any(name, patterns):
+        return True
+    path_filters = cfg.get("pathFilters")
+    if not isinstance(path_filters, dict):
+        return False
+    if _match_any(name, path_filters.get("exclude") or []):
+        return True
+    include = path_filters.get("include") or []
+    if include and not _match_any(name, include):
+        return True
+    return False
+
+
+def path_instruction_blocks(cfg: dict, filenames, max_chars: int = PATH_INSTRUCTIONS_CONTEXT_MAX_CHARS) -> list[str]:
+    """Render ``pathInstructions`` entries that match the changed files.
+
+    Returns one ``### Path instructions: <glob>`` block per config entry whose
+    glob matches at least one of ``filenames`` (fnmatch, same semantics as
+    ``ignorePatterns``). Identical ``(path, instructions)`` pairs are deduped
+    and the total rendered size is capped at ``max_chars`` so a hostile or
+    careless config cannot flood the prompt.
+    """
+    entries = (cfg or {}).get("pathInstructions") or []
+    names = [str(f) for f in (filenames or []) if f]
+    if not entries or not names:
+        return []
+    seen: set[tuple[str, str]] = set()
+    blocks: list[str] = []
+    total = 0
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        glob = str(entry.get("path") or "").strip()
+        instructions = str(entry.get("instructions") or "").strip()
+        if not glob or not instructions:
+            continue
+        key = (glob, instructions)
+        if key in seen:
+            continue
+        seen.add(key)
+        if not any(_match_any(name, [glob]) for name in names):
+            continue
+        block = f"### Path instructions: {glob}\n{instructions}"
+        if total + len(block) > max_chars:
+            continue
+        blocks.append(block)
+        total += len(block)
+    return blocks
 
 
 def _norm(value: Any) -> str:
@@ -610,16 +815,28 @@ def _as_list(value: Any) -> list:
 
 
 def strictness_to_overrides(cfg: dict) -> dict:
-    """Map ``strictness`` to ``pr_reviewer`` setting overrides.
+    """Map ``strictness`` (or ``profile``) to ``pr_reviewer`` overrides.
 
-    Returns ``{}`` for strictness 2 / absent (defaults). The caller applies
-    the keys (they are ``pr_reviewer`` section field names).
+    An explicit ``strictness`` key always wins. When it is absent, ``profile``
+    supplies the mapping (CodeRabbit parity): ``quiet`` behaves like
+    strictness 3 with tighter caps, ``chill`` keeps the defaults, and
+    ``assertive`` raises the findings cap and lowers the confidence bar.
+    Returns ``{}`` for strictness 2 / chill / absent profile (defaults). The
+    caller applies the keys (they are ``pr_reviewer`` section field names).
     """
-    level = (cfg or {}).get("strictness")
-    if level == 1:
+    cfg = cfg or {}
+    if "strictness" in cfg:
+        level = cfg.get("strictness")
+        if level == 1:
+            return {"num_max_findings": 5, "finding_confidence_threshold": 0.45}
+        if level == 3:
+            return {"num_max_findings": 2, "finding_confidence_threshold": 0.75}
+        return {}
+    profile = str(cfg.get("profile") or "").strip().lower()
+    if profile == "quiet":
+        return {"num_max_findings": 1, "finding_confidence_threshold": 0.8}
+    if profile == "assertive":
         return {"num_max_findings": 5, "finding_confidence_threshold": 0.45}
-    if level == 3:
-        return {"num_max_findings": 2, "finding_confidence_threshold": 0.75}
     return {}
 
 

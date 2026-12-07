@@ -466,7 +466,7 @@ def apply_repo_review_file_filter(diff_files: list, git_provider: GitProvider) -
                 break
         cfg = repo_review_config.load_repo_review_config(repo, git_provider)
         kept = diff_files
-        if cfg.get("ignorePatterns"):
+        if cfg.get("ignorePatterns") or cfg.get("pathFilters"):
             kept = [
                 file for file in kept
                 if not any(repo_review_config.is_ignored_path(cfg, p)

@@ -2793,6 +2793,39 @@ class PRReviewer:
             get_logger().warning(
                 f"Static triage context skipped: {type(e).__name__}: {e}")
 
+    def _attach_path_instructions(self) -> None:
+        """Append per-glob ``pathInstructions`` blocks to ``repo_context``.
+
+        CodeRabbit parity: ``.shino-review.json`` (or ``.coderabbit.yaml``)
+        ``pathInstructions`` entries whose glob matches at least one changed
+        file are rendered as ``### Path instructions: <glob>`` sections. The
+        matching/dedupe/size-cap logic lives in
+        ``repo_review_config.path_instruction_blocks``; this method only
+        enumerates the changed files and merges the result into the var.
+        Idempotent like the sibling attach methods; fails open.
+        """
+        try:
+            cfg = self._repo_review_config()
+            if not cfg.get("pathInstructions"):
+                return
+            blocks = repo_review_config.path_instruction_blocks(
+                cfg, self._repo_knowledge_paths())
+        except Exception as e:
+            get_logger().warning(
+                f"Path instructions skipped: {type(e).__name__}: {e}")
+            return
+        if not blocks:
+            return
+        block = "\n\n".join(blocks)
+        existing = self.vars.get("repo_context", "") or ""
+        # vars may already carry blocks from an earlier attempt; strip them.
+        existing = re.sub(
+            r"(?ms)^### Path instructions: [^\n]*\n.*?(?=^### Path instructions:|\Z)",
+            "", existing,
+        ).rstrip()
+        self.vars["repo_context"] = f"{existing}\n\n{block}" if existing else block
+        self._mark_context_source("path instructions")
+
     def _repo_knowledge_paths(self) -> list[str]:
         try:
             paths = self.git_provider.get_pr_file_paths()
@@ -2919,6 +2952,7 @@ class PRReviewer:
             self._attach_team_learnings()
             self._attach_repo_instructions()
             self._attach_static_triage_context()
+            self._attach_path_instructions()
         if chunking_enabled and (self.remaining_files_list or has_incomplete_chunk_plan):
             prepared_diff = output if isinstance(output, PreparedPRDiff) else None
             if await self._prepare_chunked_prediction(model, prepared_diff):

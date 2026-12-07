@@ -26,7 +26,9 @@ from pr_agent.agent.pr_agent import PRAgent, prepare_command
 from pr_agent.agent.request_policy import RequestOutcome
 from pr_agent.algo import (
     ci_feedback,
+    circuit_state,
     label_suggester,
+    pr_pause_state,
     pr_processing,
     repo_review_config,
     review_run_store,
@@ -637,6 +639,353 @@ def _handle_info_command(body: dict, api_url: str,
     return True
 
 
+# /pause, /ignore, /resume, /rate(-limit), /limits, /quota, /repo-config (aka /configuration) and
+# /resolve are local deterministic commands (CodeRabbit parity), intercepted
+# here like the learning/info commands so they never reach the agent's command
+# table. /pause|/ignore|/resume and /resolve mutate state and require a
+# write-level author_association (same gate as /remember); the read-only
+# status/repo-config commands are open to any non-bot commenter. Bot authors are
+# always ignored to avoid loops.
+_STATE_COMMAND_RE = re.compile(
+    r"^/\s*(?P<cmd>pause|ignore|resume|rate-limit|limits|quota|rate|repo-config|configuration|resolve)\b",
+    re.IGNORECASE)
+_RATE_RUN_LIMIT = 20
+_RESOLVE_MAX_THREADS = 50
+_CONFIG_JSON_MAX_CHARS = 3500
+_CONFIG_COMMENT_MAX_CHARS = 3900
+
+
+def _handle_pause_command(api_url: str, provider, cmd: str, login: str) -> None:
+    """``/pause``|``/ignore``|``/resume`` — per-PR auto-review pause state."""
+    repo, pr = _repo_pr_from_api_url(api_url)
+    if not repo or pr is None:
+        get_logger().warning(f"Pause command '{cmd}' without a repo+PR in {api_url=}")
+        return
+    if cmd in ("pause", "ignore"):
+        ok = pr_pause_state.pause(repo, pr, by=login)
+        text = ("⏸️ Auto-reviews paused for this PR. Comment `/resume` to re-enable them."
+                if ok else
+                "⚠️ Could not pause auto-reviews — pause state storage is unavailable.")
+    else:
+        ok = pr_pause_state.resume(repo, pr)
+        text = ("▶️ Auto-reviews resumed for this PR."
+                if ok else
+                "⚠️ Could not resume auto-reviews — pause state storage is unavailable.")
+    try:
+        provider.publish_comment(text)
+    except Exception as e:
+        get_logger().warning(f"Pause command confirmation failed: {type(e).__name__}: {e}")
+
+
+def _handle_rate_command(api_url: str, provider) -> None:
+    """``/rate``|``/rate-limit``|``/limits``|``/quota`` — usage status comment."""
+    repo, pr = _repo_pr_from_api_url(api_url)
+    repo = repo or repo_slug_from_url(api_url)
+    lines = ["### Rate & usage", ""]
+    open_models = []
+    try:
+        models = (circuit_state.load_state() or {}).get("models") or {}
+        now = time.time()
+        for name, entry in models.items():
+            if not isinstance(entry, dict):
+                continue
+            try:
+                remaining = (float(entry.get("opened_at", 0))
+                             + float(entry.get("cooldown", 0)) - now)
+            except (TypeError, ValueError):
+                continue
+            if remaining > 0:
+                kind = str(entry.get("kind") or "error")
+                open_models.append(
+                    f"`{name}` ({kind}, ~{max(1, int(remaining))}s cooldown left)")
+    except Exception as e:
+        get_logger().warning(f"/rate circuit-state read failed: {type(e).__name__}: {e}")
+    lines.append("- Circuit breakers: " + (
+        ", ".join(open_models) if open_models else "none open"))
+    runs = []
+    if repo and pr is not None:
+        try:
+            runs = review_run_store.recent_runs_for_pr(
+                repo, pr, limit=_RATE_RUN_LIMIT) or []
+        except Exception as e:
+            get_logger().warning(f"/rate run-store read failed: {type(e).__name__}: {e}")
+    if runs:
+        counts: dict[str, int] = {}
+        durations = []
+        for record in runs:
+            outcome = str(record.get("outcome") or "unknown").lower()
+            counts[outcome] = counts.get(outcome, 0) + 1
+            try:
+                duration = float(record.get("duration_s") or 0)
+            except (TypeError, ValueError):
+                duration = 0.0
+            if duration > 0:
+                durations.append(duration)
+        parts = ", ".join(f"{count} {outcome}" for outcome, count in sorted(counts.items()))
+        avg = (f", avg {sum(durations) / len(durations):.0f}s"
+               if durations else "")
+        lines.append(f"- Last {len(runs)} run(s) on this PR: {parts}{avg}")
+    else:
+        lines.append("- Run history: no recorded runs for this PR")
+    lines.append("")
+    lines.append(f"<!-- shino-rate:{repo or 'unknown'}#{pr if pr is not None else '?'} -->")
+    try:
+        provider.publish_comment("\n".join(lines))
+    except Exception as e:
+        get_logger().warning(f"/rate comment failed: {type(e).__name__}: {e}")
+
+
+def _repo_config_file(provider) -> str:
+    """Best-effort name of the repo config file in effect, or "" when absent.
+
+    Mirrors ``repo_review_config.load_repo_review_config``'s source order —
+    a local checkout root is authoritative, otherwise the provider file API
+    probes ``CONFIG_FILE_CANDIDATES``. Used only for the /repo-config presence
+    note; the resolved config itself comes from the loader.
+    """
+    try:
+        root = repo_review_config._local_repo_root(provider)
+        if root is not None:
+            found = repo_review_config._read_local_config(root)
+            return found[0] if found else ""
+    except Exception as e:
+        get_logger().debug(f"/repo-config local-root probe failed: {type(e).__name__}: {e}")
+    fetch = getattr(provider, "get_repo_file_content", None)
+    if callable(fetch):
+        for candidate in repo_review_config.CONFIG_FILE_CANDIDATES:
+            try:
+                content = fetch(candidate)
+            except Exception:
+                content = ""
+            if isinstance(content, str) and content.strip():
+                return candidate
+    return ""
+
+
+_CONFIG_BOOL_FEATURES = (
+    ("reviewDrafts", "review draft PRs"),
+    ("oncePerPr", "at most one auto review per PR"),
+    ("statusCheck", "status-check publishing"),
+    ("autoEffort", "PR-size effort routing"),
+    ("mergeRiskLabels", "merge-risk labels"),
+    ("publishInProgressComment", "in-progress review comment"),
+    ("notifyOnReReview", "re-review notifications"),
+    ("showPreviousReviews", "previous-review context"),
+    ("showResolvedFindings", "resolved-findings section"),
+    ("showContextSources", "context-sources footer"),
+)
+
+
+def _config_feature_bullets(cfg: dict) -> list[str]:
+    """Short bullet list of the features the resolved config turns on."""
+    cfg = cfg or {}
+    bullets = []
+    auto_review = cfg.get("autoReview")
+    bullets.append(
+        "- `autoReview`: "
+        + (", ".join(str(e) for e in auto_review) if auto_review
+           else "default (all server-configured auto triggers)"))
+    bullets.append(
+        "- `oncePerPr`: " + ("on" if cfg.get("oncePerPr") else "off (default)"))
+    strictness = cfg.get("strictness")
+    profile = cfg.get("profile")
+    if strictness is not None:
+        bullets.append(f"- `strictness`: {strictness}")
+    elif profile:
+        bullets.append(f"- `profile`: {profile}")
+    routing = cfg.get("commentRouting")
+    if isinstance(routing, dict) and routing:
+        parts = ", ".join(f"{k}={v}" for k, v in sorted(routing.items()))
+        bullets.append(f"- `commentRouting`: {parts}")
+    filters = cfg.get("prFilters")
+    if isinstance(filters, dict):
+        active = [k for k, v in filters.items() if v]
+        if active:
+            bullets.append("- `prFilters`: " + ", ".join(sorted(active)))
+    for key, label in _CONFIG_BOOL_FEATURES:
+        if key in ("reviewDrafts", "oncePerPr") or key not in cfg:
+            continue
+        value = cfg.get(key)
+        if isinstance(value, bool):
+            bullets.append(f"- `{key}` ({label}): {'on' if value else 'off'}")
+        elif value:
+            bullets.append(f"- `{key}` ({label}): {value}")
+    path_filters = cfg.get("pathFilters")
+    if isinstance(path_filters, dict):
+        inc = len(path_filters.get("include") or [])
+        exc = len(path_filters.get("exclude") or [])
+        if inc or exc:
+            bullets.append(f"- `pathFilters`: {inc} include / {exc} exclude globs")
+    path_instructions = cfg.get("pathInstructions")
+    if isinstance(path_instructions, list) and path_instructions:
+        bullets.append(f"- `pathInstructions`: {len(path_instructions)} entr{'y' if len(path_instructions) == 1 else 'ies'}")
+    for key in ("maxFiles", "maxHunks"):
+        if key in cfg:
+            bullets.append(f"- `{key}`: {cfg[key]}")
+    return bullets
+
+
+def _handle_config_command(api_url: str, provider) -> None:
+    """``/repo-config`` (``/configuration``) — resolved repo config comment."""
+    repo, _ = _repo_pr_from_api_url(api_url)
+    repo = repo or repo_slug_from_url(api_url)
+    filename = _repo_config_file(provider)
+    try:
+        cfg = repo_review_config.load_repo_review_config(repo, provider)
+    except Exception as e:
+        get_logger().warning(f"/repo-config load failed: {type(e).__name__}: {e}")
+        cfg = {}
+    lines = ["### Review configuration", ""]
+    if not filename:
+        lines.append("No `.shino-review.json` / `.coderabbit.yaml` found for this repo — defaults apply.")
+    else:
+        lines.append(f"Resolved config from `{filename}`"
+                     + (f" for `{repo}`" if repo else "") + ":")
+        try:
+            rendered = (json.dumps(cfg, indent=2, ensure_ascii=False, sort_keys=True)
+                        if cfg else "{}")
+        except Exception:
+            rendered = "{}"
+        if len(rendered) > _CONFIG_JSON_MAX_CHARS:
+            rendered = rendered[:_CONFIG_JSON_MAX_CHARS] + "\n… (truncated)"
+        lines.append("```json\n" + rendered + "\n```")
+    bullets = _config_feature_bullets(cfg)
+    if bullets:
+        lines.append("")
+        lines.append("Effectively configured:")
+        lines.extend(bullets)
+    text = "\n".join(lines)
+    try:
+        provider.publish_comment(text[:_CONFIG_COMMENT_MAX_CHARS])
+    except Exception as e:
+        get_logger().warning(f"/repo-config comment failed: {type(e).__name__}: {e}")
+
+
+def _agent_thread_ids(provider) -> list[str]:
+    """Unresolved review-thread IDs authored by this app (bounded, fail-open)."""
+    ids: list[str] = []
+    lister = getattr(provider, "agent_review_thread_ids", None)
+    try:
+        if callable(lister):
+            result = lister(max_threads=_RESOLVE_MAX_THREADS)
+            if isinstance(result, (list, tuple)):
+                ids.extend(str(t) for t in result if t)
+    except Exception as e:
+        get_logger().warning(f"/resolve thread listing failed: {type(e).__name__}: {e}")
+    if not ids:
+        # Fallback for providers exposing only the key-issue iterator.
+        iter_roots = getattr(provider, "iter_agent_review_thread_roots", None)
+        if callable(iter_roots):
+            try:
+                for thread in iter_roots() or []:
+                    thread_id = thread.get("thread_id") if isinstance(thread, dict) else None
+                    if thread_id:
+                        ids.append(str(thread_id))
+                    if len(ids) >= _RESOLVE_MAX_THREADS:
+                        break
+            except Exception as e:
+                get_logger().warning(
+                    f"/resolve thread iteration failed: {type(e).__name__}: {e}")
+    return ids[:_RESOLVE_MAX_THREADS]
+
+
+def _handle_resolve_command(api_url: str, provider) -> None:
+    """``/resolve`` — resolve this app's open inline review threads."""
+    resolver = getattr(provider, "resolve_review_threads", None)
+    if not callable(resolver):
+        get_logger().warning("/resolve: provider does not support thread resolution")
+        return
+    ids = _agent_thread_ids(provider)
+    if not ids:
+        try:
+            provider.publish_comment("No open review threads from this app to resolve.")
+        except Exception as e:
+            get_logger().warning(f"/resolve comment failed: {type(e).__name__}: {e}")
+        return
+    try:
+        count = resolver(ids, max_threads=_RESOLVE_MAX_THREADS)
+    except Exception as e:
+        get_logger().warning(f"/resolve failed: {type(e).__name__}: {e}")
+        count = 0
+    try:
+        provider.publish_comment(
+            f"✅ Resolved {count} of {len(ids)} open review thread(s) from this app.")
+    except Exception as e:
+        get_logger().warning(f"/resolve comment failed: {type(e).__name__}: {e}")
+
+
+def _handle_state_command(body: dict, api_url: str,
+                          comment_body: str, provider) -> bool | None:
+    """Handle the local deterministic state/info commands above.
+
+    Returns True when the comment was one of ours (handled or deliberately
+    ignored), None otherwise. State-changing commands fail closed on a
+    missing ``author_association``; bot authors are always ignored.
+    """
+    if not isinstance(comment_body, str):
+        return None
+    match = _STATE_COMMAND_RE.match(comment_body)
+    if not match:
+        return None
+    comment = body.get("comment") or {}
+    user = comment.get("user") or {}
+    if str(user.get("type") or "").strip().lower() == "bot":
+        get_logger().info("Ignoring state command from bot author")
+        return True
+    cmd = match.group("cmd").lower()
+    if cmd in ("pause", "ignore", "resume", "resolve"):
+        association = str(comment.get("author_association") or "").upper()
+        if association not in _LEARNING_COMMAND_ASSOCIATIONS:
+            get_logger().info(
+                f"Ignoring '{cmd}' command from author_association={association or 'unknown'}")
+            return True
+    try:
+        if cmd in ("pause", "ignore", "resume"):
+            _handle_pause_command(api_url, provider, cmd, str(user.get("login") or ""))
+        elif cmd in ("rate", "rate-limit", "limits", "quota"):
+            _handle_rate_command(api_url, provider)
+        elif cmd in ("repo-config", "configuration"):
+            _handle_config_command(api_url, provider)
+        elif cmd == "resolve":
+            _handle_resolve_command(api_url, provider)
+    except Exception as e:
+        get_logger().warning(f"State command '{cmd}' failed: {type(e).__name__}: {e}")
+    return True
+
+
+# ``/review full`` and ``/full`` force a full-diff review for that run
+# (CodeRabbit ``full review`` parity): the delta-review watermark is bypassed
+# and the keyword is stripped so it cannot reach CliArgs as a stray arg.
+_FULL_REVIEW_RE = re.compile(
+    r"^\s*/\s*(?P<cmd>review|review_pr|auto_review|full)\b(?P<rest>.*)$",
+    re.IGNORECASE | re.DOTALL)
+_FULL_REVIEW_ARG_RE = re.compile(r"^\s+full\b(?P<tail>.*)$", re.IGNORECASE | re.DOTALL)
+
+
+def _expand_full_review_command(command):
+    """Rewrite ``/review full …`` / ``/full …`` to a plain review command.
+
+    Returns ``(command, is_full)``. ``is_full`` tells the caller to disable
+    delta scoping for this request only; the returned command never carries
+    the ``full`` keyword.
+    """
+    if not isinstance(command, str):
+        return command, False
+    match = _FULL_REVIEW_RE.match(command)
+    if not match:
+        return command, False
+    cmd = match.group("cmd").lower()
+    rest = match.group("rest") or ""
+    if cmd == "full":
+        # "/full review" would otherwise emit "/review review".
+        rest = re.sub(r"^\s+review\b", "", rest, count=1, flags=re.IGNORECASE)
+        return f"/review{rest}", True
+    arg_match = _FULL_REVIEW_ARG_RE.match(rest)
+    if not arg_match:
+        return command, False
+    return f"/{cmd}{arg_match.group('tail')}", True
+
+
 async def handle_comments_on_pr(body: dict[str, Any],
                                 event: str,
                                 sender: str,
@@ -703,6 +1052,15 @@ async def handle_comments_on_pr(body: dict[str, Any],
             # same interception pattern; they never reach the agent.
             if _handle_info_command(body, api_url, comment_body, provider) is not None:
                 return True
+            # /pause|/ignore|/resume|/rate*|/limits|/quota|/repo-config|/resolve —
+            # local deterministic commands (CodeRabbit parity); same
+            # interception pattern, never reach the agent.
+            if _handle_state_command(body, api_url, comment_body, provider) is not None:
+                return True
+            # /review full (and /full) forces a full-diff review for this run —
+            # the keyword is stripped before argv parsing and delta scoping is
+            # disabled for this request only.
+            comment_body, full_review = _expand_full_review_command(comment_body)
             # /review deep|fast presets become --pr_reviewer.* args; repo
             # strictness/statusCheck apply per-run. Manual commands always run
             # — repo prFilters/autoReview gate auto triggers only.
@@ -718,6 +1076,18 @@ async def handle_comments_on_pr(body: dict[str, Any],
             override_previous = (_apply_repo_review_overrides(
                 _repo_review_overrides(repo_cfg))
                 if is_review_cmd else {})
+            # /review full: disable the delta-review path for this request
+            # only; restored in `finally` alongside the repo overrides.
+            delta_flag_previous = None
+            if full_review:
+                try:
+                    delta_flag_previous = get_settings().get(
+                        "github_app.delta_review_enabled", False)
+                    get_settings().set("github_app.delta_review_enabled", False)
+                except Exception as e:
+                    get_logger().warning(
+                        f"Failed to disable delta review for /review full: {e}")
+                    delta_flag_previous = None
             async with _review_execution_slot(api_url):
                 try:
                     succeeded = await agent.handle_request(
@@ -727,6 +1097,13 @@ async def handle_comments_on_pr(body: dict[str, Any],
                         propagate_tool_errors=True)
                 finally:
                     _restore_repo_review_overrides(override_previous)
+                    if delta_flag_previous is not None:
+                        try:
+                            get_settings().set(
+                                "github_app.delta_review_enabled", delta_flag_previous)
+                        except Exception as e:
+                            get_logger().warning(
+                                f"Failed to restore delta_review_enabled: {e}")
             # Optional, and disabled by default: tell the author how the command ended without
             # adding another comment to the thread.
             if succeeded is RequestOutcome.SKIPPED:
@@ -1497,6 +1874,15 @@ async def _perform_auto_commands_github(commands_conf: str, agent: PRAgent, body
                 f"oncePerPr: already reviewed at {prior_run.get('ts')}, "
                 f"skipping auto commands for {api_url=}")
             return
+    # /pause|/ignore (CodeRabbit parity): a paused PR skips AUTO commands
+    # only — manual /review comments never reach this function.
+    pause_repo, pause_pr = _repo_pr_from_api_url(api_url)
+    if (pause_repo and pause_pr is not None
+            and pr_pause_state.is_paused(pause_repo, pause_pr)):
+        get_logger().info(
+            f"Auto reviews paused for {pause_repo}#{pause_pr}; "
+            f"skipping auto commands for {api_url=}")
+        return
     if commands_conf in ("pr_commands", "review_commands") and get_settings().config.disable_auto_feedback:
         # auto commands for PR/review, and auto feedback is disabled
         get_logger().info(f"Auto feedback is disabled, skipping auto commands for PR {api_url=}")
