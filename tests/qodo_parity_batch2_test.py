@@ -478,6 +478,7 @@ def test_re_review_marker_requires_prior_success(monkeypatch):
     assert reviewer._re_review_marker() == ""
     monkeypatch.setattr(pr.review_run_store, "recent_runs_for_pr",
                         lambda *a, **k: [{"head_sha": "old1234"}])
+    reviewer._prior_runs_cache = None  # history is cached per review
     assert reviewer._re_review_marker() == "\n\n*Updated for latest commit abc1234*"
     # Unresolvable head SHA still marks, without the sha.
     def _boom():
@@ -486,6 +487,7 @@ def test_re_review_marker_requires_prior_success(monkeypatch):
     assert reviewer._re_review_marker() == "\n\n*Updated for latest commit*"
     # Unparseable PR URL -> no marker even with history.
     reviewer.pr_url = "not-a-url"
+    reviewer._prior_runs_cache = None
     assert reviewer._re_review_marker() == ""
 
 
@@ -503,7 +505,8 @@ def test_prior_review_runs_filters_commands(monkeypatch):
     runs = reviewer._prior_review_runs(limit=2)
     assert runs == [{"head_sha": "x"}]
     assert seen["repo"] == "o/r" and seen["pr"] == 7
-    assert seen["outcome"] == "success" and seen["limit"] == 2
+    # The store is always queried for the max cache page (3); callers slice.
+    assert seen["outcome"] == "success" and seen["limit"] == 3
     assert seen["commands"] == pr._REVIEW_HISTORY_COMMANDS
 
 
@@ -522,6 +525,7 @@ def test_previous_reviews_line_format(monkeypatch):
     # No history -> empty.
     monkeypatch.setattr(pr.review_run_store, "recent_runs_for_pr",
                         lambda *a, **k: [])
+    reviewer._prior_runs_cache = None
     assert reviewer._previous_reviews_line() == ""
 
 

@@ -905,6 +905,11 @@ class PRReviewer:
         # Context feeds that actually contributed to this run's prompt, for
         # the showContextSources footer; label -> optional count/detail.
         self._context_sources = {}
+        # Lazy caches filled on first use; declared here so a reused instance
+        # can never inherit a previous run's config or dismissed findings.
+        self._repo_review_cfg_cache = None
+        self._dismissed_key_issues_cache = None
+        self._prior_runs_cache = None
         self.remaining_files_list = []
         self.partial_files_list = []
         self.prediction = None
@@ -1773,20 +1778,29 @@ class PRReviewer:
         Reads only the local run store (``repo_memory/review_runs.jsonl``) —
         the current run is recorded after this tool returns, so every record
         returned here is genuinely prior. Backs ``notifyOnReReview`` and
-        ``showPreviousReviews``; any store problem yields ``[]``.
+        ``showPreviousReviews``; any store problem yields ``[]``. The footer
+        asks for it twice per review (marker + history line), so the result
+        is cached on the instance — the store cannot change mid-review. The
+        cache always holds the max page (3); callers slice as needed.
         """
+        cached = getattr(self, "_prior_runs_cache", None)
+        if cached is not None:
+            return cached[:limit]
         try:
             repo, pr = review_run_store.parse_repo_pr(
                 getattr(self, "pr_url", "") or "")
             if not repo or pr is None:
-                return []
-            return review_run_store.recent_runs_for_pr(
-                repo, pr, limit=limit, outcome="success",
-                commands=_REVIEW_HISTORY_COMMANDS)
+                runs = []
+            else:
+                runs = review_run_store.recent_runs_for_pr(
+                    repo, pr, limit=3, outcome="success",
+                    commands=_REVIEW_HISTORY_COMMANDS)
         except Exception as e:
             get_logger().warning(
                 f"Prior review lookup failed: {type(e).__name__}: {e}")
-            return []
+            runs = []
+        self._prior_runs_cache = runs
+        return runs
 
     def _re_review_marker(self) -> str:
         """``*Updated for latest commit <sha>*`` line for re-reviews; "" otherwise.

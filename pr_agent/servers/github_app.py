@@ -546,6 +546,9 @@ def _handle_checks_command(api_url: str, provider) -> None:
     if any(marker in body for marker in markers for body in bodies):
         get_logger().info(f"/checks: summary for {head_sha[:7]} already posted")
         return
+    if not hasattr(provider, "get_pr_check_runs"):
+        get_logger().warning("/checks: provider does not support check runs")
+        return
     try:
         payload = provider.get_pr_check_runs()
         summary = ci_feedback.summarize_check_runs(
