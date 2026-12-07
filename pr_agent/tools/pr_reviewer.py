@@ -53,6 +53,7 @@ from pr_agent.algo.pr_processing import (
 )
 from pr_agent.algo.prompt_fragments import render_diff_hunk_format
 from pr_agent.algo.repo_context import build_repo_context
+from pr_agent.algo import repo_review_config
 from pr_agent.algo.repo_knowledge import collect_repo_knowledge
 from pr_agent.algo.review_fingerprint import (
     compute_review_fingerprint,
@@ -339,6 +340,136 @@ def compute_outdated_rate(state) -> tuple[float, int, int] | None:
         if isinstance(finding, dict) and finding.get("state") == "RESOLVED"
     )
     return resolved / len(findings), resolved, len(findings)
+
+
+# --- Qodo-parity v2: comment routing, context footer, risk hints ------------
+# Severity rank for commentRouting.inlineMinSeverity and the summary cap:
+# lower is more severe; unclassifiable findings count as P2.
+_SEVERITY_RANK = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
+# Summary findings list cap when a repo opts into commentRouting without an
+# explicit maxSummaryFindings (0 in the config disables the cap entirely).
+_DEFAULT_SUMMARY_FINDINGS_CAP = 10
+# "large diff" factor thresholds for the merge-readiness hint; chunked
+# reviews count as large regardless of the file/hunk counts.
+_LARGE_DIFF_MIN_FILES = 20
+_LARGE_DIFF_MIN_HUNKS = 100
+_MERGE_RISK_FACTOR_LIMIT = 3
+# Canonical display order for the context-sources footer line.
+_CONTEXT_SOURCE_ORDER = (
+    "repo knowledge", "repo instructions", "team learnings",
+    "static triage", "repo rules", "cross-file context", "delta review",
+)
+
+
+def _issue_severity_rank(issue) -> int:
+    """P0-P3 rank (0 = highest) for routing decisions; P2 when unclassifiable."""
+    if not isinstance(issue, dict):
+        return _SEVERITY_RANK["P2"]
+    try:
+        header = str(issue.get("issue_header") or "")
+        content = str(issue.get("issue_content") or issue.get("body") or "")
+        return _SEVERITY_RANK.get(classify_issue_severity(header, content).p_code,
+                                  _SEVERITY_RANK["P2"])
+    except Exception:
+        return _SEVERITY_RANK["P2"]
+
+
+def _issue_meets_inline_floor(issue, floor) -> bool:
+    """True when the finding is at or above the inlineMinSeverity floor.
+
+    An absent/invalid floor admits everything (current all-or-nothing
+    behaviour); a valid P0-P3 floor admits ranks <= the floor's rank.
+    """
+    floor_rank = _SEVERITY_RANK.get(str(floor or "").strip().upper())
+    if floor_rank is None:
+        return True
+    return _issue_severity_rank(issue) <= floor_rank
+
+
+def _summary_findings_cap(repo_cfg) -> int | None:
+    """Display cap for the summary findings list; None = render all.
+
+    Applies only when the repo opted into ``commentRouting``; an explicit
+    ``maxSummaryFindings: 0`` disables the cap, an absent key defaults to
+    ``_DEFAULT_SUMMARY_FINDINGS_CAP``.
+    """
+    routing = (repo_cfg or {}).get("commentRouting")
+    if not isinstance(routing, dict):
+        return None
+    value = routing.get("maxSummaryFindings")
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if value > 0 else None
+    return _DEFAULT_SUMMARY_FINDINGS_CAP
+
+
+def _top_findings_by_severity(issues: list, cap: int) -> tuple[list, int]:
+    """Split ``issues`` into (top-``cap`` by severity, dropped count).
+
+    Selection is severity-first but the kept list preserves the original
+    ordering, so the summary reads exactly like an untruncated one.
+    """
+    if cap <= 0 or len(issues) <= cap:
+        return list(issues), 0
+    ranked = sorted(enumerate(issues),
+                    key=lambda item: (_issue_severity_rank(item[1]), item[0]))
+    keep = {index for index, _issue in ranked[:cap]}
+    kept = [issue for index, issue in enumerate(issues) if index in keep]
+    return kept, len(issues) - cap
+
+
+def _merge_risk_factor_hints(issues, *, num_files=0, num_hunks=0,
+                             chunked=False) -> list:
+    """Up to ``_MERGE_RISK_FACTOR_LIMIT`` deterministic tokens explaining a
+    sub-4.0 merge-readiness score: P0/P1 finding counts, large diff, security.
+    """
+    p0 = p1 = 0
+    has_security = False
+    for issue in issues or []:
+        if not isinstance(issue, dict):
+            continue
+        header = str(issue.get("issue_header") or "")
+        content = str(issue.get("issue_content") or issue.get("body") or "")
+        try:
+            severity = classify_issue_severity(header, content)
+        except Exception:
+            continue
+        if severity.p_code == "P0":
+            p0 += 1
+        elif severity.p_code == "P1":
+            p1 += 1
+        if severity.is_security:
+            has_security = True
+    factors = []
+    if p0:
+        factors.append(f"{p0}×P0")
+    if p1:
+        factors.append(f"{p1}×P1")
+    if (chunked or (num_files or 0) >= _LARGE_DIFF_MIN_FILES
+            or (num_hunks or 0) >= _LARGE_DIFF_MIN_HUNKS):
+        factors.append("large diff")
+    if has_security:
+        factors.append("security")
+    return factors[:_MERGE_RISK_FACTOR_LIMIT]
+
+
+def _format_context_sources(sources) -> str:
+    """One-line ``<sub>Context: ...</sub>`` footer for feeds that contributed.
+
+    ``sources`` maps a feed label to an optional detail (e.g. a count);
+    labels render as ``name`` or ``name (detail)``. "" when nothing beyond
+    the diff was used.
+    """
+    if not isinstance(sources, dict) or not sources:
+        return ""
+    ordered = [label for label in _CONTEXT_SOURCE_ORDER if label in sources]
+    ordered += [label for label in sources if label not in _CONTEXT_SOURCE_ORDER]
+    parts = [
+        f"{label} ({sources[label]})" if sources[label] else label
+        for label in ordered
+    ]
+    return f"<sub>Context: {', '.join(parts)}</sub>" if parts else ""
 
 
 # --- P2-10 ticket-aware validation: AC traceability -------------------------
@@ -703,6 +834,10 @@ class PRReviewer:
         # set in _prepare_pr_review and reused by the run record so the
         # comment footer and repo_memory/review_runs.jsonl always agree.
         self._merge_readiness_score = None
+        self._merge_readiness_factors = []
+        # Context feeds that actually contributed to this run's prompt, for
+        # the showContextSources footer; label -> optional count/detail.
+        self._context_sources = {}
         self.remaining_files_list = []
         self.partial_files_list = []
         self.prediction = None
@@ -1515,12 +1650,47 @@ class PRReviewer:
             return ""
         return render_previous_findings(parsed.state, max_chars, self._load_dismissed_key_issues())
 
+    def _mark_context_source(self, label: str, detail=None) -> None:
+        """Record a context feed for the showContextSources footer.
+
+        Lazily creates the dict so attach methods stay safe on reviewers
+        built without ``__init__`` (tests, partial constructions).
+        """
+        sources = getattr(self, "_context_sources", None)
+        if sources is None:
+            sources = self._context_sources = {}
+        sources[label] = detail
+
+    def _repo_review_config(self) -> dict:
+        """This PR's ``.shino-review.json``; ``{}`` on any failure.
+
+        Loaded lazily through the provider (repo-slug keyed cache in
+        ``repo_review_config``), so it is per-repo and cannot leak across
+        requests. Used for the Qodo-parity display/routing knobs that are not
+        flat ``pr_reviewer.*`` settings (commentRouting, showResolvedFindings,
+        showContextSources, summary cap).
+        """
+        cached = getattr(self, "_repo_review_cfg_cache", None)
+        if cached is None:
+            try:
+                cached = repo_review_config.load_repo_review_config(
+                    source=self.git_provider) or {}
+            except Exception as e:
+                get_logger().warning(
+                    f"Repo review config unavailable: {type(e).__name__}: {e}")
+                cached = {}
+            self._repo_review_cfg_cache = cached
+        return cached
+
     def _load_dismissed_key_issues(self) -> list[dict]:
         """Return inline key issues whose threads indicate an eligible dismissal, newest first.
 
         Only threads PR-Agent verifiably opened count. Providers determine eligible dismissal statuses;
         Azure infers a decision from an explicit dismissal differing from its configured creation default.
         """
+        cached = getattr(self, "_dismissed_key_issues_cache", None)
+        if cached is not None:
+            return cached
         dismissed = []
         try:
             for thread in self.git_provider._iter_review_threads():
@@ -1529,14 +1699,56 @@ class PRReviewer:
                     continue
                 finding = {"path": thread.file, "body": strip_markers(thread.suggestion).strip(),
                            "line_start": thread.start_line, "line_end": thread.end_line}
+                # Comments published by this version embed the state finding id;
+                # keeping it lets the resolved-findings section match the state
+                # store exactly instead of relying on a body-fingerprint guess.
+                marker = _FINDING_THREAD_MARKER_RE.search(thread.suggestion or "")
+                if marker:
+                    finding["thread_finding_id"] = marker.group(1).lower()
                 replies = thread.text_replies()
                 if replies:
                     finding["reply"] = replies[-1][1][:DISCUSSION_CONTEXT_MAX_MESSAGE_CHARS]
                 dismissed.append(finding)
         except Exception as e:
             get_logger().warning(f"Could not read resolved key-issue threads, error: {e}")
-            return []
+            dismissed = []
+        # Cached: _load_previous_findings_context and the resolved-findings
+        # section both need this within one run, and the threads cannot change
+        # mid-review.
+        self._dismissed_key_issues_cache = dismissed
         return dismissed
+
+    def _resolved_section_extras(self, state) -> list[dict]:
+        """DISMISSED findings for the collapsed resolved-findings section.
+
+        Findings a human resolved on an inline thread without a code fix are
+        not in the state store (which only tracks ACTIVE/RESOLVED), so they
+        are merged in as extra entries. Anything the new state still tracks
+        as ACTIVE is excluded — it is not resolved.
+        """
+        try:
+            active_ids = {
+                finding.get("finding_id")
+                for finding in ((state or {}).get("findings") or [])
+                if isinstance(finding, dict) and finding.get("state") == "ACTIVE"
+            }
+            extras = []
+            for dismissed in self._load_dismissed_key_issues():
+                normalized = normalize_finding(dismissed)
+                if normalized is None:
+                    continue
+                marker_id = str(dismissed.get("thread_finding_id") or "").strip().lower()
+                if marker_id:
+                    normalized["finding_id"] = marker_id
+                if normalized["finding_id"] in active_ids:
+                    continue
+                normalized["state"] = "DISMISSED"
+                extras.append(normalized)
+            return extras
+        except Exception as e:
+            get_logger().warning(
+                f"Resolved-findings extras skipped: {type(e).__name__}: {e}")
+            return []
 
     @staticmethod
     def _review_finding_from_issue(issue: dict) -> dict | None:
@@ -1817,6 +2029,8 @@ class PRReviewer:
                                      if extra_context else repo_context)
             except Exception as e:
                 get_logger().warning(f"Verifier repo context skipped: {type(e).__name__}: {e}")
+            if extra_context:
+                self._mark_context_source("cross-file context")
             result = verify_findings(
                 issues,
                 self.patches_diff,
@@ -2203,6 +2417,7 @@ class PRReviewer:
         if chunks:
             appended = "\n".join(chunks)
             self.vars["extra_instructions"] = (extra + "\n" + appended).strip() if extra else appended
+            self._mark_context_source("repo rules")
         try:
             if extract_developer_suppressions is not None:
                 self._shino_suppressions = extract_developer_suppressions(self.git_provider) or None
@@ -2245,6 +2460,7 @@ class PRReviewer:
             "", existing, flags=re.DOTALL,
         ).rstrip()
         self.vars["repo_context"] = f"{existing}\n\n{block}" if existing else block
+        self._mark_context_source("repo knowledge")
 
     def _attach_team_learnings(self) -> None:
         """Append the TEAM FEEDBACK block (P4.2 repo learnings) to ``repo_context``.
@@ -2274,6 +2490,15 @@ class PRReviewer:
             "", existing, flags=re.DOTALL,
         ).rstrip()
         self.vars["repo_context"] = f"{existing}\n\n{block}" if existing else block
+        learnings_count = None
+        try:
+            records = repo_learnings.load_learnings(self._repo_slug_for_settings())
+            is_signal = getattr(repo_learnings, "_is_signal", None)
+            learnings_count = sum(
+                1 for record in records if is_signal is None or is_signal(record))
+        except Exception:
+            learnings_count = None
+        self._mark_context_source("team learnings", learnings_count or None)
 
     def _attach_repo_instructions(self) -> None:
         """Append the repo's own review-instructions file (P0-9) to ``repo_context``.
@@ -2301,6 +2526,7 @@ class PRReviewer:
         existing = self.vars.get("repo_context", "") or ""
         existing = _REPO_INSTRUCTIONS_SECTION_RE.sub("", existing).rstrip()
         self.vars["repo_context"] = f"{existing}\n\n{block}" if existing else block
+        self._mark_context_source("repo instructions")
 
     def _attach_static_triage_context(self) -> None:
         """Append top linter findings to ``repo_context`` before the LLM call.
@@ -2356,6 +2582,8 @@ class PRReviewer:
                 "", existing, flags=re.DOTALL,
             ).rstrip()
             self.vars["repo_context"] = f"{existing}\n\n{block}" if existing else block
+            triage_count = len(getattr(result, "findings", None) or [])
+            self._mark_context_source("static triage", triage_count or None)
         except Exception as e:
             get_logger().warning(
                 f"Static triage context skipped: {type(e).__name__}: {e}")
@@ -2378,6 +2606,26 @@ class PRReviewer:
             elif getattr(p, "filename", None):
                 out.append(p.filename)
         return out
+
+    def _pr_size_files(self) -> int:
+        """Changed-file count for the merge-risk factor hint; 0 when unknown."""
+        value = (getattr(self, "vars", None) or {}).get("num_pr_files")
+        if isinstance(value, int) and not isinstance(value, bool):
+            return value
+        try:
+            return len(self.git_provider.get_diff_files() or [])
+        except Exception:
+            return 0
+
+    def _pr_size_hunks(self) -> int:
+        """Diff hunk count (``@@`` headers) for the merge-risk factor hint."""
+        diff = self.patches_diff if isinstance(self.patches_diff, str) else ""
+        if not diff:
+            return 0
+        try:
+            return len(re.findall(r"(?m)^@@", diff))
+        except Exception:
+            return 0
 
     def _repo_slug_for_settings(self) -> str:
         try:
@@ -3011,10 +3259,17 @@ class PRReviewer:
         # the same issues the summary renders, so REFUTED/confidence-gated
         # findings never lower it. Best-effort; never blocks the review.
         try:
-            self._merge_readiness_score = compute_review_score(
-                (data.get("review") or {}).get("key_issues_to_review"))
+            score_issues = (data.get("review") or {}).get("key_issues_to_review")
+            self._merge_readiness_score = compute_review_score(score_issues)
+            self._merge_readiness_factors = _merge_risk_factor_hints(
+                score_issues,
+                num_files=self._pr_size_files(),
+                num_hunks=self._pr_size_hunks(),
+                chunked=self.review_chunk_count > 1,
+            )
         except Exception:
             self._merge_readiness_score = None
+            self._merge_readiness_factors = []
 
         structured_publisher = getattr(self.git_provider, "publish_structured_review", None)
         if callable(structured_publisher) or review_json_output_path.get():
@@ -3060,8 +3315,29 @@ class PRReviewer:
         except Exception as e:
             get_logger().error(f"Failed to apply benchmark review formatting: {e}")
 
-        if get_settings().config.publish_output and get_settings().pr_reviewer.get('inline_key_issues', False):
-            data = self._publish_key_issues_as_inline_comments(data)
+        repo_cfg = self._repo_review_config()
+        comment_routing = repo_cfg.get("commentRouting")
+        # A commentRouting block is the per-repo opt-in for inline comments
+        # (Qodo comments_location_policy): it enables inline publishing even
+        # when the global inline_key_issues setting is off.
+        inline_routing = comment_routing if isinstance(comment_routing, dict) else None
+        if (get_settings().config.publish_output
+                and (get_settings().pr_reviewer.get('inline_key_issues', False)
+                     or inline_routing is not None)):
+            data = self._publish_key_issues_as_inline_comments(data, routing=inline_routing)
+
+        # Summary findings cap (commentRouting.maxSummaryFindings): display-only
+        # truncation — the full list still feeds state/sinks below via restore.
+        summary_cap = _summary_findings_cap(repo_cfg)
+        truncated_findings = 0
+        full_summary_issues = None
+        if summary_cap:
+            review_issues = (data.get("review") or {}).get("key_issues_to_review")
+            if isinstance(review_issues, list) and len(review_issues) > summary_cap:
+                kept_issues, truncated_findings = _top_findings_by_severity(
+                    review_issues, summary_cap)
+                full_summary_issues = review_issues
+                data["review"]["key_issues_to_review"] = kept_issues
 
         incremental_review_markdown_text = None
         # Add incremental review section
@@ -3081,6 +3357,15 @@ class PRReviewer:
                 markdown_text = benchmark_markdown
         except Exception as e:
             get_logger().error(f"Failed to apply benchmark review formatting: {e}")
+
+        if full_summary_issues is not None:
+            # Restore the complete finding list for sinks/labels/state; the cap
+            # truncated only what the markdown above rendered.
+            data["review"]["key_issues_to_review"] = full_summary_issues
+        if truncated_findings:
+            markdown_text = (markdown_text or "") + (
+                f"\n\n<sub>…and {truncated_findings} more findings — "
+                "see inline comments or the dashboard.</sub>")
 
         if self.review_chunk_count > 1:
             markdown_text += (
@@ -3145,10 +3430,36 @@ class PRReviewer:
 
         # One-line merge-readiness footer; the same value is stored on the
         # run record (see pr_agent._record_review_run) for the dashboard.
+        # Below 4.0 a short deterministic factor hint explains the score.
         if self._merge_readiness_score is not None:
+            factor_hint = ""
+            factors = getattr(self, "_merge_readiness_factors", None) or []
+            if self._merge_readiness_score < 4.0 and factors:
+                factor_hint = f" (factors: {', '.join(factors)})"
             markdown_text = (markdown_text or "") + (
                 f"\n\n<sub>Merge readiness score: "
-                f"{self._merge_readiness_score:.1f}/5</sub>")
+                f"{self._merge_readiness_score:.1f}/5{factor_hint}</sub>")
+
+        # Context-sources footer (showContextSources, default on): lists the
+        # non-diff feeds that actually contributed to this run's prompt; ""
+        # (no line) when only the diff was used.
+        if repo_cfg.get("showContextSources") is not False:
+            context_sources = dict(getattr(self, "_context_sources", None) or {})
+            if getattr(getattr(self, "incremental", None), "is_incremental", False):
+                context_sources["delta review"] = None
+            context_line = _format_context_sources(context_sources)
+            if context_line:
+                markdown_text = (markdown_text or "") + f"\n\n{context_line}"
+
+        # Resolved-findings section gate (showResolvedFindings, default on);
+        # DISMISSED inline threads merge in as extras when the state store is
+        # in play. Only computed when a state result exists to render against.
+        show_resolved_findings = repo_cfg.get("showResolvedFindings") is not False
+        resolved_extras = (
+            self._resolved_section_extras(self._review_state_result.state)
+            if show_resolved_findings and self._review_state_result is not None
+            else []
+        )
 
         if self._review_state_result is not None:
             state_result = self._review_state_result
@@ -3157,6 +3468,8 @@ class PRReviewer:
                     markdown_text or "",
                     state_result.state,
                     max_chars=self._review_comment_max_chars(),
+                    include_resolved=show_resolved_findings,
+                    extra_resolved=resolved_extras,
                 )
             except ValueError as error:
                 previous_state = getattr(self, "_review_finding_previous_state", None)
@@ -3173,6 +3486,8 @@ class PRReviewer:
                             markdown_text or "",
                             previous_state,
                             max_chars=self._review_comment_max_chars(),
+                            include_resolved=show_resolved_findings,
+                            extra_resolved=resolved_extras,
                         )
                     except ValueError as previous_error:
                         get_logger().warning(
@@ -3295,10 +3610,19 @@ class PRReviewer:
             return set()
         return {fingerprint for fingerprint in fingerprints if store.seen(fingerprint)}
 
-    def _publish_key_issues_as_inline_comments(self, data: dict) -> dict:
+    def _publish_key_issues_as_inline_comments(self, data: dict,
+                                               routing: dict | None = None) -> dict:
         issues = (data.get("review") or {}).get("key_issues_to_review")
         if not isinstance(issues, list) or not issues:
             return data
+        # commentRouting knobs (repo config): inlineMinSeverity floors which
+        # findings may go inline (the rest stay in the summary); maxInlineFindings
+        # caps new inline comments per review — overflow stays summary-only.
+        routing = routing if isinstance(routing, dict) else {}
+        inline_floor = routing.get("inlineMinSeverity")
+        max_inline = routing.get("maxInlineFindings")
+        if isinstance(max_inline, bool) or not isinstance(max_inline, int) or max_inline <= 0:
+            max_inline = None
         if not self._can_verify_inline_key_issue_publication():
             get_logger().info("Inline key-issue publishing is not verifiable for this provider; "
                               "keeping findings in the review summary")
@@ -3324,6 +3648,9 @@ class PRReviewer:
         published = 0
         for issue in issues:
             try:
+                if not _issue_meets_inline_floor(issue, inline_floor):
+                    remaining_issues.append(issue)
+                    continue
                 comment = self._build_key_issue_comment(issue, diff_files)
                 if comment is None:
                     remaining_issues.append(issue)
@@ -3336,6 +3663,11 @@ class PRReviewer:
                     fingerprint, comment["relevant_lines_start"], comment["relevant_lines_end"])
                 if location_fingerprint in candidate_comments:
                     candidate_issues[location_fingerprint].append(issue)
+                    continue
+                # Cap counts distinct inline comments, not findings: extra
+                # findings sharing an already-candidate location still join it.
+                if max_inline is not None and len(candidate_comments) >= max_inline:
+                    remaining_issues.append(issue)
                     continue
                 max_chars = next(
                     (getattr(self.git_provider, attr) for attr in

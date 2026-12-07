@@ -636,6 +636,12 @@ class PRHelpMessage:
                         "[commenting on a PR](https://docs.pr-agent.ai/usage-guide/automations_and_usage/#online-usage)."
                     )
 
+                pr_comment += (
+                    "\n\nAdditional commands: `/checks` summarizes CI check results for the "
+                    "PR head, `/labels` suggests labels from the changed files, and "
+                    "`/remember` + `/fp` teach repo review learnings (collaborators only)."
+                )
+
                 if get_settings().config.publish_output:
                     self.git_provider.publish_comment(pr_comment)
         except Exception as e:

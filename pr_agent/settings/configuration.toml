@@ -260,6 +260,23 @@ num_max_findings = 3
 # the global values apply. Files the root .gitattributes marks
 # `linguist-generated` are always excluded from review diffs automatically —
 # no config key needed.
+# Qodo-parity v2 keys (all optional, deterministic — no extra model calls):
+#   "commentRouting": {"inlineMinSeverity": "P0"-"P3", "maxInlineFindings": N,
+#                      "maxSummaryFindings": N}
+#     The block's presence opts the repo into inline key-issue comments even
+#     when inline_key_issues=false below. inlineMinSeverity keeps only
+#     findings at/above that severity inline (rest stay summary-only);
+#     maxInlineFindings caps new inline comments per review (0/absent = no
+#     cap); maxSummaryFindings caps findings rendered in the summary
+#     (absent = 10, 0 = no cap).
+#   "showResolvedFindings": bool (default true) — collapsed "Resolved
+#     findings" section in the summary comment on re-reviews.
+#   "showContextSources": bool (default true) — one-line footer listing the
+#     context feeds that contributed (repo knowledge, learnings, triage...).
+#   prFilters gains "ignoreTitles" (case-insensitive regex on the PR title),
+#   "allowOnlyFolders" (fnmatch globs; auto-review only runs when the diff
+#   touches a listed folder — needs the provider's file list, fails open),
+#   "ignoreBotAuthors" (case-insensitive substring on the author login).
 # `/review deep`  -> num_max_findings=6, finding_confidence_threshold=0.5
 # `/review fast`  -> num_max_findings=2, finding_confidence_threshold=0.75
 # Both presets and strictness are request-scoped and restored after the run.

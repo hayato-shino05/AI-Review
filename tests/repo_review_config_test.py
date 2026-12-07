@@ -274,6 +274,78 @@ def test_status_check_override():
     assert rrc.status_check_override(None) == {}
 
 
+def test_sanitize_comment_routing_and_display_flags():
+    cfg = rrc._sanitize({
+        "commentRouting": {
+            "inlineMinSeverity": "p1",
+            "maxInlineFindings": 5,
+            "maxSummaryFindings": 0,
+            "bogus": 1,
+        },
+        "showResolvedFindings": False,
+        "showContextSources": "yes",  # non-bool dropped
+        "unknownKey": 1,
+    })
+    assert cfg["commentRouting"] == {
+        "inlineMinSeverity": "P1", "maxInlineFindings": 5, "maxSummaryFindings": 0}
+    assert cfg["showResolvedFindings"] is False
+    assert "showContextSources" not in cfg
+
+
+def test_sanitize_comment_routing_presence_is_opt_in():
+    # An empty object still marks the key present — consumers treat dict
+    # presence (not truthiness) as the per-repo inline opt-in.
+    assert rrc._sanitize({"commentRouting": {}}) == {"commentRouting": {}}
+    # Non-dict values are dropped entirely.
+    assert "commentRouting" not in rrc._sanitize({"commentRouting": "yes"})
+    # Bad severity / negative counts are dropped with a warning, not fatal.
+    cfg = rrc._sanitize({"commentRouting": {
+        "inlineMinSeverity": "P9", "maxInlineFindings": -1, "maxSummaryFindings": "x"}})
+    assert cfg["commentRouting"] == {}
+
+
+def test_should_review_pr_ignore_titles():
+    cfg = {"prFilters": {"ignoreTitles": [r"^\[auto\]", r"bump\s+deps"]}}
+    assert rrc.should_review_pr(cfg, _meta(title="[Auto] sync lockfile"))[0] is False
+    # Case-insensitive regex search.
+    assert rrc.should_review_pr(cfg, _meta(title="Bump Deps: lodash"))[0] is False
+    assert rrc.should_review_pr(cfg, _meta(title="Fix login bug"))[0] is True
+    # Missing title cannot be evaluated -> fail open.
+    assert rrc.should_review_pr(cfg, _meta(title=""))[0] is True
+
+
+def test_should_review_pr_ignore_titles_bad_regex_fails_open():
+    cfg = {"prFilters": {"ignoreTitles": ["([unclosed", r"^auto"]}}
+    ok, _ = rrc.should_review_pr(cfg, _meta(title="auto-generated change"))
+    assert ok is False  # the valid pattern still applies
+    # The uncompilable pattern warns and is skipped -> fail open.
+    assert rrc.should_review_pr(cfg, _meta(title="normal change"))[0] is True
+
+
+def test_should_review_pr_ignore_bot_authors():
+    cfg = {"prFilters": {"ignoreBotAuthors": ["dependabot", "renovate"]}}
+    assert rrc.should_review_pr(cfg, _meta(author="dependabot[bot]"))[0] is False
+    assert rrc.should_review_pr(cfg, _meta(author="Renovate-Bot"))[0] is False
+    assert rrc.should_review_pr(cfg, _meta(author="alice"))[0] is True
+    # No author in pr_meta -> fail open.
+    assert rrc.should_review_pr(cfg, _meta(author=""))[0] is True
+
+
+def test_should_review_pr_allow_only_folders():
+    cfg = {"prFilters": {"allowOnlyFolders": ["src/**", "lib/*.py"]}}
+    # String paths.
+    assert rrc.should_review_pr(cfg, _meta(changed_files=["src/a/b.py"]))[0] is True
+    assert rrc.should_review_pr(cfg, _meta(changed_files=["docs/guide.md"]))[0] is False
+    # File-like dicts (provider PullRequestFile shapes).
+    assert rrc.should_review_pr(
+        cfg, _meta(changed_files=[{"filename": "lib/x.py"}]))[0] is True
+    assert rrc.should_review_pr(
+        cfg, _meta(changed_files=[{"new_path": "tests/t.py"}]))[0] is False
+    # Absent or empty file list -> fail open.
+    assert rrc.should_review_pr(cfg, _meta())[0] is True
+    assert rrc.should_review_pr(cfg, _meta(changed_files=[]))[0] is True
+
+
 def test_preset_to_args():
     deep = rrc.preset_to_args("deep")
     assert "--pr_reviewer.num_max_findings=6" in deep

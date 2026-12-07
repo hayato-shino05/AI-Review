@@ -24,7 +24,13 @@ from starlette_context.middleware import RawContextMiddleware
 
 from pr_agent.agent.pr_agent import PRAgent, prepare_command
 from pr_agent.agent.request_policy import RequestOutcome
-from pr_agent.algo import pr_processing, repo_review_config, review_run_store
+from pr_agent.algo import (
+    ci_feedback,
+    label_suggester,
+    pr_processing,
+    repo_review_config,
+    review_run_store,
+)
 from pr_agent.algo.repo_memory import repo_memory_root
 from pr_agent.algo.run_details import command_failed, init_run_details
 from pr_agent.algo.setting_utils import normalize_setting_list
@@ -476,6 +482,158 @@ def _handle_learning_command(body: dict[str, Any], api_url: str,
     return True
 
 
+# /checks and /labels are local deterministic commands (Qodo parity): like the
+# learning commands they are intercepted here and never reach the agent, where
+# an unknown command would record a failure run. Both are read-only info — any
+# commenter may use them — but bot-authored comments are ignored to avoid
+# loops (this app's own summary comments must not retrigger anything).
+_INFO_COMMAND_RE = re.compile(r"^/\s*(?P<cmd>checks|labels)\b", re.IGNORECASE)
+
+
+def _issue_comment_bodies(provider) -> list[str]:
+    """Best-effort list of existing PR comment bodies for dedup checks."""
+    try:
+        comments = provider.get_issue_comments()
+    except Exception as e:
+        get_logger().warning(f"Could not list issue comments: {type(e).__name__}: {e}")
+        return []
+    bodies = []
+    for comment in comments or []:
+        try:
+            body = (comment.get("body") if isinstance(comment, dict)
+                    else getattr(comment, "body", None))
+            if body:
+                bodies.append(str(body))
+        except Exception:
+            continue
+    return bodies
+
+
+def _provider_head_sha(provider) -> str:
+    """PR head SHA via the provider helper, with a PyGithub fallback."""
+    try:
+        sha = provider.get_pr_head_sha()
+        if sha:
+            return sha
+    except AttributeError:
+        pass
+    except Exception as e:
+        get_logger().warning(f"get_pr_head_sha failed: {type(e).__name__}: {e}")
+    try:
+        return str(provider.pr.head.sha or "")
+    except Exception as e:
+        get_logger().warning(f"Could not read PR head SHA: {type(e).__name__}: {e}")
+        return ""
+
+
+def _handle_checks_command(api_url: str, provider) -> None:
+    """``/checks`` — summarize failed CI check runs for the PR head."""
+    head_sha = _provider_head_sha(provider)
+    if not head_sha:
+        get_logger().warning("/checks: no head SHA available")
+        return
+    repo, _ = _repo_pr_from_api_url(api_url)
+    repo = repo or repo_slug_from_url(api_url)
+    # Dedup: one summary per head SHA. A marker for the same SHA means the
+    # thread already has this answer (or a recorded fetch error for it).
+    try:
+        bodies = _issue_comment_bodies(provider)
+    except Exception as e:
+        get_logger().warning(f"/checks dedup scan failed: {type(e).__name__}: {e}")
+        bodies = []
+    markers = (ci_feedback.checks_marker(head_sha),
+               ci_feedback.checks_error_marker(head_sha))
+    if any(marker in body for marker in markers for body in bodies):
+        get_logger().info(f"/checks: summary for {head_sha[:7]} already posted")
+        return
+    try:
+        payload = provider.get_pr_check_runs()
+        summary = ci_feedback.summarize_check_runs(
+            (payload or {}).get("check_runs"),
+            (payload or {}).get("statuses"))
+        text = ci_feedback.format_checks_comment(summary, head_sha, repo)
+    except Exception as e:
+        get_logger().warning(f"/checks fetch failed: {type(e).__name__}: {e}")
+        text = ci_feedback.format_checks_error_comment(head_sha)
+    try:
+        provider.publish_comment(text)
+    except Exception as e:
+        get_logger().warning(f"/checks comment failed: {type(e).__name__}: {e}")
+
+
+def _provider_pr_attr(provider, attr: str, default=""):
+    try:
+        value = getattr(getattr(provider, "pr", None), attr, default)
+        return value if value is not None else default
+    except Exception:
+        return default
+
+
+def _handle_labels_command(body: dict, api_url: str, provider) -> None:
+    """``/labels`` — deterministic label suggestions for the PR."""
+    issue = body.get("issue") or {}
+    title = _provider_pr_attr(provider, "title") or issue.get("title", "")
+    pr_body = _provider_pr_attr(provider, "body")
+    file_paths: list[str] = []
+    try:
+        for f in provider.get_diff_files() or []:
+            name = getattr(f, "filename", None) or (
+                f.get("filename") if isinstance(f, dict) else None)
+            if name:
+                file_paths.append(str(name))
+    except Exception as e:
+        get_logger().warning(f"/labels: get_diff_files failed: {type(e).__name__}: {e}")
+    if not file_paths:
+        try:
+            for f in provider.get_pr_file_paths() or []:
+                name = getattr(f, "filename", None)
+                if name:
+                    file_paths.append(str(name))
+        except Exception as e:
+            get_logger().warning(f"/labels: get_pr_file_paths failed: {type(e).__name__}: {e}")
+    commit_messages = ""
+    try:
+        commit_messages = str(provider.get_commit_messages() or "")[:2000]
+    except Exception as e:
+        get_logger().warning(f"/labels: get_commit_messages failed: {type(e).__name__}: {e}")
+    labels = label_suggester.suggest_labels(
+        title=title, body=pr_body, file_paths=file_paths,
+        commit_messages=commit_messages)
+    try:
+        provider.publish_comment(label_suggester.format_labels_comment(labels))
+    except Exception as e:
+        get_logger().warning(f"/labels comment failed: {type(e).__name__}: {e}")
+
+
+def _handle_info_command(body: dict, api_url: str,
+                         comment_body: str, provider) -> bool | None:
+    """Handle ``/checks`` and ``/labels`` comment commands.
+
+    Returns True when the comment was an info command (handled or
+    deliberately ignored), None when it is not one of ours. Failures are
+    fail-open: a broken fetch posts a short notice, nothing raises.
+    """
+    if not isinstance(comment_body, str):
+        return None
+    match = _INFO_COMMAND_RE.match(comment_body)
+    if not match:
+        return None
+    comment = body.get("comment") or {}
+    user = comment.get("user") or {}
+    if str(user.get("type") or "").strip().lower() == "bot":
+        get_logger().info("Ignoring info command from bot author")
+        return True
+    cmd = match.group("cmd").lower()
+    try:
+        if cmd == "checks":
+            _handle_checks_command(api_url, provider)
+        elif cmd == "labels":
+            _handle_labels_command(body, api_url, provider)
+    except Exception as e:
+        get_logger().warning(f"Info command '{cmd}' failed: {type(e).__name__}: {e}")
+    return True
+
+
 async def handle_comments_on_pr(body: dict[str, Any],
                                 event: str,
                                 sender: str,
@@ -537,6 +695,10 @@ async def handle_comments_on_pr(body: dict[str, Any],
             # reach the agent (an unknown command there would record a
             # failure run). Returns None for every other comment.
             if _handle_learning_command(body, api_url, comment_body, provider) is not None:
+                return True
+            # /checks and /labels are local deterministic info commands —
+            # same interception pattern; they never reach the agent.
+            if _handle_info_command(body, api_url, comment_body, provider) is not None:
                 return True
             # /review deep|fast presets become --pr_reviewer.* args; repo
             # strictness/statusCheck apply per-run. Manual commands always run
@@ -990,6 +1152,7 @@ def _pr_meta_from_body(body: dict[str, Any]) -> dict[str, Any]:
         "base_branch": base.get("ref") or "",
         "draft": bool(pull_request.get("draft")),
         "event": body.get("action") or "",
+        "title": pull_request.get("title") or "",
     }
 
 
@@ -1220,7 +1383,19 @@ async def _perform_auto_commands_github(commands_conf: str, agent: PRAgent, body
         get_logger().info(f"Skipping draft PR {api_url=}")
         return
     if repo_cfg:
-        allowed, reason = repo_review_config.should_review_pr(repo_cfg, _pr_meta_from_body(body))
+        pr_meta = _pr_meta_from_body(body)
+        # allowOnlyFolders needs the changed-file list, which webhook payloads
+        # don't carry — fetch it only when the repo actually configured the
+        # filter, and fail open on any error (empty list => filter passes).
+        filters = repo_cfg.get("prFilters") or {}
+        if filters.get("allowOnlyFolders"):
+            try:
+                folder_provider = get_git_provider_with_context(pr_url=api_url)
+                pr_meta["changed_files"] = folder_provider.get_pr_file_names()
+            except Exception as e:
+                get_logger().warning(
+                    f"allowOnlyFolders file fetch failed for {api_url=}: {e}")
+        allowed, reason = repo_review_config.should_review_pr(repo_cfg, pr_meta)
         if not allowed:
             get_logger().info(f"Repo review config skipping auto commands for {api_url=}: {reason}")
             return
