@@ -1,8 +1,9 @@
-/* feature/wiki.js — split from app.js */
+/* feature/wiki/wiki.js — split from app.js */
 "use strict";
 
 /* ---------- Wiki ---------- */
-let _wikiRepos = [], _wikiQ = "", _wikiDoc = null, _wikiPage = 0, _wikiBusy = false;
+let _wikiRepos = [], _wikiQ = "", _wikiDoc = null, _wikiPage = 0;
+let _wikiBusy = false, _wikiRepo = "";
 
 const fmtAgo = (iso) => {
   const ms = Date.now() - Date.parse(iso || "");
@@ -14,8 +15,10 @@ const fmtAgo = (iso) => {
   return Math.floor(s / 86400) + "d";
 };
 
+const wikiGo = repo => { location.hash = "#/wiki/" + encodeURIComponent(repo); };
+
 async function renderWiki() {
-  _wikiRepos = []; _wikiQ = ""; _wikiDoc = null;
+  _wikiRepos = []; _wikiQ = ""; _wikiDoc = null; _wikiRepo = "";
   view.innerHTML = head(t("page.wiki"), t("page.wiki.note")) +
     `<div id="wk-body">${skel(4)}</div>`;
   try {
@@ -65,62 +68,26 @@ function renderWikiList() {
         </div>
       </div>`;
     }).join("")}</div>`
-    : empty(t("wk.no_repos"))) +
-    `<div id="wk-detail"></div>`;
+    : empty(t("wk.no_repos")));
   $("#wk-q").oninput = e => { _wikiQ = e.target.value; renderWikiList(); $("#wk-q").focus(); };
-  document.querySelectorAll(".wk-open").forEach(b => b.onclick = ev => { ev.stopPropagation(); wikiOpen(b.dataset.repo); });
-  document.querySelectorAll(".wk-gen").forEach(b => b.onclick = ev => { ev.stopPropagation(); wikiGenerate(b.dataset.repo, b); });
+  document.querySelectorAll(".wk-open").forEach(b => b.onclick = ev => { ev.stopPropagation(); wikiGo(b.dataset.repo); });
+  document.querySelectorAll(".wk-gen").forEach(b => b.onclick = ev => {
+    ev.stopPropagation();
+    const r = _wikiRepos.find(x => x.name === b.dataset.repo);
+    if (r && r.has_wiki) wikiSync(r, b);
+    else if (r && r.local) wikiCardGenerate(r, b);
+    else wikiGo(b.dataset.repo);
+  });
   document.querySelectorAll(".wk-card[data-open]").forEach(c => {
-    c.onclick = () => wikiOpen(c.dataset.open);
-    c.onkeydown = e => { if (e.key === "Enter") wikiOpen(c.dataset.open); };
+    c.onclick = () => wikiGo(c.dataset.open);
+    c.onkeydown = e => { if (e.key === "Enter") wikiGo(c.dataset.open); };
   });
 }
 
-async function wikiOpen(repo) {
-  const det = $("#wk-detail"); if (!det) return;
-  det.innerHTML = skel(3);
-  det.scrollIntoView({ behavior: "smooth", block: "start" });
-  try {
-    const d = await api("/wiki?repo=" + encodeURIComponent(repo));
-    if (d.available === false) {
-      det.innerHTML = panel(t("wk.repo"), esc(repo),
-        `<div class="e-hint">${esc(t("wk.unavailable"))}</div>`);
-      return;
-    }
-    if (d.generated && d.pages && d.pages.length) {
-      _wikiDoc = d; _wikiPage = 0;
-      renderWikiDoc();
-    } else {
-      renderWikiCta(d);
-    }
-  } catch (e) {
-    det.innerHTML = errBox(t("err.generic"));
-  }
-}
-
-function renderWikiCta(d) {
-  const det = $("#wk-detail"); if (!det) return;
-  const st = d.stats || {};
-  det.innerHTML =
-    `<div class="panel wk-cta">
-      <div class="wk-cta-title">${esc(d.repo || d.root_name || "")}</div>
-      <div class="wk-cta-sub">${esc(t("wk.cta_sub", {
-        files: fmtNum(st.file_count || 0), dirs: fmtNum(st.dir_count || 0) }))}</div>
-      <button class="btn" id="wk-cta-gen">${t("wk.generate")}</button>
-    </div>`;
-  $("#wk-cta-gen").onclick = ev => {
-    const local = _wikiRepos.find(r => r.name === (d.repo || "") && r.local) ||
-                 (d.repo === "local");
-    const repoName = local ? "local" : (d.repo || "");
-    wikiGenerate(repoName, ev.target);
-  };
-}
-
-async function wikiGenerate(repo, btn) {
+/* card "Generate" on the local repo: run generation, then open the doc page */
+async function wikiCardGenerate(r, btn) {
   if (_wikiBusy) return;
   _wikiBusy = true;
-  const isLocal = repo === "local" || _wikiRepos.find(r => r.name === repo && r.local);
-  if (!isLocal) { _wikiBusy = false; wikiOpen(repo); return; }
   const old = btn ? btn.textContent : "";
   if (btn) { btn.disabled = true; btn.textContent = t("wk.generating"); }
   try {
@@ -130,10 +97,37 @@ async function wikiGenerate(repo, btn) {
     }).then(r => r.json());
     if (d.ok && d.pages) {
       toast(t("wk.generated"), "ok");
-      _wikiDoc = d; _wikiPage = 0;
-      const r = _wikiRepos.find(x => x.local);
-      if (r) { r.has_wiki = true; r.wiki_updated_at = d.updated_at; r.wiki_pages = d.pages.length; r.wiki_generator = d.generator; }
-      renderWikiDoc();
+      r.has_wiki = true; r.wiki_updated_at = d.updated_at;
+      r.wiki_pages = d.pages.length; r.wiki_generator = d.generator;
+      renderWikiList();
+      wikiGo(r.name);
+    } else {
+      toast(d.error || t("set.save_fail"), "err");
+      if (btn) { btn.disabled = false; btn.textContent = old; }
+    }
+  } catch (e) {
+    toast(t("set.save_fail"), "err");
+    if (btn) { btn.disabled = false; btn.textContent = old; }
+  }
+  _wikiBusy = false;
+}
+
+/* card "Sync" on a repo that already has a wiki: regenerate in place */
+async function wikiSync(r, btn) {
+  if (_wikiBusy) return;
+  _wikiBusy = true;
+  const old = btn ? btn.textContent : "";
+  if (btn) { btn.disabled = true; btn.textContent = t("wk.generating"); }
+  try {
+    const d = await fetch(API + "/wiki/generate", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ repo: r.local ? "local" : r.name }),
+    }).then(r => r.json());
+    if (d.ok) {
+      toast(t("wk.generated"), "ok");
+      r.has_wiki = true; r.wiki_updated_at = d.updated_at;
+      r.wiki_pages = (d.pages || []).length; r.wiki_generator = d.generator;
+      renderWikiList();
     } else {
       toast(d.error || t("set.save_fail"), "err");
     }
@@ -142,6 +136,77 @@ async function wikiGenerate(repo, btn) {
   }
   _wikiBusy = false;
   if (btn) { btn.disabled = false; btn.textContent = old; }
+}
+
+/* ---------- wiki detail page (#/wiki/<repo>) ---------- */
+async function renderWikiDetail(repo) {
+  _wikiRepo = repo; _wikiDoc = null; _wikiPage = 0;
+  window.scrollTo(0, 0);
+  view.innerHTML = head(t("page.wiki"), "") +
+    `<div class="wk-doc-head" style="margin-bottom:14px">
+       <button class="btn btn-ghost btn-sm wk-back" id="wk-back">← ${esc(t("wk.back"))}</button>
+       <div class="wk-doc-title" id="wk-repo-name">${esc(repo)}</div>
+     </div>
+     <div id="wk-doc">${skel(3)}</div>`;
+  $("#wk-back").onclick = () => { location.hash = "#/wiki"; };
+  try {
+    const d = await api("/wiki?repo=" + encodeURIComponent(repo));
+    setConn("ok");
+    if (d.available === false) {
+      $("#wk-doc").innerHTML = panel(t("wk.repo"), esc(repo),
+        `<div class="e-hint">${esc(t("wk.unavailable"))}</div>`);
+      return;
+    }
+    if (d.generated && d.pages && d.pages.length) {
+      _wikiDoc = d;
+      renderWikiDoc();
+    } else {
+      renderWikiCta(d);
+    }
+  } catch (e) {
+    setConn("err");
+    $("#wk-doc").innerHTML = errBox(t("err.generic"));
+  }
+}
+
+function renderWikiCta(d) {
+  const host = $("#wk-doc"); if (!host) return;
+  const st = d.stats || {};
+  host.innerHTML =
+    `<div class="panel wk-cta">
+      <div class="wk-cta-title">${esc(d.repo || _wikiRepo)}</div>
+      <div class="wk-cta-sub">${esc(t("wk.cta_sub", {
+        files: fmtNum(st.file_count || 0), dirs: fmtNum(st.dir_count || 0) }))}</div>
+      <button class="btn" id="wk-cta-gen">${t("wk.generate")}</button>
+    </div>`;
+  $("#wk-cta-gen").onclick = ev => wikiGeneratePage(d.repo || _wikiRepo, ev.target);
+}
+
+async function wikiGeneratePage(repo, btn) {
+  if (_wikiBusy) return;
+  _wikiBusy = true;
+  const old = btn ? btn.textContent : "";
+  if (btn) { btn.disabled = true; btn.textContent = t("wk.generating"); }
+  try {
+    const d = await fetch(API + "/wiki/generate", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ repo: repo || "local" }),
+    }).then(r => r.json());
+    if (d.ok && d.pages) {
+      toast(t("wk.generated"), "ok");
+      _wikiDoc = d; _wikiPage = 0;
+      const r = _wikiRepos.find(x => x.name === repo || x.local);
+      if (r) { r.has_wiki = true; r.wiki_updated_at = d.updated_at; r.wiki_pages = d.pages.length; r.wiki_generator = d.generator; }
+      renderWikiDoc();
+    } else {
+      toast(d.error || t("set.save_fail"), "err");
+      if (btn) { btn.disabled = false; btn.textContent = old; }
+    }
+  } catch (e) {
+    toast(t("set.save_fail"), "err");
+    if (btn) { btn.disabled = false; btn.textContent = old; }
+  }
+  _wikiBusy = false;
 }
 
 function mdInline(s) {
@@ -209,7 +274,7 @@ function mdHtml(src) {
 }
 
 function renderWikiDoc() {
-  const det = $("#wk-detail"); if (!det || !_wikiDoc) return;
+  const host = $("#wk-doc"); if (!host || !_wikiDoc) return;
   const d = _wikiDoc;
   const pages = d.pages || [];
   _wikiPage = Math.min(_wikiPage, Math.max(0, pages.length - 1));
@@ -220,13 +285,9 @@ function renderWikiDoc() {
     `<span class="st st-idle">${esc(d.generator === "llm" ? t("wk.gen_ai") : t("wk.structural"))}</span>`,
   ].filter(Boolean).join(" ");
   const pg = pages[_wikiPage] || { title: "", content: "" };
-  det.innerHTML =
-    `<button class="btn btn-ghost btn-sm wk-back" id="wk-back">← ${esc(t("wk.back"))}</button>
-     <div class="wk-doc-head">
-       <div>
-         <div class="wk-doc-title">${esc(d.repo || d.root_name || "")}</div>
-         <div class="wk-doc-sub">${ago ? esc(t("wk.updated", { ago })) : ""} ${badges}</div>
-       </div>
+  host.innerHTML =
+    `<div class="wk-doc-head">
+       <div class="wk-doc-sub">${ago ? esc(t("wk.updated", { ago })) : ""} ${badges}</div>
        <button class="btn btn-sm" id="wk-sync">${t("wk.sync")}</button>
      </div>
      <div class="wk-layout">
@@ -236,9 +297,8 @@ function renderWikiDoc() {
        </nav>
        <article class="wk-page" id="wk-page">${mdHtml(pg.content)}</article>
      </div>`;
-  $("#wk-back").onclick = () => { _wikiDoc = null; renderWikiList(); window.scrollTo(0, 0); };
-  $("#wk-sync").onclick = ev => wikiGenerate("local", ev.target);
-  det.querySelectorAll(".wk-toc a").forEach(a => a.onclick = ev => {
+  $("#wk-sync").onclick = ev => wikiGeneratePage(d.repo || _wikiRepo, ev.target);
+  host.querySelectorAll(".wk-toc a").forEach(a => a.onclick = ev => {
     ev.preventDefault();
     _wikiPage = Number(a.dataset.pg);
     renderWikiDoc();

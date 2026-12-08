@@ -35,8 +35,10 @@ function samePr(run, pr) {
 }
 
 async function fetchRuns(qs) {
-  try { return await api("/runs" + (qs || "?limit=200")); }
-  catch (e) { return null; }
+  try {
+    const d = await api("/runs" + (qs || "?limit=200"));
+    return Array.isArray(d) ? d : (d && Array.isArray(d.runs) ? d.runs : null);
+  } catch (e) { return null; }
 }
 
 /* /paused is advisory: a failed fetch keeps the previous map, a successful

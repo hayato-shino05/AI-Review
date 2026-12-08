@@ -1,19 +1,19 @@
 """Smoke check: the en/vi I18N dictionaries stay in parity.
 
-The dashboard frontend is split into ``web/feature/*.js`` modules; the
-dictionaries live in ``feature/i18n.js`` and ``t("...")`` lookups may appear
-in any feature file. Regex extraction only — this asserts key-set equality
-between the two locale blocks and that every literal ``t("...")`` lookup
-resolves to a real ``en`` key. Dynamic keys built by concatenation
-(``t("prefix." + x)``) are skipped.
+The dashboard frontend is split into ``web/feature/<name>/*.js`` modules;
+the dictionaries live in ``feature/core/i18n.js`` and ``t("...")`` lookups
+may appear in any feature file. Regex extraction only — this asserts
+key-set equality between the two locale blocks and that every literal
+``t("...")`` lookup resolves to a real ``en`` key. Dynamic keys built by
+concatenation (``t("prefix." + x)``) are skipped.
 """
 
 import re
 from pathlib import Path
 
 WEB = Path(__file__).resolve().parents[1] / "web"
-I18N_JS = WEB / "feature" / "i18n.js"
-FEATURE_JS = sorted((WEB / "feature").glob("*.js"))
+I18N_JS = WEB / "feature" / "core" / "i18n.js"
+FEATURE_JS = sorted((WEB / "feature").rglob("*.js"))
 
 _KEY_RE = re.compile(r'"((?:[^"\\]|\\.)*)"\s*:')
 _T_CALL_RE = re.compile(r'\bt\(\s*"([^"]+)"')
@@ -35,7 +35,7 @@ def _load():
 
 def test_feature_files_exist():
     assert I18N_JS.is_file(), f"missing {I18N_JS}"
-    assert len(FEATURE_JS) >= 10, "web/feature/*.js modules missing"
+    assert len(FEATURE_JS) >= 10, "web/feature/**/*.js modules missing"
 
 
 def test_en_vi_key_parity():

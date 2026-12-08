@@ -1,4 +1,4 @@
-/* feature/router.js — split from app.js */
+/* feature/core/router.js — split from app.js */
 "use strict";
 
 /* ---------- router ---------- */
@@ -8,12 +8,17 @@ function route() {
   const seg = pathPart.split("/");
   let name = seg[0];
   const params = new URLSearchParams(qs || "");
-  let detail = null;
+  let detail = null, wikiRepo = null;
   if (name === "reviews" && seg.length >= 3 && seg[seg.length - 1]) {
     const pr = seg[seg.length - 1];
     const repoRaw = seg.slice(1, -1).join("/");
     try { detail = { repo: decodeURIComponent(repoRaw), pr }; }
     catch (e) { detail = { repo: repoRaw, pr }; }
+  }
+  if (name === "wiki" && seg.length >= 2 && seg.slice(1).join("/")) {
+    const repoRaw = seg.slice(1).join("/");
+    try { wikiRepo = decodeURIComponent(repoRaw); }
+    catch (e) { wikiRepo = repoRaw; }
   }
   if (!titles[name]) name = "overview";
   applyChrome();
@@ -24,6 +29,7 @@ function route() {
   _resumePoll = null;
   closeSSE();
   if (detail) { renderReviewDetail(detail.repo, detail.pr); return; }
+  if (wikiRepo) { renderWikiDetail(wikiRepo); return; }
   ({ overview: renderOverview, reviews: () => renderReviews(params), stats: renderStatsView,
      eval: renderEval, benchmark: renderBenchmark, wiki: renderWiki, scan: renderScan,
      logs: renderLogs, settings: renderSettings })[name]();
