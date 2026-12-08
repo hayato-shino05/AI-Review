@@ -97,6 +97,12 @@ SCORE_BASE = 5.0
 SCORE_SEVERITY_PENALTY = {"P0": 1.5, "P1": 0.8, "P2": 0.3, "P3": 0.1}
 SCORE_DEFAULT_CONFIDENCE = 0.75
 
+# Token/cache usage fields persisted from the run's RunDetails collector.
+# Omitted entirely when the caller has no usage to report.
+TOKEN_USAGE_INT_FIELDS = ("prompt_tokens", "completion_tokens",
+                          "cache_read_tokens", "cache_creation_tokens",
+                          "total_tokens")
+
 # Compact static-triage payload bounds for the run record.
 TRIAGE_MAX_ITEMS = 10
 TRIAGE_TITLE_CHARS = 140
@@ -664,6 +670,7 @@ def record_review_run(
     author: str = "",
     triage: dict | None = None,
     outdated: dict | None = None,
+    token_usage: dict | None = None,
     path: Path | None = None,
 ) -> dict | None:
     """Append one run record and update the failure streak; never raises.
@@ -677,9 +684,11 @@ def record_review_run(
     :func:`summarize_static_triage`, and ``outdated`` the resolved-fraction
     metric ``{"rate", "resolved", "total"}`` from
     ``pr_reviewer.compute_outdated_rate`` — all optional and omitted when
-    empty.
-    ``path`` overrides the runs file location (tests). Returns the recorded
-    dict, or None when the write failed.
+    empty. ``token_usage`` is an optional dict with the
+    :data:`TOKEN_USAGE_INT_FIELDS` counters plus ``cost_usd``; only the keys
+    present and coercible are stored, so records without usage keep their
+    shape. ``path`` overrides the runs file location (tests). Returns the
+    recorded dict, or None when the write failed.
     """
     try:
         findings = findings or {}
@@ -721,6 +730,21 @@ def record_review_run(
             record["triage"] = triage
         if isinstance(outdated, dict) and outdated:
             record["outdated"] = outdated
+        if isinstance(token_usage, dict):
+            for key in TOKEN_USAGE_INT_FIELDS:
+                value = token_usage.get(key)
+                if value is None or isinstance(value, bool):
+                    continue
+                try:
+                    record[key] = int(value)
+                except (TypeError, ValueError):
+                    continue
+            cost = token_usage.get("cost_usd")
+            if cost is not None and not isinstance(cost, bool):
+                try:
+                    record["cost_usd"] = round(float(cost), 6)
+                except (TypeError, ValueError):
+                    pass
         _bound_record_size(record)
         target = path or runs_path()
         with _lock:

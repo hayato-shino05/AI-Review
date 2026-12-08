@@ -511,7 +511,19 @@ def _eval_summary(path: Path) -> dict | None:
     if not isinstance(d, dict):
         return None
     if "run_at" in d:
-        return {
+        tokens = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+        has_tokens = False
+        for r in d.get("results") or []:
+            u = r.get("token_usage") if isinstance(r, dict) else None
+            if not isinstance(u, dict):
+                continue
+            has_tokens = True
+            for k in tokens:
+                try:
+                    tokens[k] += int(u.get(k) or 0)
+                except (TypeError, ValueError):
+                    pass
+        out = {
             "kind": "run", "file": path.name,
             "run_at": d.get("run_at"), "mode": d.get("mode"),
             "total_cases": d.get("total_cases"),
@@ -521,6 +533,9 @@ def _eval_summary(path: Path) -> dict | None:
             "false_positives": d.get("false_positives"),
             "judge_score": d.get("average_judge_score"),
         }
+        if has_tokens:
+            out["tokens"] = tokens
+        return out
     # per-case verifier detail file: {case_id: {stats, verdicts}}
     stats = {"total": 0, "kept": 0, "dropped": 0, "confirmed": 0,
              "refuted": 0, "insufficient": 0, "cases": len(d)}
@@ -688,6 +703,9 @@ _RUN_TEXT_FIELDS = ("ts", "repo", "pr", "level", "trigger", "command",
                     "verdict")
 _RUN_COUNT_FIELDS = ("findings_count", "p0_count", "p1_count", "p2_count",
                      "p3_count")
+_RUN_TOKEN_FIELDS = ("prompt_tokens", "completion_tokens",
+                     "cache_read_tokens", "cache_creation_tokens",
+                     "total_tokens")
 _FINDING_KEYS = ("severity", "file", "line", "title", "finding_id",
                  "content", "reasoning", "confidence", "end_line",
                  "suggestion")
@@ -825,6 +843,9 @@ def _normalize_run(d: dict) -> dict:
         rec[k] = _coerce_int(d.get(k))
     rec["duration_s"] = _coerce_float(d.get("duration_s"))
     rec["score"] = _coerce_float(d.get("score"))
+    rec["cost_usd"] = _coerce_float(d.get("cost_usd"))
+    for k in _RUN_TOKEN_FIELDS:
+        rec[k] = _coerce_int(d.get(k))
     rec["findings"] = _sanitize_findings(d.get("findings"))
     rec["triage"] = _sanitize_triage(d.get("triage"))
     rec["outdated"] = _sanitize_outdated(d.get("outdated"))
@@ -842,6 +863,12 @@ def _normalize_run(d: dict) -> dict:
         "verdict": rec["verdict"],
         "findings": rec["findings"], "triage": rec["triage"],
         "outdated": rec["outdated"],
+        "prompt_tokens": rec["prompt_tokens"],
+        "completion_tokens": rec["completion_tokens"],
+        "cache_read_tokens": rec["cache_read_tokens"],
+        "cache_creation_tokens": rec["cache_creation_tokens"],
+        "total_tokens": rec["total_tokens"],
+        "cost_usd": rec["cost_usd"],
     }
 
 
@@ -1424,6 +1451,81 @@ async def analytics():
                           key=lambda a: (-a["merged_prs"], a["author"]))[:10]],
     }
 
+    # --- Token/cache usage --------------------------------------------------
+    # Only runs carrying token fields contribute; records written before
+    # usage tracking (or whose provider reported none) lack the keys and are
+    # skipped, so `tokens` stays empty until real usage data exists.
+    token_runs = [
+        r for r in runs
+        if any(isinstance(r.get(k), int) and not isinstance(r.get(k), bool)
+               for k in _RUN_TOKEN_FIELDS)
+    ]
+    tokens: dict = {}
+    if token_runs:
+        totals = {k: 0 for k in _RUN_TOKEN_FIELDS}
+        day_tokens = {d: dict.fromkeys(_RUN_TOKEN_FIELDS, 0) for d in per_day}
+        day_cost: dict[str, float] = {}
+        model_tokens: dict[str, dict] = {}
+        cost_total = 0.0
+        has_cost = False
+        for r in token_runs:
+            day = _run_date(r.get("ts"))
+            day_bucket = day_tokens.get(day) if day else None
+            cost = r.get("cost_usd")
+            cost_val = (float(cost) if isinstance(cost, (int, float))
+                        and not isinstance(cost, bool) else None)
+            for k in _RUN_TOKEN_FIELDS:
+                v = r.get(k)
+                if isinstance(v, int) and not isinstance(v, bool):
+                    totals[k] += v
+                    if day_bucket is not None:
+                        day_bucket[k] += v
+            if cost_val is not None:
+                cost_total += cost_val
+                has_cost = True
+                if day_bucket is not None:
+                    day_cost[day] = day_cost.get(day, 0.0) + cost_val
+            model = str(r.get("model") or "").strip()
+            if model:
+                mt = model_tokens.get(model)
+                if mt is None:
+                    mt = {"model": model, "runs": 0,
+                          **dict.fromkeys(_RUN_TOKEN_FIELDS, 0),
+                          "cost_usd": 0.0, "has_cost": False}
+                    model_tokens[model] = mt
+                mt["runs"] += 1
+                for k in _RUN_TOKEN_FIELDS:
+                    v = r.get(k)
+                    if isinstance(v, int) and not isinstance(v, bool):
+                        mt[k] += v
+                if cost_val is not None:
+                    mt["cost_usd"] += cost_val
+                    mt["has_cost"] = True
+        totals_out = dict(totals)
+        if has_cost:
+            totals_out["cost_usd"] = round(cost_total, 6)
+        tokens["runs"] = len(token_runs)
+        tokens["totals"] = totals_out
+        tokens["per_day"] = [
+            {"date": d,
+             **{k: day_tokens[d][k] for k in _RUN_TOKEN_FIELDS},
+             **({"cost_usd": round(day_cost[d], 6)} if d in day_cost else {})}
+            for d in sorted(day_tokens)
+        ]
+        per_model_tokens = []
+        for mt in model_tokens.values():
+            entry = {"model": mt["model"], "runs": mt["runs"]}
+            entry.update({k: mt[k] for k in _RUN_TOKEN_FIELDS})
+            if mt["has_cost"]:
+                entry["cost_usd"] = round(mt["cost_usd"], 6)
+            per_model_tokens.append(entry)
+        per_model_tokens.sort(key=lambda a: (-a["runs"], a["model"]))
+        tokens["per_model"] = per_model_tokens[:20]
+        prompt_total = totals["prompt_tokens"]
+        if prompt_total > 0:
+            tokens["cache_hit_rate"] = round(
+                totals["cache_read_tokens"] / prompt_total, 4)
+
     payload = {
         "reviews_total": total,
         "success_rate": round(successes / total, 4) if total else None,
@@ -1445,6 +1547,7 @@ async def analytics():
         "findings_by_file": findings_by_file,
         "findings_trend": findings_trend,
         "resolution": resolution,
+        "tokens": tokens,
         "outdated": {
             "runs": outdated_runs,
             "resolved": outdated_resolved,

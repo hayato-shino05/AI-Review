@@ -425,6 +425,55 @@ def test_record_omits_outdated_when_absent(memory_dir):
     assert "outdated" not in run
 
 
+def test_record_stores_token_usage(memory_dir):
+    token_usage = {
+        "prompt_tokens": 1200, "completion_tokens": 300,
+        "cache_read_tokens": 800, "cache_creation_tokens": 50,
+        "total_tokens": 1500, "cost_usd": 0.0123456,
+    }
+    record = rrs.record_review_run(
+        "o/r", 1, command="review", outcome="success",
+        token_usage=token_usage,
+    )
+    assert record["prompt_tokens"] == 1200
+    assert record["completion_tokens"] == 300
+    assert record["cache_read_tokens"] == 800
+    assert record["cache_creation_tokens"] == 50
+    assert record["total_tokens"] == 1500
+    assert record["cost_usd"] == 0.012346
+    run = _records(memory_dir)[0]
+    assert run["total_tokens"] == 1500
+    assert run["cost_usd"] == 0.012346
+
+
+def test_record_omits_token_usage_when_absent(memory_dir):
+    record = rrs.record_review_run(
+        "o/r", 1, command="review", outcome="success",
+    )
+    for key in rrs.TOKEN_USAGE_INT_FIELDS + ("cost_usd",):
+        assert key not in record
+    run = _records(memory_dir)[0]
+    for key in rrs.TOKEN_USAGE_INT_FIELDS + ("cost_usd",):
+        assert key not in run
+    # An empty dict records nothing either.
+    record = rrs.record_review_run(
+        "o/r", 2, command="review", outcome="success", token_usage={},
+    )
+    assert "prompt_tokens" not in record
+
+
+def test_record_token_usage_skips_uncoercible_values(memory_dir):
+    record = rrs.record_review_run(
+        "o/r", 1, command="review", outcome="success",
+        token_usage={"prompt_tokens": "oops", "total_tokens": "42",
+                     "cache_read_tokens": True, "cost_usd": "bad"},
+    )
+    assert "prompt_tokens" not in record
+    assert record["total_tokens"] == 42
+    assert "cache_read_tokens" not in record
+    assert "cost_usd" not in record
+
+
 def test_record_score_clamped_on_store(memory_dir):
     record = rrs.record_review_run(
         "o/r", 1, command="review", outcome="success", score=99.0,

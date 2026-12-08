@@ -795,6 +795,97 @@ def test_analytics_outdated_empty_store(client):
     assert od["rate"] is None
 
 
+def test_runs_token_fields_passthrough(client):
+    repo = dashboard._REPO_ROOT
+    _write_runs(repo, [
+        _run_line(pr="1", prompt_tokens=1000, completion_tokens=200,
+                  cache_read_tokens=400, cache_creation_tokens=10,
+                  total_tokens=1200, cost_usd=0.05),
+        _run_line(pr="2", prompt_tokens="oops", cost_usd="bad"),
+        _run_line(pr="3"),
+    ])
+    body = client.get("/api/dashboard/runs").json()
+    by_pr = {r["pr"]: r for r in body}
+    assert by_pr["1"]["prompt_tokens"] == 1000
+    assert by_pr["1"]["cache_read_tokens"] == 400
+    assert by_pr["1"]["total_tokens"] == 1200
+    assert by_pr["1"]["cost_usd"] == 0.05
+    # Uncoercible values normalize to None like the other numeric fields.
+    assert by_pr["2"]["prompt_tokens"] is None
+    assert by_pr["2"]["cost_usd"] is None
+    # Old records without the fields still work.
+    assert by_pr["3"]["prompt_tokens"] is None
+    assert by_pr["3"]["cost_usd"] is None
+
+
+def test_analytics_tokens_section(client):
+    repo = dashboard._REPO_ROOT
+    today = time.strftime("%Y-%m-%d", time.gmtime())
+    _write_runs(repo, [
+        _run_line(pr="1", model="m1", ts=f"{today}T01:00:00Z",
+                  prompt_tokens=1000, completion_tokens=200,
+                  cache_read_tokens=400, cache_creation_tokens=50,
+                  total_tokens=1200, cost_usd=0.10),
+        _run_line(pr="2", model="m1", ts=f"{today}T02:00:00Z",
+                  prompt_tokens=500, completion_tokens=100,
+                  cache_read_tokens=100, total_tokens=600,
+                  cost_usd=0.05),
+        # Outside the 14-day per_day window but still counted in totals.
+        _run_line(pr="3", model="m2", ts="2020-01-01T00:00:00Z",
+                  prompt_tokens=100, completion_tokens=50,
+                  total_tokens=150),
+        _run_line(pr="4"),  # no token fields -> not a token run
+    ])
+    body = client.get("/api/dashboard/analytics").json()
+    t = body["tokens"]
+    assert t["runs"] == 3
+    assert t["totals"] == {
+        "prompt_tokens": 1600, "completion_tokens": 350,
+        "cache_read_tokens": 500, "cache_creation_tokens": 50,
+        "total_tokens": 1950, "cost_usd": 0.15,
+    }
+    assert t["cache_hit_rate"] == round(500 / 1600, 4)
+    assert len(t["per_day"]) == 14
+    per_day = {d["date"]: d for d in t["per_day"]}
+    assert per_day[today]["prompt_tokens"] == 1500
+    assert per_day[today]["completion_tokens"] == 300
+    assert per_day[today]["cache_read_tokens"] == 500
+    assert per_day[today]["total_tokens"] == 1800
+    assert per_day[today]["cost_usd"] == 0.15
+    # A day with token runs but no cost data omits the key.
+    assert all("cost_usd" not in d
+               for d in t["per_day"] if d["date"] != today)
+    by_model = {m["model"]: m for m in t["per_model"]}
+    assert by_model["m1"]["runs"] == 2
+    assert by_model["m1"]["prompt_tokens"] == 1500
+    assert by_model["m1"]["cost_usd"] == 0.15
+    assert by_model["m2"]["runs"] == 1
+    assert by_model["m2"]["total_tokens"] == 150
+    assert "cost_usd" not in by_model["m2"]
+
+
+def test_analytics_tokens_empty_and_no_cost(client):
+    repo = dashboard._REPO_ROOT
+    _write_runs(repo, [
+        _run_line(pr="1"),
+        _run_line(pr="2", prompt_tokens=100, completion_tokens=20,
+                  total_tokens=120),  # tokens but no cost anywhere
+    ])
+    body = client.get("/api/dashboard/analytics").json()
+    t = body["tokens"]
+    assert t["runs"] == 1
+    assert t["totals"]["prompt_tokens"] == 100
+    assert "cost_usd" not in t["totals"]
+    assert all("cost_usd" not in d for d in t["per_day"])
+    # prompt_tokens > 0 but cache_read is 0 -> rate is 0.0, still computable.
+    assert t["cache_hit_rate"] == 0.0
+
+
+def test_analytics_tokens_empty_store(client):
+    body = client.get("/api/dashboard/analytics").json()
+    assert body["tokens"] == {}
+
+
 # ---------------------------------------------------------------------------
 # /api/dashboard/eval/run + /api/dashboard/eval/jobs
 # ---------------------------------------------------------------------------

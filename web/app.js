@@ -139,6 +139,10 @@ const I18N = {
     "th.title": "Title", "th.size": "Size",
     "empty.bench_files": "No research benchmark notes found.",
     "err.benchmark": "Could not load benchmark data",
+    "cmp.title": "Compare runs", "cmp.note": "pick any two — Δ = B − A",
+    "cmp.a": "Baseline A", "cmp.b": "Candidate B", "cmp.delta": "Δ (B−A)",
+    "th.tokens": "Tokens", "tk.per_run": "Tokens / run",
+    "bm.trends": "Trends", "bm.trends.note": "recall & judge across runs",
 
     "lg.filter_ph": "Filter — e.g. ERROR, Kondate, timeout",
     "lg.follow": "follow", "lg.pause": "pause", "lg.resume": "resume",
@@ -154,6 +158,11 @@ const I18N = {
     "set.edit": "Edit", "set.save": "Save", "set.cancel": "Cancel",
     "set.saved": "Saved — {key}", "set.save_fail": "Save failed",
     "set.rejected": "Rejected: {keys}", "set.overridden": "override",
+    "set.save_changes": "Save changes", "set.discard": "Discard",
+    "set.unsaved": "{n} unsaved", "set.overrides": "{n} overridden",
+    "set.sub.chunking": "Chunking", "set.sub.business": "Business-logic pass",
+    "set.sub.verification": "Finding verification", "set.sub.learnings": "Learnings",
+    "set.sub.output": "Output & publishing",
     "llm.title": "LLM connection",
     "llm.note": "gateway endpoint & API key — key stored in settings_prod/.secrets.toml",
     "llm.key_hint": "LLM gateway API key — stored in the secrets file, never displayed",
@@ -284,6 +293,17 @@ const I18N = {
     "stats.memory.count": "{n} learnings", "stats.memory.fb": "Feedback verdicts",
     "empty.all_findings": "No findings recorded yet.", "empty.fnd_filter": "No findings match the current filters.",
     "err.findings": "Could not load findings",
+    "stats.failed": "failed",
+
+    "chart.empty": "No data yet.", "chart.show_table": "Show table",
+    "tk.title": "Token usage", "tk.note": "{n} runs with usage data",
+    "tk.total": "Total tokens", "tk.prompt": "Prompt tokens",
+    "tk.completion": "Completion tokens", "tk.cache_read": "Cache read",
+    "tk.cache_write": "Cache write", "tk.prompt_other": "Uncached prompt",
+    "tk.cost": "Cost", "tk.cache_hit": "Cache hit rate",
+    "tk.per_day": "Tokens per day", "tk.per_model": "Tokens by model",
+    "tk.mix": "Token mix", "tk.runs": "{n} runs",
+    "tk.delta_tip": "vs previous 7 days",
 
     "ev.run": "Run evals", "ev.running": "Running…",
     "ev.busy": "An eval run is already in progress",
@@ -449,6 +469,10 @@ const I18N = {
     "th.title": "Tiêu đề", "th.size": "Kích thước",
     "empty.bench_files": "Không tìm thấy ghi chú benchmark nào.",
     "err.benchmark": "Không tải được dữ liệu benchmark",
+    "cmp.title": "So sánh các lần chạy", "cmp.note": "chọn bất kỳ 2 lần — Δ = B − A",
+    "cmp.a": "Mốc A", "cmp.b": "Ứng viên B", "cmp.delta": "Δ (B−A)",
+    "th.tokens": "Token", "tk.per_run": "Token / lần chạy",
+    "bm.trends": "Xu hướng", "bm.trends.note": "recall & judge qua các lần chạy",
 
     "lg.filter_ph": "Lọc — ví dụ: ERROR, Kondate, timeout",
     "lg.follow": "theo dõi", "lg.pause": "tạm dừng", "lg.resume": "tiếp tục",
@@ -464,6 +488,11 @@ const I18N = {
     "set.edit": "Sửa", "set.save": "Lưu", "set.cancel": "Hủy",
     "set.saved": "Đã lưu — {key}", "set.save_fail": "Lưu thất bại",
     "set.rejected": "Bị từ chối: {keys}", "set.overridden": "ghi đè",
+    "set.save_changes": "Lưu thay đổi", "set.discard": "Bỏ thay đổi",
+    "set.unsaved": "{n} chưa lưu", "set.overrides": "{n} ghi đè",
+    "set.sub.chunking": "Chunking", "set.sub.business": "Pass business-logic",
+    "set.sub.verification": "Xác minh findings", "set.sub.learnings": "Learnings",
+    "set.sub.output": "Output & đăng",
     "llm.title": "Kết nối LLM",
     "llm.note": "endpoint gateway & API key — key lưu trong settings_prod/.secrets.toml",
     "llm.key_hint": "API key gateway LLM — lưu trong file secrets, không hiển thị",
@@ -594,6 +623,17 @@ const I18N = {
     "stats.memory.count": "{n} learning", "stats.memory.fb": "Kết quả feedback",
     "empty.all_findings": "Chưa có finding nào được ghi.", "empty.fnd_filter": "Không có finding nào khớp bộ lọc hiện tại.",
     "err.findings": "Không tải được findings",
+    "stats.failed": "thất bại",
+
+    "chart.empty": "Chưa có dữ liệu.", "chart.show_table": "Xem bảng",
+    "tk.title": "Mức dùng token", "tk.note": "{n} lần chạy có dữ liệu usage",
+    "tk.total": "Tổng token", "tk.prompt": "Token prompt",
+    "tk.completion": "Token completion", "tk.cache_read": "Cache đọc",
+    "tk.cache_write": "Cache ghi", "tk.prompt_other": "Prompt chưa cache",
+    "tk.cost": "Chi phí", "tk.cache_hit": "Tỷ lệ cache hit",
+    "tk.per_day": "Token mỗi ngày", "tk.per_model": "Token theo model",
+    "tk.mix": "Cơ cấu token", "tk.runs": "{n} lần chạy",
+    "tk.delta_tip": "so với 7 ngày trước",
 
     "ev.run": "Chạy eval", "ev.running": "Đang chạy…",
     "ev.busy": "Đang có một lần chạy eval",
@@ -800,6 +840,262 @@ function empty(msg, action = "") {
 }
 function errBox(msg) {
   return `<div class="err-box">${esc(msg)} <span class="faint">${esc(t("err.retry"))}</span></div>`;
+}
+
+/* ---------- charts (hand-rolled SVG, monochrome) ---------- */
+const CH_W = 640;
+const _num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : null; };
+const fmtCompact = (n) => {
+  n = Number(n) || 0;
+  const a = Math.abs(n);
+  if (a >= 1e6) return (n / 1e6).toFixed(1).replace(/\.0$/, "") + "M";
+  if (a >= 1e3) return (n / 1e3).toFixed(1).replace(/\.0$/, "") + "k";
+  return String(Math.round(n));
+};
+const fmtCost = (c) => c == null ? "—" :
+  "$" + (Math.abs(c) < 0.01 ? Number(c).toFixed(4) : Number(c).toFixed(2));
+
+function _niceMax(v) {
+  if (!(v > 0)) return 1;
+  const p = Math.pow(10, Math.floor(Math.log10(v)));
+  const m = v / p;
+  return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * p;
+}
+
+/* last `win` points vs the `win` before them; null when either side is empty/zero */
+function winDelta(values, win = 7) {
+  const v = (values || []).map(x => _num(x) || 0);
+  if (v.length < win * 2) return null;
+  const recent = v.slice(-win).reduce((a, b) => a + b, 0);
+  const prev = v.slice(-win * 2, -win).reduce((a, b) => a + b, 0);
+  return prev > 0 ? (recent - prev) / prev : null;
+}
+
+const _chartPad = { t: 10, r: 10, b: 20, l: 40 };
+function _chartY(max, ih) { return v => _chartPad.t + ih - (v / max) * ih; }
+function _chartGrid(max, Y, fmt) {
+  return [0, .25, .5, .75, 1].map(f => {
+    const v = f * max, y = Y(v);
+    return `<line class="ch-grid" x1="${_chartPad.l}" x2="${CH_W - _chartPad.r}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}"/>` +
+      `<text class="ch-label" x="${_chartPad.l - 6}" y="${(y + 3).toFixed(1)}" text-anchor="end">${esc(fmt(v))}</text>`;
+  }).join("");
+}
+function _chartXLabels(labels, X, height) {
+  const n = labels.length, every = Math.max(1, Math.ceil(n / 8));
+  return labels.map((d, i) => (i % every === 0 || i === n - 1)
+    ? `<text class="ch-label" x="${X(i).toFixed(1)}" y="${height - 5}" text-anchor="middle">${esc(String(d || "").slice(5))}</text>`
+    : "").join("");
+}
+const _chartEmpty = () => `<div class="chart chart-empty faint">${esc(t("chart.empty"))}</div>`;
+
+/* labels + series [{name?, values, cmp?}] -> area/line SVG. Nulls bridge gaps;
+   cmp series render dashed without dots-on-hover clutter. */
+function lineChart({ labels = [], series = [], height = 150, fmt = fmtCompact, aria = "" }) {
+  const n = labels.length;
+  const usable = series.map(s => ({ ...s, vals: (s.values || []).map(_num) }))
+    .filter(s => s.vals.some(v => v != null));
+  if (!n || !usable.length) return _chartEmpty();
+  const pad = _chartPad, iw = CH_W - pad.l - pad.r, ih = height - pad.t - pad.b;
+  let max = 0;
+  for (const s of usable) for (const v of s.vals) if (v != null && v > max) max = v;
+  max = _niceMax(max);
+  const Y = _chartY(max, ih), baseY = pad.t + ih;
+  const X = i => pad.l + (n === 1 ? iw / 2 : (i / (n - 1)) * iw);
+  const paths = usable.map(s => {
+    const known = s.vals.map((v, i) => v == null ? null : [X(i), Y(v)]).filter(Boolean);
+    if (!known.length) return "";
+    let d;
+    if (known.length === 1) {
+      const [x, y] = known[0];
+      d = `M${x.toFixed(1)} ${y.toFixed(1)} L${(x + 8).toFixed(1)} ${y.toFixed(1)}`;
+    } else {
+      d = known.map((p, i) => `${i ? "L" : "M"}${p[0].toFixed(1)} ${p[1].toFixed(1)}`).join(" ");
+    }
+    const cls = s.cmp ? "ch-cmp" : "ch-main";
+    let out = `<path class="${cls}" d="${d}"/>`;
+    if (!s.cmp && known.length > 1)
+      out += `<path class="ch-area" d="${d} L${known[known.length - 1][0].toFixed(1)} ${baseY} L${known[0][0].toFixed(1)} ${baseY} Z"/>`;
+    if (n <= 90) s.vals.forEach((v, i) => {
+      if (v == null) return;
+      const lbl = `${labels[i] ?? i}: ${fmt(v)}` + (s.name ? ` — ${s.name}` : "");
+      out += `<circle class="ch-dot${s.cmp ? " ch-dot-cmp" : ""}" cx="${X(i).toFixed(1)}" cy="${Y(v).toFixed(1)}" r="2.5"><title>${esc(lbl)}</title></circle>`;
+    });
+    return out;
+  }).join("");
+  return `<div class="chart" role="img" aria-label="${esc(aria)}"><svg viewBox="0 0 ${CH_W} ${height}" aria-hidden="true">` +
+    `${_chartGrid(max, Y, fmt)}<line class="ch-axis" x1="${pad.l}" x2="${CH_W - pad.r}" y1="${baseY}" y2="${baseY}"/>` +
+    `${_chartXLabels(labels, X, height)}${paths}</svg></div>`;
+}
+
+/* items [{label, value, tip?}] -> vertical or horizontal bar SVG */
+function barChart({ items = [], labels = null, values = null, height = 150,
+                    fmt = fmtCompact, horizontal = false, aria = "" }) {
+  const its = items.length ? items
+    : (labels || []).map((label, i) => ({ label, value: _num(values && values[i]), tip: null }));
+  const vals = its.map(it => _num(it.value));
+  const n = its.length;
+  if (!n || !vals.some(v => v != null && v > 0)) return _chartEmpty();
+  const max = _niceMax(Math.max(...vals.map(v => v || 0))) || 1;
+  const hot = vals.indexOf(Math.max(...vals.map(v => v || 0)));
+  const tipOf = (it, v, i) => esc(it.tip || `${it.label ?? i}: ${fmt(v)}`);
+  if (horizontal) {
+    const labelW = 150, valW = 80;
+    const rowH = Math.max(17, Math.min(30, height / n));
+    const svgH = Math.ceil(rowH * n) + 4;
+    const barX = labelW, barMax = CH_W - labelW - valW - 8;
+    const rows = its.map((it, i) => {
+      const v = vals[i] || 0, cy = 4 + i * rowH + rowH / 2;
+      const lbl = String(it.label ?? "");
+      const short = lbl.length > 26 ? lbl.slice(0, 25) + "…" : lbl;
+      const w = Math.max(2, (v / max) * barMax);
+      return `<text class="ch-hlabel" x="0" y="${(cy + 4).toFixed(1)}"><title>${esc(lbl)}</title>${esc(short)}</text>` +
+        `<rect class="ch-bar${i === hot ? " hot" : ""}" x="${barX}" y="${(cy - 5).toFixed(1)}" width="${w.toFixed(1)}" height="10" rx="1"><title>${tipOf(it, v, i)}</title></rect>` +
+        `<text class="ch-hval" x="${CH_W - 4}" y="${(cy + 4).toFixed(1)}" text-anchor="end">${esc(fmt(v))}</text>`;
+    }).join("");
+    return `<div class="chart" role="img" aria-label="${esc(aria)}"><svg viewBox="0 0 ${CH_W} ${svgH}" aria-hidden="true">${rows}</svg></div>`;
+  }
+  const pad = _chartPad, iw = CH_W - pad.l - pad.r, ih = height - pad.t - pad.b;
+  const Y = _chartY(max, ih), baseY = pad.t + ih;
+  const slot = iw / n, bw = Math.min(30, slot * 0.62);
+  const X = i => pad.l + slot * i + slot / 2;
+  const bars = its.map((it, i) => {
+    const v = vals[i] || 0;
+    const y = Y(v), h = Math.max(1, baseY - y);
+    return `<rect class="ch-bar${i === hot ? " hot" : ""}" x="${(X(i) - bw / 2).toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" rx="1"><title>${tipOf(it, v, i)}</title></rect>`;
+  }).join("");
+  return `<div class="chart" role="img" aria-label="${esc(aria)}"><svg viewBox="0 0 ${CH_W} ${height}" aria-hidden="true">` +
+    `${_chartGrid(max, Y, fmt)}<line class="ch-axis" x1="${pad.l}" x2="${CH_W - pad.r}" y1="${baseY}" y2="${baseY}"/>` +
+    `${_chartXLabels((labels || its.map(it => it.label)), X, height)}${bars}</svg></div>`;
+}
+
+/* segments [{label, value, cls?}] -> SVG donut; cls defaults rotate ch-d0..3 */
+function donutChart(segments, opts = {}) {
+  const size = opts.size || 128, th = opts.thickness || 13;
+  const segs = (segments || []).filter(s => (Number(s.value) || 0) > 0);
+  const total = segs.reduce((a, s) => a + Number(s.value), 0);
+  if (!segs.length || !(total > 0)) return _chartEmpty();
+  const r = (size - th) / 2, c = 2 * Math.PI * r, cx = size / 2;
+  let acc = 0;
+  const circles = segs.map((s, i) => {
+    const len = (Number(s.value) / total) * c;
+    const before = acc; acc += len;
+    const after = c - acc;
+    return `<circle class="ch-seg ${s.cls || "ch-d" + (i % 4)}" cx="${cx}" cy="${cx}" r="${r}" fill="none" stroke-width="${th}" ` +
+      `stroke-dasharray="0 ${before.toFixed(2)} ${len.toFixed(2)} ${Math.max(0, after).toFixed(2)}">` +
+      `<title>${esc(s.label)}: ${esc(opts.fmt ? opts.fmt(s.value) : fmtNum(s.value))}</title></circle>`;
+  }).join("");
+  const center = opts.center != null
+    ? `<text class="ch-donut-num" x="${cx}" y="${cx + 5}" text-anchor="middle">${esc(opts.center)}</text>` : "";
+  return `<svg class="ch-donut" viewBox="0 0 ${size} ${size}" role="img" aria-label="${esc(opts.aria || "")}">` +
+    `<g transform="rotate(-90 ${cx} ${cx})">${circles}</g>${center}</svg>`;
+}
+
+/* tiny area sparkline for KPI cards */
+function sparkline(values, w = 150, h = 30) {
+  const vals = (values || []).map(_num).filter(v => v != null);
+  if (!vals.length) return "";
+  const max = _niceMax(Math.max(...vals, 0));
+  const n = vals.length;
+  const X = i => n === 1 ? w / 2 : (i / (n - 1)) * w;
+  const Y = v => h - 2 - (v / max) * (h - 6);
+  const line = vals.map((v, i) => `${i ? "L" : "M"}${X(i).toFixed(1)} ${Y(v).toFixed(1)}`).join(" ");
+  const area = `${line} L${X(n - 1).toFixed(1)} ${h} L${X(0).toFixed(1)} ${h} Z`;
+  return `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" class="ch-spark" aria-hidden="true">` +
+    `<path class="ch-area" d="${area}"/><path class="ch-main" d="${line}"/></svg>`;
+}
+
+/* KPI card: label, big value, optional ▲/▼ delta vs previous window, sub, sparkline */
+function kpiCard({ label, value, delta = null, sub = "", spark = "", tip = "" }) {
+  const dHtml = delta == null ? ""
+    : `<span class="kpi-d ${delta > 0 ? "up" : delta < 0 ? "down" : "flat"}" title="${esc(t("tk.delta_tip"))}">${delta > 0 ? "▲" : delta < 0 ? "▼" : "•"} ${(Math.abs(delta) * 100).toFixed(1)}%</span>`;
+  return `<div class="kpi"${tip ? ` title="${esc(tip)}"` : ""}>
+    <span class="kpi-label">${label}</span>
+    <span class="kpi-val">${value}</span>
+    <span class="kpi-meta">${dHtml}${sub ? `<span class="kpi-sub">${sub}</span>` : ""}</span>
+    ${spark ? `<div class="kpi-spark">${spark}</div>` : ""}
+  </div>`;
+}
+
+/* ---------- token usage (analytics.tokens) ---------- */
+function hasTokenData(d) {
+  const tk = d && d.tokens;
+  return !!(tk && tk.totals && (tk.runs | 0) > 0);
+}
+function _tokDayVal(r) {
+  const tt = _num(r && r.total_tokens);
+  return tt != null ? tt : (_num(r && r.prompt_tokens) || 0) + (_num(r && r.completion_tokens) || 0);
+}
+
+/* Shared token-usage body: mini stat strip + per-day area + mix donut + per-model bars */
+function tokenUsagePanel(tokens) {
+  const totals = (tokens && tokens.totals) || {};
+  const g = k => _num(totals[k]) || 0;
+  const prompt = g("prompt_tokens"), completion = g("completion_tokens");
+  const cacheRead = g("cache_read_tokens"), cacheWrite = g("cache_creation_tokens");
+  const total = g("total_tokens") || prompt + completion;
+  const cost = _num(totals.cost_usd);
+  const tkStat = (label, val) =>
+    `<div class="stat"><span class="s-label">${label}</span><span class="s-num" style="font-size:20px">${val}</span><span class="s-sub"></span></div>`;
+  const mini = `<div class="stats" style="border-bottom:1px solid var(--line)">
+    ${tkStat(t("tk.prompt"), fmtCompact(prompt))}
+    ${tkStat(t("tk.completion"), fmtCompact(completion))}
+    ${tkStat(t("tk.cache_read"), fmtCompact(cacheRead))}
+    ${tkStat(t("tk.cache_write"), fmtCompact(cacheWrite))}
+    ${cost != null ? tkStat(t("tk.cost"), fmtCost(cost)) : ""}
+    ${tokens.cache_hit_rate != null ? tkStat(t("tk.cache_hit"), fmtPct(tokens.cache_hit_rate)) : ""}
+    ${tkStat(t("tk.total"), fmtCompact(total))}
+  </div>`;
+
+  const pd = Array.isArray(tokens.per_day) ? tokens.per_day : [];
+  const dayLabels = pd.map(r => r.date);
+  const dayVals = pd.map(_tokDayVal);
+  const dayChart = dayLabels.length
+    ? lineChart({ labels: dayLabels, series: [{ values: dayVals }], height: 140, fmt: fmtCompact, aria: t("tk.per_day") })
+    : `<span class="faint">—</span>`;
+
+  const promptOther = Math.max(0, prompt - cacheRead - cacheWrite);
+  const mixSegs = [
+    { label: t("tk.cache_read"), value: cacheRead },
+    { label: t("tk.prompt_other"), value: promptOther },
+    { label: t("tk.completion"), value: completion },
+    { label: t("tk.cache_write"), value: cacheWrite },
+  ].filter(s => s.value > 0).sort((a, b) => b.value - a.value)
+    .map((s, i) => ({ ...s, cls: "ch-d" + (i % 4) }));
+  const mixDonut = donutChart(mixSegs, { size: 120, center: fmtCompact(total), fmt: fmtCompact, aria: t("tk.mix") });
+  const mixLeg = `<div class="tk-leg-list">${mixSegs.map(s =>
+    `<div class="tk-leg"><i class="tk-chip ${s.cls}"></i>${esc(s.label)} <b class="mono">${fmtCompact(s.value)}</b></div>`).join("")}</div>`;
+
+  const modelItems = (Array.isArray(tokens.per_model) ? tokens.per_model : [])
+    .map(m => ({
+      label: m.model,
+      value: _tokDayVal(m),
+      tip: `${m.model}: ${fmtNum(_tokDayVal(m))} · ${t("tk.runs", { n: m.runs ?? 0 })}`,
+    }))
+    .filter(m => m.value > 0)
+    .sort((a, b) => b.value - a.value)
+    .slice(0, 12);
+  const modelChart = modelItems.length
+    ? barChart({ items: modelItems, horizontal: true,
+        height: Math.min(340, Math.max(120, modelItems.length * 30)),
+        fmt: fmtCompact, aria: t("tk.per_model") })
+    : `<span class="faint">—</span>`;
+
+  const body = mini +
+    `<div class="an-grid">
+      <div style="padding:10px 0;border-bottom:1px solid var(--line)">
+        <div class="faint" style="font-size:12px;margin-bottom:6px">${esc(t("tk.per_day"))}</div>
+        ${dayChart}
+      </div>
+      <div style="padding:10px 0;border-bottom:1px solid var(--line)">
+        <div class="faint" style="font-size:12px;margin-bottom:6px">${esc(t("tk.mix"))}</div>
+        <div style="display:flex;gap:18px;align-items:center">${mixDonut}${mixLeg}</div>
+      </div>
+    </div>` +
+    `<div style="padding:10px 0">
+      <div class="faint" style="font-size:12px;margin-bottom:6px">${esc(t("tk.per_model"))}</div>
+      ${modelChart}
+    </div>`;
+  return panel(t("tk.title"), t("tk.note", { n: tokens.runs ?? 0 }), body);
 }
 
 /* ---------- router ---------- */
@@ -2302,6 +2598,7 @@ async function renderEval() {
         <div style="flex:1;min-width:280px"><div class="faint" style="font-size:12px;margin-bottom:4px">${t("ev.recall_lbl")}</div><div id="ev-recall" class="bars"></div></div>
         <div style="flex:1;min-width:280px"><div class="faint" style="font-size:12px;margin-bottom:4px">${t("ev.judge_lbl")}</div><div id="ev-judge" class="bars"></div></div>
       </div>`) +
+    `<div id="ev-compare"></div>` +
     `<div id="ev-runs">${skel(5)}</div>` +
     `<div id="ev-cases">${skel(4)}</div>` +
     `<div id="ev-specs">${skel(2)}</div>` +
@@ -2438,7 +2735,7 @@ function renderAnalytics(d) {
         <div class="faint" style="font-size:12px;margin-bottom:6px">${t("an.models")}</div>
         ${models.length ? `<div class="chain">${models.map(([m, c]) => `<span class="link" title="${esc(m)}">${esc(m)} <span class="faint">×${fmtNum(c)}</span></span>`).join("")}</div>` : '<span class="faint">—</span>'}
       </div>
-    </div>`);
+    </div>`) + (hasTokenData(d) ? tokenUsagePanel(d.tokens) : "");
 }
 
 /* ---------- Stats ---------- */
@@ -2578,16 +2875,21 @@ function renderStatsData(d) {
         </tr>`).join("")}</tbody></table>`
       : (trend.length ? `<div style="margin-top:10px">${sevSummary}</div>` : sevSummary));
 
-  // reviews per day — full series, monospace dates
+  // reviews per day — area chart primary, paginated table in a collapsible
   const days = Array.isArray(d.reviews_per_day) ? d.reviews_per_day : [];
+  const dayLabels = days.map(x => x.date);
+  const dayVals = days.map(x => _num(x.count));
   const perDay = panel(t("an.per_day"), "",
-    days.length ? regStatTbl("day",
-      `<th>${t("th.when")}</th><th>${t("stats.count")}</th>`,
-      w => days.slice(w.start, w.end).map(x => `<tr>
-        <td class="mono nowrap">${esc(x.date)}</td>
-        <td class="num">${fmtNum(x.count)}</td>
-      </tr>`).join(""), days.length)
-    : `<span class="faint">—</span>`);
+    `<div style="padding:6px 0 2px">${lineChart({
+      labels: dayLabels, series: [{ values: dayVals }],
+      height: 160, fmt: fmtNum, aria: t("an.per_day") })}</div>` +
+    (days.length ? `<details class="chart-data"><summary>${esc(t("chart.show_table"))}</summary>` +
+      `<div style="padding-top:10px">${regStatTbl("day",
+        `<th>${t("th.when")}</th><th>${t("stats.count")}</th>`,
+        w => days.slice(w.start, w.end).map(x => `<tr>
+          <td class="mono nowrap">${esc(x.date)}</td>
+          <td class="num">${fmtNum(x.count)}</td>
+        </tr>`).join(""), days.length)}</div></details>` : ""));
 
   // per repository — new per_repo rows, minimal fallback from top_repos
   const repos = Array.isArray(d.per_repo) && d.per_repo.length ? d.per_repo
@@ -2691,15 +2993,36 @@ function renderStatsData(d) {
       { label: "th.error", html: r => `<span class="dim" style="display:inline-block;max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom" title="${esc(r.error)}">${esc(r.error)}</span>` },
       { label: "stats.count", num: true, html: r => fmtNum(r.count) }]);
 
-  return `<div class="panel"><div class="stats" style="border-bottom:1px solid var(--line)">
-      ${stat(t("an.reviews"), fmtNum(d.reviews_total))}
-      ${stat(t("an.success"), fmtPct(d.success_rate))}
-      ${stat(t("an.avg_dur"), fmtDur(d.avg_duration_s))}
-      ${stat(t("stats.findings"), fmtNum(d.findings_total))}
-      ${stat(t("stats.outdated"), odRate, odSub)}
-    </div>
-    ${panel(t("an.findings"), "", findingsBody)}
-    ${perDay}${perRepo}${perModel}${perAuthor}${resolution}${tail}`;
+  // KPI cards — deltas compare last 7 days vs the 7 before (14-day window)
+  const tk = hasTokenData(d) ? d.tokens : null;
+  const tkTotals = tk ? (tk.totals || {}) : {};
+  const tkTotal = tk
+    ? (_num(tkTotals.total_tokens) || (_num(tkTotals.prompt_tokens) || 0) + (_num(tkTotals.completion_tokens) || 0))
+    : 0;
+  const tkDayVals = tk
+    ? (Array.isArray(tk.per_day) ? tk.per_day : []).map(_tokDayVal)
+    : [];
+  const fVals = trend.map(x => _num(x.count));
+  const kpis = `<div class="panel kpi-panel"><div class="kpi-grid">
+      ${kpiCard({ label: t("an.reviews"), value: fmtNum(d.reviews_total),
+        delta: winDelta(dayVals), spark: sparkline(dayVals) })}
+      ${kpiCard({ label: t("an.success"), value: fmtPct(d.success_rate),
+        sub: `${fmtNum(d.failures)} ${t("stats.failed")}` })}
+      ${kpiCard({ label: t("an.avg_dur"), value: fmtDur(d.avg_duration_s) })}
+      ${kpiCard({ label: t("stats.findings"), value: fmtNum(d.findings_total),
+        delta: winDelta(fVals), spark: sparkline(fVals) })}
+      ${tk ? kpiCard({ label: t("tk.total"), value: fmtCompact(tkTotal),
+        delta: winDelta(tkDayVals), spark: sparkline(tkDayVals) }) : ""}
+      ${tk && tk.cache_hit_rate != null ? kpiCard({ label: t("tk.cache_hit"),
+        value: fmtPct(tk.cache_hit_rate),
+        sub: `${fmtCompact(_num(tkTotals.cache_read_tokens))} / ${fmtCompact(_num(tkTotals.prompt_tokens))}` }) : ""}
+      ${kpiCard({ label: t("stats.outdated"), value: odRate, sub: odSub })}
+    </div></div>`;
+
+  return kpis +
+    panel(t("an.findings"), "", findingsBody) +
+    perDay + (tk ? tokenUsagePanel(tk) : "") +
+    `${perRepo}${perModel}${perAuthor}${resolution}${tail}`;
 }
 
 /* ---------- Stats: all-findings table + CSV export ---------- */
@@ -2880,24 +3203,95 @@ function exportStatsFindingsCsv() {
 const _evPg = { runs: 0, cases: 0 };
 let _evalData = null;
 
+/* ---------- A/B run comparison (eval + benchmark) ---------- */
+const _cmpSel = {};   // viewKey -> {a: idx, b: idx} into chronological runs
+const _runTok = r => (r.tokens && _num(r.tokens.total_tokens)) || 0;
+const _runLabel = (r, i) =>
+  `${(r.run_at || "").slice(5, 19).replace("T", " ")} · ${r.mode || "—"} · #${i + 1}`;
+
+function runComparePanelHtml(runs, viewKey) {
+  if (!runs.length) return "";
+  const st = _cmpSel[viewKey] || {};
+  const n = runs.length;
+  const a = (st.a != null && st.a >= 0 && st.a < n) ? st.a : Math.max(0, n - 2);
+  const b = (st.b != null && st.b >= 0 && st.b < n) ? st.b : n - 1;
+  const A = runs[a], B = runs[b];
+  const sel = (which, idx) => `<select class="set-input set-select cmp-sel" data-view="${esc(viewKey)}" data-which="${which}" aria-label="${esc(which === "a" ? t("cmp.a") : t("cmp.b"))}">` +
+    runs.map((r, j) => `<option value="${j}"${j === idx ? " selected" : ""}>${esc(_runLabel(r, j))}</option>`).join("") + `</select>`;
+  const num = v => v == null ? null : Number(v);
+  const dCell = (av, bv, fmt) => {
+    const d = (num(bv) != null && num(av) != null) ? num(bv) - num(av) : null;
+    return `<td class="num">${fmt(bv)}</td><td class="num faint">${fmt(av)}</td>` +
+      `<td class="num">${d == null ? "—" : (d > 0 ? "+" : "") + fmt(d)}</td>`;
+  };
+  const fPct = v => v == null ? "—" : fmtPct(v);
+  const fJ = v => v == null ? "—" : Number(v).toFixed(2);
+  const fN = v => v == null ? "—" : fmtNum(v);
+  const fTok = v => v ? fmtCompact(v) : "—";
+  const p1r = r => (r.total_p1 ? r.caught_p1 / r.total_p1 : null);
+  const hasTok = runs.some(r => _runTok(r) > 0);
+  const row = (label, bHtml) => `<tr><td class="dim nowrap">${esc(label)}</td>${bHtml}</tr>`;
+  const body =
+    row(t("th.recall"), dCell(A.recall_rate, B.recall_rate, fPct)) +
+    row(t("th.judge"), dCell(A.judge_score, B.judge_score, fJ)) +
+    row(t("th.cases"), dCell(A.total_cases, B.total_cases, fN));
+  // p1 shows caught/total plus rate delta — build manually for clarity
+  const p1Row = `<tr><td class="dim nowrap">${esc(t("th.p1"))}</td>` +
+    `<td class="num">${fmtNum(B.caught_p1)}/${fmtNum(B.total_p1)}</td>` +
+    `<td class="num faint">${fmtNum(A.caught_p1)}/${fmtNum(A.total_p1)}</td>` +
+    `<td class="num">${p1r(A) == null || p1r(B) == null ? "—" :
+      ((p1r(B) - p1r(A)) >= 0 ? "+" : "") + ((p1r(B) - p1r(A)) * 100).toFixed(1) + "pt"}</td></tr>`;
+  const fpRow = `<tr><td class="dim nowrap">${esc(t("th.fp"))}</td>` +
+    `<td class="num">${fmtNum(B.false_positives)}</td><td class="num faint">${fmtNum(A.false_positives)}</td>` +
+    `<td class="num">${num(A.false_positives) == null || num(B.false_positives) == null ? "—" :
+      (num(B.false_positives) - num(A.false_positives) >= 0 ? "+" : "") + (num(B.false_positives) - num(A.false_positives))}</td></tr>`;
+  const durRow = `<tr><td class="dim nowrap">${esc(t("th.duration"))}</td>` +
+    `<td class="num">${fmtDur(B.duration_seconds)}</td><td class="num faint">${fmtDur(A.duration_seconds)}</td>` +
+    `<td class="num">${num(A.duration_seconds) == null || num(B.duration_seconds) == null ? "—" :
+      fmtDur(num(B.duration_seconds) - num(A.duration_seconds))}</td></tr>`;
+  const tokRow = hasTok ? `<tr><td class="dim nowrap">${esc(t("th.tokens"))}</td>` +
+    `<td class="num">${fTok(_runTok(B))}</td><td class="num faint">${fTok(_runTok(A))}</td>` +
+    `<td class="num">${_runTok(A) && _runTok(B) ? fmtCompact(_runTok(B) - _runTok(A)) : "—"}</td></tr>` : "";
+  return panel(t("cmp.title"), t("cmp.note"),
+    `<div class="toolbar" style="margin-bottom:10px">
+      <span class="faint" style="font-size:12px">${esc(t("cmp.a"))}</span>${sel("a", a)}
+      <span class="faint" style="font-size:12px">${esc(t("cmp.b"))}</span>${sel("b", b)}
+    </div>
+    <table class="tbl"><thead><tr>
+      <th></th><th>${esc(t("cmp.b"))}</th><th>${esc(t("cmp.a"))}</th><th>${esc(t("cmp.delta"))}</th>
+    </tr></thead><tbody>${body}${p1Row}${fpRow}${durRow}${tokRow}</tbody></table>`);
+}
+
+function bindRunCompare(host, runs, viewKey) {
+  host.querySelectorAll(".cmp-sel").forEach(sel => sel.addEventListener("change", () => {
+    (_cmpSel[viewKey] = _cmpSel[viewKey] || {})[sel.dataset.which] = +sel.value;
+    host.innerHTML = runComparePanelHtml(runs, viewKey);
+    bindRunCompare(host, runs, viewKey);
+  }));
+}
+
 function renderEvalData(d) {
   _evalData = d;
   const runs = (d.runs || []).filter(r => r.kind === "run");
   const recent = runs.slice(-24);
-  const bars = (vals, fmt, tips) => {
-    const max = Math.max(...vals.map(v => v ?? 0), 0.001);
-    const step = Math.ceil(vals.length / 8);
-    return `<div class="bars">${vals.map((v, i) =>
-      `<div class="bar-col"${tips && tips[i] ? ` title="${esc(tips[i])}"` : ""}><div class="bar ${i === vals.length - 1 ? "latest" : ""}" style="height:${Math.max(2, ((v ?? 0) / max) * 100)}%"></div><span class="bar-x">${i % step === 0 ? fmt(v) : ""}</span></div>`).join("")}</div>`;
-  };
-  const runTip = (r, key, v) =>
-    `${(r.run_at || "").slice(5, 19).replace("T", " ")}: ${t(key)} ${v}`;
+  const lbls = recent.map(r => (r.run_at || "").slice(0, 16));
   const rEl = $("#ev-recall"), jEl = $("#ev-judge");
-  if (rEl) rEl.innerHTML = recent.length ? bars(recent.map(r => r.recall_rate), v => fmtPct(v),
-      recent.map(r => runTip(r, "th.recall", fmtPct(r.recall_rate)))) : empty(t("empty.no_runs"));
-  if (jEl) jEl.innerHTML = recent.length ? bars(recent.map(r => r.judge_score), v => (v ?? 0).toFixed(1),
-      recent.map(r => runTip(r, "th.judge", (r.judge_score ?? 0).toFixed(1)))) : empty(t("empty.no_judge"));
+  if (rEl) rEl.innerHTML = recent.length
+    ? lineChart({ labels: lbls, height: 130, fmt: fmtPct, aria: t("ev.recall_lbl"),
+        series: [{ values: recent.map(r => r.recall_rate) }] })
+    : empty(t("empty.no_runs"));
+  if (jEl) jEl.innerHTML = recent.length
+    ? lineChart({ labels: lbls, height: 130, fmt: v => (v ?? 0).toFixed(1), aria: t("ev.judge_lbl"),
+        series: [{ values: recent.map(r => r.judge_score) }] })
+    : empty(t("empty.no_judge"));
 
+  const cmpHost = $("#ev-compare");
+  if (cmpHost) {
+    cmpHost.innerHTML = runComparePanelHtml(runs, "eval");
+    bindRunCompare(cmpHost, runs, "eval");
+  }
+
+  const hasTok = runs.some(r => _runTok(r) > 0);
   const runsDesc = [...runs].reverse();
   const wr = pageWin(runsDesc.length, _evPg.runs); _evPg.runs = wr.p;
   $("#ev-runs").innerHTML = panel(t("ev.ledger"), t("ev.ledger.note", { n: runs.length }),
@@ -2908,6 +3302,7 @@ function renderEvalData(d) {
       <th title="${esc(t("tip.fp_col"))}">${t("th.fp")}</th>
       <th title="${esc(t("tip.judge_col"))}">${t("th.judge")}</th>
       <th title="${esc(t("tip.duration_col"))}">${t("th.duration")}</th>
+      ${hasTok ? `<th>${esc(t("th.tokens"))}</th>` : ""}
     </tr></thead><tbody>${runsDesc.slice(wr.start, wr.end).map(r => `<tr>
       <td class="nowrap faint mono" style="font-size:11px">${esc((r.run_at || "").slice(5, 19).replace("T", " "))}</td>
       <td class="dim">${esc(r.mode || "—")}</td>
@@ -2917,6 +3312,7 @@ function renderEvalData(d) {
       <td class="num">${fmtNum(r.false_positives)}</td>
       <td class="num">${r.judge_score == null ? "—" : r.judge_score.toFixed(2)}</td>
       <td class="dim nowrap">${fmtDur(r.duration_seconds)}</td>
+      ${hasTok ? `<td class="num dim nowrap">${_runTok(r) ? fmtCompact(_runTok(r)) : "—"}</td>` : ""}
     </tr>`).join("")}</tbody></table>` + pagerHtml(runsDesc.length, _evPg.runs)
       : empty(t("empty.eval_runs"),
       `<div class="e-hint">${esc(t("empty.eval_runs.hint"))}</div>`));
@@ -2954,6 +3350,8 @@ function benchResearchPanel(b) {
 async function renderBenchmark() {
   view.innerHTML = head(t("page.benchmark"), t("page.benchmark.note")) +
     `<div class="panel"><div class="stats" id="bm-stats">${skel(5)}</div></div>` +
+    `<div id="bm-trends">${skel(3)}</div>` +
+    `<div id="bm-ab">${skel(3)}</div>` +
     `<div id="bm-compare">${skel(5)}</div>` +
     `<div id="bm-research">${skel(3)}</div>`;
   const [d, b] = await Promise.all([
@@ -2964,6 +3362,8 @@ async function renderBenchmark() {
     setConn("err");
     $("#bm-stats").className = "";
     $("#bm-stats").innerHTML = errBox(t("err.benchmark"));
+    $("#bm-trends").innerHTML = "";
+    $("#bm-ab").innerHTML = "";
     $("#bm-compare").innerHTML = "";
     $("#bm-research").innerHTML = "";
     return;
@@ -2973,6 +3373,8 @@ async function renderBenchmark() {
     // /eval down but research notes still render — don't fake an empty ledger.
     $("#bm-stats").className = "";
     $("#bm-stats").innerHTML = errBox(t("err.benchmark"));
+    $("#bm-trends").innerHTML = "";
+    $("#bm-ab").innerHTML = "";
     $("#bm-compare").innerHTML = "";
     $("#bm-research").innerHTML = benchResearchPanel(b);
     return;
@@ -2994,6 +3396,14 @@ function renderBenchmarkData(d, b) {
     const sign = dv > 0 ? "+" : "";
     return `<span class="st ${cls}">${sign}${(dv * 100).toFixed(1)}pt</span>`;
   };
+  const hasTok = runs.some(r => _runTok(r) > 0);
+  const tokTotal = runs.reduce((a, r) => a + _runTok(r), 0);
+  const tokStats = hasTok ? [
+    stat(t("th.tokens"), fmtCompact(tokTotal),
+         t("ev.ledger.note", { n: runs.length })),
+    stat(t("tk.per_run"), fmtCompact(runs.length ? tokTotal / runs.length : 0),
+         latest && _runTok(latest) ? fmtCompact(_runTok(latest)) + " " + t("bm.latest").toLowerCase() : ""),
+  ] : [];
   $("#bm-stats").className = "stats";
   $("#bm-stats").innerHTML = latest ? [
     stat(t("bm.recall"), fmtPct(latest.recall_rate), delta(latest.recall_rate, prev?.recall_rate)),
@@ -3006,8 +3416,32 @@ function renderBenchmarkData(d, b) {
            ? `<span class="st ${latest.false_positives <= prev.false_positives ? "st-run" : "st-err"}">${latest.false_positives - prev.false_positives >= 0 ? "+" : ""}${latest.false_positives - prev.false_positives}</span>` : ""),
     stat(t("bm.duration"), fmtDur(latest.duration_seconds),
          esc((latest.run_at || "").slice(0, 19).replace("T", " "))),
+    ...tokStats,
   ].join("") : empty(t("empty.benchmark"),
     `<div class="e-hint">${esc(t("empty.benchmark.hint"))}</div>`);
+
+  // trend charts — recall & judge across all recorded runs
+  const trendLbls = runs.map(r => (r.run_at || "").slice(0, 16));
+  $("#bm-trends").innerHTML = runs.length ? panel(t("bm.trends"), t("bm.trends.note"),
+    `<div class="an-grid">
+      <div style="padding:10px 0;border-bottom:1px solid var(--line)">
+        <div class="faint" style="font-size:12px;margin-bottom:6px">${esc(t("th.recall"))}</div>
+        ${lineChart({ labels: trendLbls, height: 140, fmt: fmtPct, aria: t("th.recall"),
+          series: [{ values: runs.map(r => r.recall_rate) }] })}
+      </div>
+      <div style="padding:10px 0;border-bottom:1px solid var(--line)">
+        <div class="faint" style="font-size:12px;margin-bottom:6px">${esc(t("th.judge"))}</div>
+        ${lineChart({ labels: trendLbls, height: 140, fmt: v => (v ?? 0).toFixed(1), aria: t("th.judge"),
+          series: [{ values: runs.map(r => r.judge_score) }] })}
+      </div>
+    </div>`) : "";
+
+  // A/B run picker — arbitrary pair comparison
+  const abHost = $("#bm-ab");
+  if (abHost) {
+    abHost.innerHTML = runComparePanelHtml(runs, "bench");
+    bindRunCompare(abHost, runs, "bench");
+  }
 
   // comparison table — newest first, delta vs the run before it
   const rows = [...runs].reverse().slice(0, 30);
@@ -3018,6 +3452,7 @@ function renderBenchmarkData(d, b) {
       <th>${t("th.run_at")}</th><th>${t("th.mode")}</th><th>${t("th.cases")}</th>
       <th>${t("th.recall")}</th><th>Δ</th><th>${t("th.judge")}</th><th>Δ</th>
       <th>${t("th.p1")}</th><th>${t("th.fp")}</th><th>${t("th.duration")}</th>
+      ${hasTok ? `<th>${esc(t("th.tokens"))}</th>` : ""}
     </tr></thead><tbody>${rows.map((r, i) => {
       const idx = runs.indexOf(r);
       const older = idx > 0 ? runs[idx - 1] : null;
@@ -3033,6 +3468,7 @@ function renderBenchmarkData(d, b) {
         <td class="num">${fmtNum(r.caught_p1)}/${fmtNum(r.total_p1)}</td>
         <td class="num">${fmtNum(r.false_positives)}</td>
         <td class="dim nowrap">${fmtDur(r.duration_seconds)}</td>
+        ${hasTok ? `<td class="num dim nowrap">${_runTok(r) ? fmtCompact(_runTok(r)) : "—"}</td>` : ""}
       </tr>`;
     }).join("")}</tbody></table>` : empty(t("empty.benchmark"),
       `<div class="e-hint">${esc(t("empty.benchmark.hint"))}</div>`));
@@ -3103,22 +3539,40 @@ const settingLabel = (key, meta) => {
   return (meta && meta.label) || humanizeSettingKey(key) || key;
 };
 
-const settingHint = (k) => {
-  const key = "set.hint." + k;
-  return I18N.en[key] ? t(key) : t("set.hint.fallback");
-};
-
 const _setGroupNames = () => ({
   model: t("set.groups.model"), github: t("set.groups.github"),
   openai: t("set.groups.openai"), review: t("set.groups.review"),
   skills: t("set.groups.skills"),
 });
 
+let _setNavItems = [];
+
+function setActiveTab(targetId) {
+  document.querySelectorAll("#set-body .set-card, #set-body #llm-panel").forEach(el => {
+    el.hidden = el.id !== targetId;
+  });
+  document.querySelectorAll("#set-nav .set-nav-link").forEach(b => {
+    b.classList.toggle("active", b.dataset.target === targetId);
+    b.setAttribute("aria-selected", b.dataset.target === targetId ? "true" : "false");
+  });
+}
+
 async function renderSettings() {
-  view.innerHTML = head(t("page.settings"), t("page.settings.note")) +
+  _setNavItems = [];
+  view.innerHTML = head(t("page.settings"), t("page.settings.note") + " · " + t("set.note_restart")) +
+    `<nav class="set-nav" id="set-nav" role="tablist" hidden></nav>` +
     `<div id="set-body">${skel(6)}</div>`;
   const body = $("#set-body");
   body.addEventListener("click", onSettingClick);
+  body.addEventListener("input", onSetFieldInput);
+  body.addEventListener("change", onSetFieldInput);
+  const nav = $("#set-nav");
+  nav.onclick = (e) => {
+    const b = e.target.closest(".set-nav-link");
+    if (!b) return;
+    setActiveTab(b.dataset.target);
+    nav.parentElement.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
   await loadSettings();
 }
 
@@ -3138,17 +3592,143 @@ async function loadSettings() {
     const names = _setGroupNames();
     const groups = d.groups || [];
     body.innerHTML = (llm ? llmPanelHtml(llm) : "") +
-      (groups.length ? groups.map(g =>
-      `<div class="panel"><div class="panel-head">
-        <span class="panel-title">${esc(names[g.section] || g.section)}</span>
-        <span class="panel-note">${esc(t("set.note_restart"))}</span></div>
-        <div class="panel-body"><dl class="set-grid">${(g.fields || []).map(f =>
-          settingRow(f, meta[f.key])).join("")}</dl></div></div>`
-    ).join("") : empty(t("empty.settings")));
+      (groups.length ? groups.map(g => settingsCardHtml(g, meta, names)).join("")
+        : empty(t("empty.settings")));
+    // section tabs — one card visible at a time (Cubic-style settings tabs)
+    const prevTab = (document.querySelector("#set-nav .set-nav-link.active") || {}).dataset?.target;
+    const nav = $("#set-nav");
+    if (nav) {
+      _setNavItems = [];
+      if (llm) _setNavItems.push({ id: "llm-panel", label: t("llm.title") });
+      for (const g of groups) _setNavItems.push({ id: "set-" + g.section, label: names[g.section] || g.section });
+      nav.hidden = _setNavItems.length < 2;
+      nav.innerHTML = _setNavItems.map((c, i) =>
+        `<button type="button" role="tab" class="set-nav-link" data-target="${esc(c.id)}"
+          aria-selected="${i === 0 ? "true" : "false"}">${esc(c.label)}</button>`).join("");
+      const keep = _setNavItems.find(c => c.id === prevTab) ? prevTab : _setNavItems[0].id;
+      if (_setNavItems.length >= 2) setActiveTab(keep);
+      else document.querySelectorAll("#set-body .set-card, #set-body #llm-panel").forEach(el => { el.hidden = false; });
+    } else {
+      document.querySelectorAll("#set-body .set-card, #set-body #llm-panel").forEach(el => { el.hidden = false; });
+    }
   } catch (e) {
     setConn("err");
     body.innerHTML = errBox(t("err.settings"));
   }
+}
+
+/* Client-side control mapping: schema `type` + a small enum table for
+   known-small domains. Anything else falls back to a text input; lists are
+   edited as comma-separated strings (the POST endpoint re-splits them). */
+const SET_ENUMS = {
+  log_level: ["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"],
+  response_language: ["en-US", "ja-JP", "vi-VN", "zh-CN", "it-IT", "ko-KR", "en", "ja", "vi", "zh"],
+  deployment_type: ["app", "user"],
+};
+
+// Review-pipeline sub-sections, in display order. "output" is the fallback.
+const SET_REVIEW_CHUNK_KEYS = new Set([
+  "enable_large_pr_chunking", "max_number_of_calls",
+  "semantic_chunking", "chunk_prior_findings_summary",
+]);
+const SET_REVIEW_SUB_ORDER = ["chunking", "business", "verification", "learnings", "output"];
+
+function reviewSubgroups(fields) {
+  const buckets = { chunking: [], business: [], verification: [], learnings: [], output: [] };
+  for (const f of fields) {
+    const k = f.key;
+    if (SET_REVIEW_CHUNK_KEYS.has(k)) buckets.chunking.push(f);
+    else if (k.startsWith("business_logic_pass")) buckets.business.push(f);
+    else if (k.startsWith("finding_verification")) buckets.verification.push(f);
+    else if (k.startsWith("learnings")) buckets.learnings.push(f);
+    else buckets.output.push(f);
+  }
+  return SET_REVIEW_SUB_ORDER.map(id => ({ id, fields: buckets[id] }));
+}
+
+const setDisplayVal = (v) => {
+  if (Array.isArray(v)) return v.map(x => String(x)).join(", ");
+  if (v && typeof v === "object") return JSON.stringify(v);
+  return v == null ? "" : String(v);
+};
+
+// Canonical comparable/payload form per control kind.
+function canonSetting(kind, v) {
+  if (kind === "bool") return v === true || String(v).toLowerCase() === "true";
+  if (kind === "number") {
+    if (v === "" || v == null) return "";
+    const n = Number(v);
+    return Number.isFinite(n) ? n : String(v);
+  }
+  return v == null ? "" : String(v);
+}
+
+function settingKind(f, meta) {
+  const ty = (meta && meta.type) ||
+    (typeof f.value === "boolean" ? "boolean"
+      : Array.isArray(f.value) ? "list"
+      : typeof f.value === "number" ? "number" : "string");
+  if (ty === "boolean") return "bool";
+  if (ty === "number") return "number";
+  if (SET_ENUMS[f.key]) return "select";
+  return "text";
+}
+
+function settingControlHtml(f, meta, kind, writable, label, hint) {
+  if (!writable) return `<span class="set-val">${fmtVal(f.value)}</span>`;
+  const disp = setDisplayVal(f.value);
+  if (kind === "bool") {
+    const on = f.value === true || String(f.value).toLowerCase() === "true";
+    return `<label class="set-sw" title="${esc(hint)}"><input type="checkbox" ${on ? "checked" : ""} aria-label="${esc(label)}"><span class="set-track" aria-hidden="true"></span></label>`;
+  }
+  if (kind === "number" && (disp === "" || Number.isFinite(Number(disp)))) {
+    return `<input class="set-input" type="number" step="any" value="${esc(disp)}" aria-label="${esc(label)}">`;
+  }
+  if (kind === "select") {
+    const opts = SET_ENUMS[f.key].slice();
+    if (disp && !opts.includes(disp)) opts.unshift(disp);
+    return `<select class="set-input set-select" aria-label="${esc(label)}">` +
+      opts.map(o => `<option value="${esc(o)}"${o === disp ? " selected" : ""}>${esc(o)}</option>`).join("") +
+      `</select>`;
+  }
+  return `<input class="set-input" type="text" spellcheck="false" value="${esc(disp)}" aria-label="${esc(label)}" title="${esc(hint)}">`;
+}
+
+function settingRowHtml(f, meta) {
+  const writable = !(meta && meta.writable === false);
+  const kind = settingKind(f, meta);
+  const ckind = kind === "bool" ? "bool" : kind === "number" ? "number" : "text";
+  const orig = esc(String(canonSetting(ckind, setDisplayVal(f.value))));
+  const label = settingLabel(f.key, meta);
+  const hintKey = "set.hint." + f.key;
+  const hint = I18N.en[hintKey] ? t(hintKey) : "";
+  const badge = `<span class="set-ovr" title="${esc(t("set.overridden"))}"${f.overridden ? "" : " hidden"}>●</span>`;
+  return `<div class="set-row" data-key="${esc(f.key)}" data-ckind="${ckind}" data-orig="${orig}">
+    <div class="set-meta"><span class="set-name">${esc(label)}${badge}</span>
+      <span class="set-key">${esc(f.key)}</span>
+      ${hint ? `<span class="set-hint">${esc(hint)}</span>` : ""}</div>
+    <div class="set-ctl">${settingControlHtml(f, meta, kind, writable, label, hint)}</div>
+  </div>`;
+}
+
+function settingsCardHtml(g, meta, names) {
+  const fields = g.fields || [];
+  const ovr = fields.filter(f => f.overridden).length;
+  const rows = f => `<div class="set-rows">${f.map(x => settingRowHtml(x, meta)).join("")}</div>`;
+  const body = g.section === "review"
+    ? reviewSubgroups(fields).map(s => s.fields.length
+        ? `<div class="set-sub">${esc(t("set.sub." + s.id))}</div>${rows(s.fields)}` : "").join("")
+    : rows(fields);
+  return `<section class="panel set-card" id="set-${esc(g.section)}">
+    <div class="panel-head"><span class="panel-title">${esc(names[g.section] || g.section)}</span>
+      <span class="panel-note set-ovr-note">${ovr ? esc(t("set.overrides", { n: ovr })) : ""}</span>
+      <span class="panel-actions">
+        <span class="faint set-count"></span>
+        <button type="button" class="btn btn-ghost btn-sm set-discard" disabled>${t("set.discard")}</button>
+        <button type="button" class="btn btn-primary btn-sm set-save-card" disabled>${t("set.save_changes")}</button>
+        <span class="faint set-msg"></span>
+      </span></div>
+    <div class="panel-body">${body || empty(t("empty.settings"))}</div></section>`;
 }
 
 function llmPanelHtml(llm) {
@@ -3157,25 +3737,32 @@ function llmPanelHtml(llm) {
     ? t("llm.key_set", { hint: llm.api_key_hint || "…" })
     : t("llm.key_unset");
   const srcNote = envLocked ? ` <span class="faint">· ${esc(t("llm.src_env"))}</span>` : "";
-  return `<div class="panel panel-solid" id="llm-panel" data-orig-base="${esc(llm.api_base || "")}">
+  const row = (name, key, ctl, hint) => `<div class="set-row">
+    <div class="set-meta"><span class="set-name">${esc(name)}</span>
+      <span class="set-key">${esc(key)}</span>
+      ${hint ? `<span class="set-hint">${esc(hint)}</span>` : ""}</div>
+    <div class="set-ctl">${ctl}</div></div>`;
+  return `<section class="panel panel-solid" id="llm-panel" data-orig-base="${esc(llm.api_base || "")}">
     <div class="panel-head"><span class="panel-title">${esc(t("llm.title"))}</span>
     <span class="panel-note">${esc(t("llm.note"))}</span></div>
     <div class="panel-body">
-      <dl class="set-grid">
-        <dt title="${esc(t("set.hint.api_base"))}">api_base</dt>
-        <dd><input id="llm-base" class="set-input" type="text" spellcheck="false"
-          value="${esc(llm.api_base || "")}" placeholder="https://…"></dd>
-        <dt title="${esc(t("llm.key_hint"))}">api_key</dt>
-        <dd><input id="llm-key" class="set-input" type="password" autocomplete="off"
-          placeholder="${esc(keyHint)}" ${envLocked ? "disabled" : ""}></dd>
-      </dl>
+      <div class="set-rows">
+        ${row("api_base", "openai.api_base",
+          `<input id="llm-base" class="set-input" type="text" spellcheck="false"
+            value="${esc(llm.api_base || "")}" placeholder="https://…" aria-label="api_base">`,
+          t("set.hint.api_base"))}
+        ${row("api_key", "openai.api_key",
+          `<input id="llm-key" class="set-input" type="password" autocomplete="off"
+            placeholder="${esc(keyHint)}" aria-label="api_key" ${envLocked ? "disabled" : ""}>`,
+          t("llm.key_hint"))}
+      </div>
       <div class="set-editbox" id="llm-actions">
         <button class="btn btn-primary btn-sm llm-save">${t("set.save")}</button>
         <button class="btn btn-ghost btn-sm llm-clear"
           ${llm.api_key_set && !envLocked ? "" : "disabled"}>${t("llm.clear_key")}</button>
         <span class="faint set-msg" id="llm-msg"></span>${srcNote}
       </div>
-    </div></div>`;
+    </div></section>`;
 }
 
 async function postLlm(payload) {
@@ -3233,79 +3820,102 @@ async function clearLlmKey() {
   }
 }
 
-function settingRow(f, meta) {
-  const writable = !!(meta && meta.writable !== false);
-  const badge = f.overridden ? ` <span class="faint" title="${esc(t("set.overridden"))}">●</span>` : "";
-  const edit = writable
-    ? `<button class="btn btn-ghost btn-sm set-edit" data-key="${esc(f.key)}"
-        data-type="${esc(meta.type || "unknown")}" data-value="${esc(JSON.stringify(f.value ?? null))}"
-        title="${esc(t("set.edit"))}" aria-label="${esc(t("set.edit"))}">✎</button>`
-    : "";
-  return `<dt title="${esc(settingHint(f.key))}"><span class="set-name">${esc(settingLabel(f.key, meta))}</span><span class="set-key">${esc(f.key)}</span>${badge}</dt>
-    <dd><span class="set-val">${fmtVal(f.value)}</span>${edit}</dd>`;
+/* ---------- settings dirty-state / save ---------- */
+function readSetCtl(row) {
+  const el = row.querySelector(".set-ctl input, .set-ctl select");
+  if (!el) return null;
+  return el.type === "checkbox" ? el.checked : el.value;
 }
 
-function settingEditorHtml(key, type, raw) {
-  const init = Array.isArray(raw) ? raw.join(", ") : (raw == null ? "" : String(raw));
-  const input = type === "boolean"
-    ? `<label class="set-bool"><input type="checkbox" class="set-input" ${raw === true ? "checked" : ""}> true</label>`
-    : `<input class="set-input" type="text" value="${esc(init)}" spellcheck="false">`;
-  return `<span class="set-editbox" data-key="${esc(key)}" data-type="${esc(type)}">${input}
-    <button class="btn btn-sm set-save">${t("set.save")}</button>
-    <button class="btn btn-ghost btn-sm set-cancel">${t("set.cancel")}</button>
-    <span class="faint set-msg"></span></span>`;
+function rowIsDirty(row) {
+  const cur = readSetCtl(row);
+  if (cur == null) return false;
+  return String(canonSetting(row.dataset.ckind || "text", cur)) !== row.dataset.orig;
 }
 
-function startSettingEdit(btn) {
-  const dd = btn.closest("dd"); if (!dd) return;
-  dd.dataset.orig = dd.innerHTML;
-  let raw = null;
-  try { raw = JSON.parse(btn.dataset.value || "null"); } catch (e) { raw = null; }
-  dd.innerHTML = settingEditorHtml(btn.dataset.key, btn.dataset.type || "unknown", raw);
-  const input = dd.querySelector(".set-input");
-  if (input) {
-    input.focus(); input.select && input.select();
-    input.onkeydown = (e) => {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        const box = dd.querySelector(".set-editbox");
-        if (box) saveSetting(box);
-      } else if (e.key === "Escape") {
-        e.preventDefault();
-        const cancel = dd.querySelector(".set-cancel");
-        if (cancel) cancel.click();
-      }
-    };
+function refreshSetCard(card) {
+  let dirty = 0;
+  card.querySelectorAll(".set-row[data-key]").forEach(row => {
+    const d = rowIsDirty(row);
+    row.classList.toggle("dirty", d);
+    if (d) dirty++;
+  });
+  const save = card.querySelector(".set-save-card");
+  const dis = card.querySelector(".set-discard");
+  const cnt = card.querySelector(".set-count");
+  if (save) save.disabled = !dirty;
+  if (dis) dis.disabled = !dirty;
+  if (cnt) cnt.textContent = dirty ? t("set.unsaved", { n: dirty }) : "";
+}
+
+function onSetFieldInput(e) {
+  const row = e.target.closest && e.target.closest(".set-row");
+  if (!row) return;
+  const card = row.closest(".set-card");
+  if (card) refreshSetCard(card);
+}
+
+function discardSetCard(card) {
+  card.querySelectorAll(".set-row[data-key]").forEach(row => {
+    const el = row.querySelector(".set-ctl input, .set-ctl select");
+    if (!el) return;
+    const orig = row.dataset.orig || "";
+    if (el.type === "checkbox") el.checked = orig === "true";
+    else el.value = orig;
+    row.classList.remove("dirty");
+  });
+  refreshSetCard(card);
+}
+
+function updateOvrNote(card) {
+  const note = card.querySelector(".set-ovr-note");
+  if (!note) return;
+  const n = [...card.querySelectorAll(".set-ovr")].filter(o => !o.hidden).length;
+  note.textContent = n ? t("set.overrides", { n }) : "";
+}
+
+async function saveSettingsCard(card) {
+  const msg = card.querySelector(".set-msg");
+  const payload = {};
+  card.querySelectorAll(".set-row[data-key]").forEach(row => {
+    const cur = readSetCtl(row);
+    if (cur == null) return;
+    const canon = canonSetting(row.dataset.ckind || "text", cur);
+    if (String(canon) !== row.dataset.orig) payload[row.dataset.key] = canon;
+  });
+  const keys = Object.keys(payload);
+  if (!keys.length) {
+    if (msg) msg.textContent = t("llm.no_change");
+    return;
   }
-}
-
-function readSettingEditor(box) {
-  const input = box.querySelector(".set-input");
-  if (!input) return null;
-  if (input.type === "checkbox") return input.checked;
-  return input.value;
-}
-
-async function saveSetting(box) {
-  const key = box.dataset.key;
-  const value = readSettingEditor(box);
-  const msg = box.querySelector(".set-msg");
   try {
     const r = await fetch(API + "/settings", {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({ [key]: value }),
+      body: JSON.stringify(payload),
     });
     const d = await r.json().catch(() => ({}));
     if (!r.ok) {
-      const keys = [...(d.unknown_keys || []), ...(d.secret_keys || [])].join(", ");
-      const text = (d.error || t("set.save_fail")) + (keys ? " — " + keys : "");
+      const bad = [...(d.unknown_keys || []), ...(d.secret_keys || [])].join(", ");
+      const text = (d.error || t("set.save_fail")) + (bad ? " — " + bad : "");
       toast(text, "err");
       if (msg) msg.textContent = text;
       return;
     }
-    toast(t("set.saved", { key: Object.keys(d.applied || {}).join(", ") || key }), "ok");
-    await loadSettings();
+    const applied = Object.keys(d.applied || {});
+    toast(t("set.saved", { key: applied.join(", ") || keys.join(", ") }), "ok");
+    // commit the new baseline only for keys the server actually applied
+    card.querySelectorAll(".set-row[data-key]").forEach(row => {
+      if (!applied.includes(row.dataset.key)) return;
+      const cur = readSetCtl(row);
+      if (cur != null) row.dataset.orig = String(canonSetting(row.dataset.ckind || "text", cur));
+      const o = row.querySelector(".set-ovr");
+      if (o) o.hidden = false;
+      row.classList.remove("dirty");
+    });
+    refreshSetCard(card);
+    updateOvrNote(card);
+    if (msg) msg.textContent = "";
   } catch (e) {
     toast(t("set.save_fail"), "err");
     if (msg) msg.textContent = t("set.save_fail");
@@ -3317,14 +3927,16 @@ function onSettingClick(e) {
   if (llmSave) { saveLlmConfig(); return; }
   const llmClear = e.target.closest(".llm-clear");
   if (llmClear) { clearLlmKey(); return; }
-  const edit = e.target.closest(".set-edit");
-  if (edit) { startSettingEdit(edit); return; }
-  const save = e.target.closest(".set-save");
-  if (save) { const box = save.closest(".set-editbox"); if (box) saveSetting(box); return; }
-  const cancel = e.target.closest(".set-cancel");
-  if (cancel) {
-    const dd = cancel.closest("dd");
-    if (dd && dd.dataset.orig != null) { dd.innerHTML = dd.dataset.orig; delete dd.dataset.orig; }
+  const saveCard = e.target.closest(".set-save-card");
+  if (saveCard) {
+    const card = saveCard.closest(".set-card");
+    if (card) saveSettingsCard(card);
+    return;
+  }
+  const discard = e.target.closest(".set-discard");
+  if (discard) {
+    const card = discard.closest(".set-card");
+    if (card) discardSetCard(card);
   }
 }
 

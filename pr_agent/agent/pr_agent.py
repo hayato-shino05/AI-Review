@@ -474,6 +474,26 @@ def _record_review_run(action: str, pr_url: str, tool, outcome: str,
                 model = str(get_settings().config.get("model") or "")
             except Exception:
                 model = ""
+        # Persist the run's token/cache usage for the dashboard analytics.
+        # Omitted entirely when the provider reported nothing, so runs keep
+        # their old shape. cost_usd is only present when LiteLLM could price
+        # at least one call (config.output_run_cost gates collection).
+        token_usage = None
+        if details is not None:
+            try:
+                token_usage = {
+                    "prompt_tokens": details.prompt_tokens,
+                    "completion_tokens": details.completion_tokens,
+                    "cache_read_tokens": details.cache_read_tokens,
+                    "cache_creation_tokens": details.cache_creation_tokens,
+                    "total_tokens": details.total_tokens,
+                }
+                if details.known_cost_call_count and details.total_cost_usd > 0:
+                    token_usage["cost_usd"] = float(details.total_cost_usd)
+                if not any(token_usage.values()):
+                    token_usage = None
+            except Exception:
+                token_usage = None
         review_run_store.record_review_run(
             repo,
             pr,
@@ -490,6 +510,7 @@ def _record_review_run(action: str, pr_url: str, tool, outcome: str,
             author=_tool_pr_author(tool),
             triage=triage,
             outdated=outdated,
+            token_usage=token_usage,
         )
     except Exception as e:
         get_logger().warning(f"Review-run store recording failed: {type(e).__name__}: {e}")
