@@ -6,13 +6,16 @@
   gap: 14px;
 }
 .wk-card {
+  background: var(--bg-raise);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
   padding: 0; cursor: pointer; overflow: hidden;
-  transition: border-color .15s, box-shadow .15s, transform .15s;
   display: flex; flex-direction: column;
+  transition: border-color .15s, box-shadow .15s, transform .15s;
 }
 .wk-card:hover {
   border-color: var(--line-strong);
-  box-shadow: 0 2px 10px rgba(255,255,255,.05);
+  box-shadow: 0 4px 14px rgba(0,0,0,.45);
   transform: translateY(-1px);
 }
 .wk-card:focus-visible { outline: 1px solid var(--focus, var(--text-3)); outline-offset: 2px; }
@@ -36,7 +39,7 @@
 .wk-card-foot {
   margin-top: auto; padding: 12px 16px 14px;
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  border-top: 1px solid var(--line); margin-top: 14px;
+  border-top: 1px solid var(--line);
 }
 .wk-card-when { font-size: 11px; font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wk-card-actions { display: flex; gap: 6px; flex: none; }

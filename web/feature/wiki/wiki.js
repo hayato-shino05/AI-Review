@@ -51,7 +51,7 @@ function renderWikiList() {
             .filter(Boolean).join(" · ") + (r.wiki_generator === "llm" ? " · " + t("wk.gen_ai") : "")
         : t("wk.no_wiki");
       return `
-      <div class="panel wk-card" data-open="${esc(r.name)}" role="button" tabindex="0" aria-label="${esc(r.name)}">
+      <div class="wk-card" data-open="${esc(r.name)}" role="button" tabindex="0" aria-label="${esc(r.name)}">
         <div class="wk-card-top">
           <span class="wk-card-name" title="${esc(r.path || r.name)}">${esc(r.name)}</span>
           ${r.local ? `<span class="wk-tag">${esc(t("wk.local"))}</span>` : ""}
@@ -143,10 +143,7 @@ async function renderWikiDetail(repo) {
   _wikiRepo = repo; _wikiDoc = null; _wikiPage = 0;
   window.scrollTo(0, 0);
   view.innerHTML = head(t("page.wiki"), "") +
-    `<div class="wk-doc-head" style="margin-bottom:14px">
-       <button class="btn btn-ghost btn-sm wk-back" id="wk-back">← ${esc(t("wk.back"))}</button>
-       <div class="wk-doc-title" id="wk-repo-name">${esc(repo)}</div>
-     </div>
+    `<button class="btn btn-ghost btn-sm wk-back" id="wk-back">← ${esc(t("wk.back"))}</button>
      <div id="wk-doc">${skel(3)}</div>`;
   $("#wk-back").onclick = () => { location.hash = "#/wiki"; };
   try {
@@ -287,7 +284,10 @@ function renderWikiDoc() {
   const pg = pages[_wikiPage] || { title: "", content: "" };
   host.innerHTML =
     `<div class="wk-doc-head">
-       <div class="wk-doc-sub">${ago ? esc(t("wk.updated", { ago })) : ""} ${badges}</div>
+       <div>
+         <div class="wk-doc-title">${esc(d.repo || _wikiRepo)}</div>
+         <div class="wk-doc-sub">${ago ? esc(t("wk.updated", { ago })) : ""} ${badges}</div>
+       </div>
        <button class="btn btn-sm" id="wk-sync">${t("wk.sync")}</button>
      </div>
      <div class="wk-layout">
