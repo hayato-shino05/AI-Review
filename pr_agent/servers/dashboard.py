@@ -2480,14 +2480,58 @@ def _wiki_payload() -> dict:
     }
 
 
+def _wiki_repo_list() -> list[dict]:
+    """Distinct repos seen in review runs, most recently active first."""
+    agg: dict[str, dict] = {}
+    for r in _read_review_runs():
+        name = str(r.get("repo") or "").strip()
+        if not name:
+            continue
+        a = agg.setdefault(name, {"name": name, "reviews": 0, "last_seen": ""})
+        a["reviews"] += 1
+        ts = str(r.get("ts") or r.get("run_at") or "")
+        if ts > a["last_seen"]:
+            a["last_seen"] = ts
+    repos = sorted(agg.values(), key=lambda a: a["last_seen"], reverse=True)
+    root = _scan_root()
+    repos.insert(0, {
+        "name": root.name, "local": True, "reviews": 0, "last_seen": "",
+        "path": str(root),
+    })
+    return repos[:200]
+
+
 @router.get("/api/dashboard/wiki")
-async def wiki_view():
-    return JSONResponse(await asyncio.to_thread(_wiki_payload))
+async def wiki_view(request: Request):
+    repo = request.query_params.get("repo")
+    if repo:
+        root = _scan_root()
+        local_names = {root.name, "local", str(root)}
+        if repo in local_names:
+            return JSONResponse(await asyncio.to_thread(_wiki_payload))
+        # Remote repos need a GitNexus index — not set up yet.
+        return JSONResponse({
+            "repo": repo, "available": False,
+            "reason": "gitnexus_required",
+        })
+    return JSONResponse({
+        "repos": await asyncio.to_thread(_wiki_repo_list),
+        "generated_at": datetime.now(UTC).isoformat(),
+    })
 
 
 @router.post("/api/dashboard/wiki/generate")
-async def wiki_generate():
-    """Refresh the structural wiki. GitNexus-backed generation lands here once
-    the index exists; until then this rebuilds the tree/readme snapshot."""
+async def wiki_generate(request: Request):
+    """Refresh the structural wiki for the local repo. Remote repos require a
+    GitNexus index; until that exists this reports ``gitnexus_required``."""
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    repo = str((body or {}).get("repo") or "")
+    root = _scan_root()
+    if repo and repo not in {root.name, "local", str(root)}:
+        return JSONResponse({"ok": False, "repo": repo,
+                             "error": "gitnexus_required"})
     payload = await asyncio.to_thread(_wiki_payload)
     return JSONResponse({**payload, "ok": True})

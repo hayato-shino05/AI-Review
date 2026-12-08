@@ -897,3 +897,17 @@ button { font: inherit; color: inherit; }
   color: var(--text-2); white-space: pre-wrap; word-break: break-word;
   max-height: 480px; overflow: auto; margin: 0;
 }
+
+/* wiki repo cards */
+.wk-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 12px;
+}
+.wk-card { padding: 14px 16px; }
+.wk-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.wk-card-name {
+  font-size: 14px; font-weight: 600; color: var(--text);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.wk-card-meta { font-size: 11.5px; margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wk-card-actions { margin-top: 10px; display: flex; justify-content: flex-end; }

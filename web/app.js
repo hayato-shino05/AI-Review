@@ -147,12 +147,15 @@ const I18N = {
     "th.tokens": "Tokens", "tk.per_run": "Tokens / run",
     "bm.trends": "Trends", "bm.trends.note": "recall & judge across runs",
 
-    "wk.repo": "Repository", "wk.generate": "Regenerate", "wk.generating": "Regenerating…",
+    "wk.repo": "Repository", "wk.generate": "Generate", "wk.generating": "Generating…",
     "wk.generated": "Wiki refreshed", "wk.files": "Files", "wk.dirs": "Directories",
     "wk.langs": "Languages", "wk.readme": "README", "wk.no_readme": "No README found.",
     "wk.top_dirs": "Top directories", "wk.count": "files",
     "wk.gnx": "GitNexus indexed", "wk.cgx": "CodeGraph indexed",
     "wk.structural": "Structural wiki", "wk.gnx_note": "Deep wiki requires a GitNexus index — not present yet.",
+    "wk.search_ph": "Search repositories…", "wk.repos": "{n} repositories",
+    "wk.local": "local", "wk.reviews": "{n} reviews", "wk.no_repos": "No repositories found.",
+    "wk.unavailable": "Wiki for this repository requires a GitNexus index — not set up yet.",
     "wk.root": "Root",
 
     "sc.files": "Files scanned", "sc.findings": "Findings", "sc.high": "High",
@@ -500,12 +503,15 @@ const I18N = {
     "th.tokens": "Token", "tk.per_run": "Token / lần chạy",
     "bm.trends": "Xu hướng", "bm.trends.note": "recall & judge qua các lần chạy",
 
-    "wk.repo": "Repository", "wk.generate": "Tạo lại", "wk.generating": "Đang tạo lại…",
+    "wk.repo": "Repository", "wk.generate": "Tạo wiki", "wk.generating": "Đang tạo…",
     "wk.generated": "Đã làm mới wiki", "wk.files": "Tệp", "wk.dirs": "Thư mục",
     "wk.langs": "Ngôn ngữ", "wk.readme": "README", "wk.no_readme": "Không tìm thấy README.",
     "wk.top_dirs": "Thư mục chính", "wk.count": "tệp",
     "wk.gnx": "Đã index GitNexus", "wk.cgx": "Đã index CodeGraph",
     "wk.structural": "Wiki cấu trúc", "wk.gnx_note": "Wiki sâu cần index GitNexus — chưa có.",
+    "wk.search_ph": "Tìm repository…", "wk.repos": "{n} repository",
+    "wk.local": "cục bộ", "wk.reviews": "{n} review", "wk.no_repos": "Không tìm thấy repository.",
+    "wk.unavailable": "Wiki cho repository này cần index GitNexus — chưa được cài đặt.",
     "wk.root": "Gốc",
 
     "sc.files": "Tệp đã quét", "sc.findings": "Findings", "sc.high": "Nghiêm trọng",
@@ -3524,20 +3530,82 @@ function renderBenchmarkData(d, b) {
 }
 
 /* ---------- Wiki ---------- */
+let _wikiRepos = [], _wikiQ = "";
+
 async function renderWiki() {
+  _wikiRepos = []; _wikiQ = "";
   view.innerHTML = head(t("page.wiki"), t("page.wiki.note")) +
     `<div id="wk-body">${skel(4)}</div>`;
   try {
     const d = await api("/wiki");
     setConn("ok");
-    renderWikiData(d);
+    _wikiRepos = d.repos || [];
+    renderWikiList();
   } catch (e) {
     setConn("err");
     $("#wk-body").innerHTML = errBox(t("err.generic"));
   }
 }
 
-function renderWikiData(d) {
+function renderWikiList() {
+  const q = _wikiQ.toLowerCase();
+  const repos = _wikiRepos.filter(r => !q || r.name.toLowerCase().includes(q));
+  $("#wk-body").innerHTML =
+    `<div class="toolbar" style="margin-bottom:12px">
+      <input id="wk-q" type="search" placeholder="${esc(t("wk.search_ph"))}" value="${esc(_wikiQ)}" aria-label="${esc(t("wk.search_ph"))}" style="max-width:340px">
+      <span class="t-meta">${t("wk.repos", { n: _wikiRepos.length })}</span>
+    </div>` +
+    (repos.length ? `<div class="wk-grid">${repos.map(r => `
+      <div class="panel wk-card">
+        <div class="wk-card-head">
+          <span class="wk-card-name" title="${esc(r.path || r.name)}">${esc(r.name)}</span>
+          ${r.local ? `<span class="st st-run">${esc(t("wk.local"))}</span>` : ""}
+        </div>
+        <div class="wk-card-meta faint">
+          ${r.reviews ? t("wk.reviews", { n: fmtNum(r.reviews) }) : esc(r.path || "")}
+          ${r.last_seen ? " · " + esc(String(r.last_seen).slice(0, 10)) : ""}
+        </div>
+        <div class="wk-card-actions">
+          <button class="btn btn-ghost btn-sm wk-gen" data-repo="${esc(r.name)}">${t("wk.generate")}</button>
+        </div>
+      </div>`).join("")}</div>`
+    : empty(t("wk.no_repos"))) +
+    `<div id="wk-detail"></div>`;
+  $("#wk-q").oninput = e => { _wikiQ = e.target.value; renderWikiList(); $("#wk-q").focus(); };
+  document.querySelectorAll(".wk-gen").forEach(b => b.onclick = () => wikiGenerate(b.dataset.repo, b));
+}
+
+async function wikiGenerate(repo, btn) {
+  btn.disabled = true;
+  const old = btn.textContent;
+  btn.textContent = t("wk.generating");
+  const det = $("#wk-detail");
+  try {
+    if (repo === "local" || _wikiRepos.find(r => r.name === repo && r.local)) {
+      const d = await fetch(API + "/wiki/generate", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ repo: "local" }),
+      }).then(r => r.json());
+      if (d.ok) { toast(t("wk.generated"), "ok"); renderWikiDetail(d); }
+      else toast(d.error || t("set.save_fail"), "err");
+    } else {
+      const d = await api("/wiki?repo=" + encodeURIComponent(repo));
+      if (d.available === false) {
+        det.innerHTML = panel(t("wk.repo"), esc(repo),
+          `<div class="e-hint">${esc(t("wk.unavailable"))}</div>`);
+      } else {
+        renderWikiDetail(d);
+      }
+    }
+  } catch (e) {
+    toast(t("set.save_fail"), "err");
+  }
+  btn.disabled = false; btn.textContent = old;
+}
+
+function renderWikiDetail(d) {
+  const det = $("#wk-detail"); if (!det) return;
+  det.innerHTML = "";
   const badges = [
     d.gitnexus_indexed ? `<span class="st st-run">${esc(t("wk.gnx"))}</span>` : "",
     d.codegraph_indexed ? `<span class="st st-idle">${esc(t("wk.cgx"))}</span>` : "",
@@ -3545,11 +3613,10 @@ function renderWikiData(d) {
   ].filter(Boolean).join(" ");
   const stat = (label, val) =>
     `<div class="stat"><span class="s-label">${esc(label)}</span><span class="s-num">${esc(val)}</span></div>`;
-  $("#wk-body").innerHTML =
+  det.innerHTML =
     panel(t("wk.repo"), esc(d.root || ""), `<div class="toolbar" style="margin-bottom:10px">
         <div style="flex:1;min-width:0"><span class="t-title" style="font-size:15px">${esc(d.root_name || "")}</span>
         <span class="t-meta" style="margin-left:8px">${badges}</span></div>
-        <button class="btn btn-ghost btn-sm" id="wk-gen">${t("wk.generate")}</button>
       </div>
       <div class="stats" style="margin-bottom:14px">
         ${stat(t("wk.files"), fmtNum(d.file_count))}
@@ -3565,17 +3632,7 @@ function renderWikiData(d) {
          <tbody>${d.top_dirs.map(([n, c]) => `<tr><td class="mono" style="font-size:12px">${esc(n)}</td>
            <td class="num">${fmtNum(c)}</td></tr>`).join("")}</tbody></table>`
       : empty(t("empty.generic")));
-  const btn = $("#wk-gen");
-  if (btn) btn.onclick = async () => {
-    btn.disabled = true; btn.textContent = t("wk.generating");
-    try {
-      await fetch(API + "/wiki/generate", { method: "POST" });
-      toast(t("wk.generated"), "ok");
-      const nd = await api("/wiki");
-      renderWikiData(nd);
-    } catch (e) { toast(t("set.save_fail"), "err"); }
-    btn.disabled = false;
-  };
+  det.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
 /* ---------- Codebase scan ---------- */

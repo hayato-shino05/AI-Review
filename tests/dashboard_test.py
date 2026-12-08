@@ -1442,13 +1442,16 @@ def test_codebase_scan_shape(client, tmp_path, monkeypatch):
     assert r2.json()["generated_at"] == body["generated_at"]
 
 
-def test_wiki_shape(client):
-    monkeypatch = pytest.MonkeyPatch()
-    try:
-        pass
-    finally:
-        monkeypatch.undo()
+def test_wiki_repo_list(client):
     r = client.get("/api/dashboard/wiki")
+    assert r.status_code == 200
+    body = r.json()
+    assert "repos" in body
+    assert body["repos"][0]["local"] is True
+
+
+def test_wiki_local_payload(client):
+    r = client.get("/api/dashboard/wiki?repo=local")
     assert r.status_code == 200
     body = r.json()
     for k in ("root", "root_name", "file_count", "top_dirs", "top_langs",
@@ -1456,7 +1459,18 @@ def test_wiki_shape(client):
         assert k in body
 
 
+def test_wiki_remote_requires_gitnexus(client):
+    r = client.get("/api/dashboard/wiki?repo=owner/repo")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["available"] is False
+    assert body["reason"] == "gitnexus_required"
+
+
 def test_wiki_generate(client):
-    r = client.post("/api/dashboard/wiki/generate")
+    r = client.post("/api/dashboard/wiki/generate", json={"repo": "local"})
     assert r.status_code == 200
     assert r.json()["ok"] is True
+    r2 = client.post("/api/dashboard/wiki/generate", json={"repo": "owner/x"})
+    assert r2.json()["ok"] is False
+    assert r2.json()["error"] == "gitnexus_required"
