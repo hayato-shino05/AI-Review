@@ -6,6 +6,7 @@ merge in ``config_loader.apply_dashboard_overrides``, and value coercion for
 ``POST /api/dashboard/settings``.
 """
 
+import os
 import stat
 import tomllib
 
@@ -43,7 +44,8 @@ def test_override_round_trip(tmp_path):
     written = config_utils.write_override_file(overrides, path)
     assert written == path
     assert path.is_file()
-    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    if os.name != "nt":  # POSIX mode bits are not enforceable on Windows
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
 
     parsed = tomllib.loads(path.read_text())
     assert parsed["config"]["model"] == "openai/test-model"

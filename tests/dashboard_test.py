@@ -829,7 +829,7 @@ def test_eval_run_spawns_detached(client, eval_jobs, monkeypatch, tmp_path):
     body = r.json()
     assert body["pid"] == 4321 and body["job_id"].startswith("eval-")
     argv = spawned["argv"]
-    assert argv[1].endswith("evals/runner.py")
+    assert argv[1].replace("\\", "/").endswith("evals/runner.py")
     assert "--no-llm" in argv
     assert spawned["kwargs"].get("shell") in (None, False)  # never shell=True
     assert spawned["kwargs"].get("start_new_session") is True
