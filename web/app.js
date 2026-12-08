@@ -13,7 +13,7 @@ const ROOT = (() => {
 const API = ROOT + "api/dashboard";
 const $ = (s, el = document) => el.querySelector(s);
 const view = $("#view");
-const titles = { overview: 1, reviews: 1, stats: 1, eval: 1, benchmark: 1, logs: 1, settings: 1 };
+const titles = { overview: 1, reviews: 1, stats: 1, eval: 1, benchmark: 1, wiki: 1, scan: 1, logs: 1, settings: 1 };
 
 /* ---------- morphicons (lazy, optional) ---------- */
 // Vendored ESM copy under web/vendor/morphicons — imported on first use (or
@@ -68,7 +68,8 @@ else setTimeout(loadMorphs, 4000);
 const I18N = {
   en: {
     "nav.overview": "Now", "nav.reviews": "Reviews", "nav.stats": "Stats", "nav.eval": "Eval",
-    "nav.benchmark": "Benchmark", "nav.logs": "Stream", "nav.settings": "Settings",
+    "nav.benchmark": "Benchmark", "nav.wiki": "Wiki", "nav.scan": "Scan",
+    "nav.logs": "Stream", "nav.settings": "Settings",
     "conn.ok": "linked", "conn.err": "offline", "conn.wait": "linking",
     "conn.title": "service link", "refresh.title": "Reload view (R)",
 
@@ -77,6 +78,8 @@ const I18N = {
     "page.stats": "Stats", "page.stats.note": "aggregated review runs & findings",
     "page.eval": "Eval", "page.eval.note": "benchmarks & verifier history",
     "page.benchmark": "Benchmark", "page.benchmark.note": "eval runs, compared",
+    "page.wiki": "Wiki", "page.wiki.note": "repository structure & overview",
+    "page.scan": "Codebase scan", "page.scan.note": "static rules over the repo",
     "page.logs": "Stream", "page.logs.note": "live service log",
     "page.settings": "Settings", "page.settings.note": "effective runtime config — edits apply to new requests",
 
@@ -144,6 +147,23 @@ const I18N = {
     "th.tokens": "Tokens", "tk.per_run": "Tokens / run",
     "bm.trends": "Trends", "bm.trends.note": "recall & judge across runs",
 
+    "wk.repo": "Repository", "wk.generate": "Regenerate", "wk.generating": "Regenerating…",
+    "wk.generated": "Wiki refreshed", "wk.files": "Files", "wk.dirs": "Directories",
+    "wk.langs": "Languages", "wk.readme": "README", "wk.no_readme": "No README found.",
+    "wk.top_dirs": "Top directories", "wk.count": "files",
+    "wk.gnx": "GitNexus indexed", "wk.cgx": "CodeGraph indexed",
+    "wk.structural": "Structural wiki", "wk.gnx_note": "Deep wiki requires a GitNexus index — not present yet.",
+    "wk.root": "Root",
+
+    "sc.files": "Files scanned", "sc.findings": "Findings", "sc.high": "High",
+    "sc.medium": "Medium", "sc.low": "Low", "sc.all": "All",
+    "sc.rule": "Rule", "sc.location": "Location", "sc.snippet": "Snippet",
+    "sc.filter_rule": "Filter by rule…", "sc.occurrences": "{n} occurrences",
+    "sc.detail": "Finding detail", "sc.same_file": "Same rule in this file",
+    "sc.rescan": "Rescan", "sc.scanning": "Scanning…",
+    "sc.empty": "No findings match the current filters.",
+    "sc.generated": "Scan completed in {ms} ms",
+
     "lg.filter_ph": "Filter — e.g. ERROR, Kondate, timeout",
     "lg.follow": "follow", "lg.pause": "pause", "lg.resume": "resume",
     "lg.connecting": "connecting…",
@@ -155,6 +175,7 @@ const I18N = {
     "set.note_restart": "edits persist to repo_memory/dashboard_overrides.toml · apply to new requests",
     "set.loading": "Loading settings…", "empty.settings": "No settings reported.",
     "err.settings": "Could not load settings",
+    "err.generic": "Something went wrong", "empty.generic": "Nothing here yet.",
     "set.edit": "Edit", "set.save": "Save", "set.cancel": "Cancel",
     "set.saved": "Saved — {key}", "set.save_fail": "Save failed",
     "set.rejected": "Rejected: {keys}", "set.overridden": "override",
@@ -340,6 +361,8 @@ const I18N = {
     "nav.tip.stats": "Aggregated review statistics & breakdowns",
     "nav.tip.eval": "Eval runner history & verifier stats",
     "nav.tip.benchmark": "Benchmark runs vs previous",
+    "nav.tip.wiki": "Repository wiki — structure, languages, README",
+    "nav.tip.scan": "Static codebase scan — rules, severity, occurrences",
     "nav.tip.logs": "Live service log",
     "nav.tip.settings": "Effective configuration — writable keys persist as overrides",
     "conn.tip": "Green = API reachable, red = unreachable",
@@ -398,7 +421,8 @@ const I18N = {
   },
   vi: {
     "nav.overview": "Hiện tại", "nav.reviews": "Đánh giá", "nav.stats": "Thống kê", "nav.eval": "Eval",
-    "nav.benchmark": "Benchmark", "nav.logs": "Luồng log", "nav.settings": "Cài đặt",
+    "nav.benchmark": "Benchmark", "nav.wiki": "Wiki", "nav.scan": "Quét mã",
+    "nav.logs": "Luồng log", "nav.settings": "Cài đặt",
     "conn.ok": "đã kết nối", "conn.err": "mất kết nối", "conn.wait": "đang kết nối",
     "conn.title": "liên kết dịch vụ", "refresh.title": "Tải lại (R)",
 
@@ -407,6 +431,8 @@ const I18N = {
     "page.stats": "Thống kê", "page.stats.note": "tổng hợp các lần chạy review & findings",
     "page.eval": "Eval", "page.eval.note": "benchmark & lịch sử verifier",
     "page.benchmark": "Benchmark", "page.benchmark.note": "các lần chạy eval, so sánh",
+    "page.wiki": "Wiki", "page.wiki.note": "cấu trúc & tổng quan repository",
+    "page.scan": "Quét codebase", "page.scan.note": "rule tĩnh trên repo",
     "page.logs": "Luồng log", "page.logs.note": "log dịch vụ trực tiếp",
     "page.settings": "Cài đặt", "page.settings.note": "cấu hình hiệu lực — chỉnh sửa áp dụng cho request mới",
 
@@ -474,6 +500,23 @@ const I18N = {
     "th.tokens": "Token", "tk.per_run": "Token / lần chạy",
     "bm.trends": "Xu hướng", "bm.trends.note": "recall & judge qua các lần chạy",
 
+    "wk.repo": "Repository", "wk.generate": "Tạo lại", "wk.generating": "Đang tạo lại…",
+    "wk.generated": "Đã làm mới wiki", "wk.files": "Tệp", "wk.dirs": "Thư mục",
+    "wk.langs": "Ngôn ngữ", "wk.readme": "README", "wk.no_readme": "Không tìm thấy README.",
+    "wk.top_dirs": "Thư mục chính", "wk.count": "tệp",
+    "wk.gnx": "Đã index GitNexus", "wk.cgx": "Đã index CodeGraph",
+    "wk.structural": "Wiki cấu trúc", "wk.gnx_note": "Wiki sâu cần index GitNexus — chưa có.",
+    "wk.root": "Gốc",
+
+    "sc.files": "Tệp đã quét", "sc.findings": "Findings", "sc.high": "Nghiêm trọng",
+    "sc.medium": "Trung bình", "sc.low": "Thấp", "sc.all": "Tất cả",
+    "sc.rule": "Rule", "sc.location": "Vị trí", "sc.snippet": "Đoạn mã",
+    "sc.filter_rule": "Lọc theo rule…", "sc.occurrences": "{n} lần xuất hiện",
+    "sc.detail": "Chi tiết finding", "sc.same_file": "Cùng rule trong tệp này",
+    "sc.rescan": "Quét lại", "sc.scanning": "Đang quét…",
+    "sc.empty": "Không có finding nào khớp bộ lọc.",
+    "sc.generated": "Quét xong trong {ms} ms",
+
     "lg.filter_ph": "Lọc — ví dụ: ERROR, Kondate, timeout",
     "lg.follow": "theo dõi", "lg.pause": "tạm dừng", "lg.resume": "tiếp tục",
     "lg.connecting": "đang kết nối…",
@@ -485,6 +528,7 @@ const I18N = {
     "set.note_restart": "chỉnh sửa ghi vào repo_memory/dashboard_overrides.toml · áp dụng cho request mới",
     "set.loading": "Đang tải cài đặt…", "empty.settings": "Không có cài đặt nào.",
     "err.settings": "Không tải được cài đặt",
+    "err.generic": "Có lỗi xảy ra", "empty.generic": "Chưa có dữ liệu.",
     "set.edit": "Sửa", "set.save": "Lưu", "set.cancel": "Hủy",
     "set.saved": "Đã lưu — {key}", "set.save_fail": "Lưu thất bại",
     "set.rejected": "Bị từ chối: {keys}", "set.overridden": "ghi đè",
@@ -670,6 +714,8 @@ const I18N = {
     "nav.tip.stats": "Thống kê review tổng hợp & phân tích chi tiết",
     "nav.tip.eval": "Lịch sử eval & thống kê verifier",
     "nav.tip.benchmark": "So sánh các lần chạy benchmark",
+    "nav.tip.wiki": "Wiki repository — cấu trúc, ngôn ngữ, README",
+    "nav.tip.scan": "Quét tĩnh codebase — rule, mức độ, vị trí",
     "nav.tip.logs": "Log dịch vụ trực tiếp",
     "nav.tip.settings": "Cấu hình hiệu lực — key cho phép ghi sẽ lưu thành override",
     "conn.tip": "Xanh = API truy cập được, đỏ = không truy cập được",
@@ -1122,7 +1168,8 @@ function route() {
   closeSSE();
   if (detail) { renderReviewDetail(detail.repo, detail.pr); return; }
   ({ overview: renderOverview, reviews: () => renderReviews(params), stats: renderStatsView,
-     eval: renderEval, benchmark: renderBenchmark, logs: renderLogs, settings: renderSettings })[name]();
+     eval: renderEval, benchmark: renderBenchmark, wiki: renderWiki, scan: renderScan,
+     logs: renderLogs, settings: renderSettings })[name]();
 }
 window.addEventListener("hashchange", route);
 
@@ -3476,6 +3523,187 @@ function renderBenchmarkData(d, b) {
   $("#bm-research").innerHTML = benchResearchPanel(b);
 }
 
+/* ---------- Wiki ---------- */
+async function renderWiki() {
+  view.innerHTML = head(t("page.wiki"), t("page.wiki.note")) +
+    `<div id="wk-body">${skel(4)}</div>`;
+  try {
+    const d = await api("/wiki");
+    setConn("ok");
+    renderWikiData(d);
+  } catch (e) {
+    setConn("err");
+    $("#wk-body").innerHTML = errBox(t("err.generic"));
+  }
+}
+
+function renderWikiData(d) {
+  const badges = [
+    d.gitnexus_indexed ? `<span class="st st-run">${esc(t("wk.gnx"))}</span>` : "",
+    d.codegraph_indexed ? `<span class="st st-idle">${esc(t("wk.cgx"))}</span>` : "",
+    `<span class="st st-idle">${esc(t("wk.structural"))}</span>`,
+  ].filter(Boolean).join(" ");
+  const stat = (label, val) =>
+    `<div class="stat"><span class="s-label">${esc(label)}</span><span class="s-num">${esc(val)}</span></div>`;
+  $("#wk-body").innerHTML =
+    panel(t("wk.repo"), esc(d.root || ""), `<div class="toolbar" style="margin-bottom:10px">
+        <div style="flex:1;min-width:0"><span class="t-title" style="font-size:15px">${esc(d.root_name || "")}</span>
+        <span class="t-meta" style="margin-left:8px">${badges}</span></div>
+        <button class="btn btn-ghost btn-sm" id="wk-gen">${t("wk.generate")}</button>
+      </div>
+      <div class="stats" style="margin-bottom:14px">
+        ${stat(t("wk.files"), fmtNum(d.file_count))}
+        ${stat(t("wk.dirs"), fmtNum(d.dir_count))}
+        ${stat(t("wk.langs"), (d.top_langs || []).slice(0, 5).map(([l]) => esc(l)).join(", ") || "—")}
+      </div>
+      ${d.gitnexus_indexed ? "" : `<div class="e-hint" style="margin-bottom:10px">${esc(t("wk.gnx_note"))}</div>`}`) +
+    panel(t("wk.readme"), "", d.readme
+      ? `<pre class="wk-readme">${esc(d.readme)}</pre>`
+      : `<div class="e-hint">${esc(t("wk.no_readme"))}</div>`) +
+    panel(t("wk.top_dirs"), "", (d.top_dirs || []).length
+      ? `<table class="tbl"><thead><tr><th>${t("wk.repo")}</th><th style="text-align:right">${t("wk.count")}</th></tr></thead>
+         <tbody>${d.top_dirs.map(([n, c]) => `<tr><td class="mono" style="font-size:12px">${esc(n)}</td>
+           <td class="num">${fmtNum(c)}</td></tr>`).join("")}</tbody></table>`
+      : empty(t("empty.generic")));
+  const btn = $("#wk-gen");
+  if (btn) btn.onclick = async () => {
+    btn.disabled = true; btn.textContent = t("wk.generating");
+    try {
+      await fetch(API + "/wiki/generate", { method: "POST" });
+      toast(t("wk.generated"), "ok");
+      const nd = await api("/wiki");
+      renderWikiData(nd);
+    } catch (e) { toast(t("set.save_fail"), "err"); }
+    btn.disabled = false;
+  };
+}
+
+/* ---------- Codebase scan ---------- */
+const _scanState = { sev: "all", rule: "", sel: null };
+let _scanData = null, _scanPg = { n: 1 };
+
+const SC_SEV_ORDER = { high: 0, medium: 1, low: 2 };
+
+function scSevBadge(sev) {
+  const cls = sev === "high" ? "bad" : sev === "medium" ? "mid" : "";
+  return `<span class="st ${cls === "" ? "st-idle" : cls === "bad" ? "st-err" : "st-run"}">${esc(t("sc." + sev))}</span>`;
+}
+
+async function renderScan() {
+  view.innerHTML = head(t("page.scan"), t("page.scan.note")) +
+    `<div id="sc-body">${skel(5)}</div>`;
+  try {
+    const d = await api("/scan");
+    setConn("ok");
+    _scanData = d; _scanState.sel = null; _scanState.sev = "all"; _scanState.rule = ""; _scanPg.n = 1;
+    renderScanData();
+  } catch (e) {
+    setConn("err");
+    $("#sc-body").innerHTML = errBox(t("err.generic"));
+  }
+}
+
+function scanFiltered() {
+  const d = _scanData || {};
+  const sev = _scanState.sev, rule = _scanState.rule.toLowerCase();
+  return (d.findings || []).filter(f =>
+    (sev === "all" || f.severity === sev) &&
+    (!rule || f.rule.toLowerCase().includes(rule) || f.file.toLowerCase().includes(rule)));
+}
+
+function renderScanData() {
+  const d = _scanData || {};
+  const bs = d.by_severity || {};
+  const stat = (label, val, cls) =>
+    `<div class="stat"><span class="s-label">${esc(label)}</span><span class="s-num ${cls || ""}">${esc(val)}</span></div>`;
+  const chip = (id, label, n) =>
+    `<button type="button" class="btn btn-sm sc-sev${_scanState.sev === id ? " on" : ""}" data-sev="${id}">${esc(label)} <b class="mono">${fmtNum(n ?? 0)}</b></button>`;
+  const rules = Object.keys(d.by_rule || {}).sort();
+  const rows = scanFiltered().sort((a, b) =>
+    (SC_SEV_ORDER[a.severity] ?? 9) - (SC_SEV_ORDER[b.severity] ?? 9) || a.file.localeCompare(b.file) || a.line - b.line);
+  const w = pageWin(rows.length, _scanPg.n); _scanPg.n = w.p;
+  const sel = _scanState.sel;
+
+  $("#sc-body").innerHTML =
+    panel("", esc((d.root || "") + (d.generated_at ? " · " + t("sc.generated", { ms: d.duration_ms ?? "—" }) : "")),
+      `<div class="stats" style="margin-bottom:12px">
+        ${stat(t("sc.files"), fmtNum(d.files_scanned))}
+        ${stat(t("sc.findings"), fmtNum(d.findings_total))}
+        ${stat(t("sc.high"), fmtNum(bs.high || 0), (bs.high || 0) ? "bad" : "")}
+        ${stat(t("sc.medium"), fmtNum(bs.medium || 0))}
+        ${stat(t("sc.low"), fmtNum(bs.low || 0))}
+      </div>
+      <div class="toolbar" style="margin-bottom:10px">
+        <div class="chip-row" id="sc-sev">
+          ${chip("all", t("sc.all"), d.findings_total)}
+          ${chip("high", t("sc.high"), bs.high)}
+          ${chip("medium", t("sc.medium"), bs.medium)}
+          ${chip("low", t("sc.low"), bs.low)}
+        </div>
+        <select id="sc-rule" class="set-input set-select" style="max-width:260px" aria-label="${esc(t("sc.rule"))}">
+          <option value="">${esc(t("sc.filter_rule"))}</option>
+          ${rules.map(r => `<option value="${esc(r)}"${r === _scanState.rule ? " selected" : ""}>${esc(r)} (${fmtNum(d.by_rule[r])})</option>`).join("")}
+        </select>
+        <button class="btn btn-ghost btn-sm" id="sc-rescan">${t("sc.rescan")}</button>
+      </div>`) +
+    panel(t("sc.findings"), t("sc.occurrences", { n: rows.length }),
+      rows.length ? `<table class="tbl"><thead><tr>
+        <th></th><th>${t("sc.rule")}</th><th>${t("sc.location")}</th><th>${t("sc.snippet")}</th>
+      </tr></thead><tbody>${rows.slice(w.start, w.end).map((f, i) => {
+        const idx = w.start + i;
+        const on = sel && sel.file === f.file && sel.line === f.line && sel.rule === f.rule;
+        return `<tr class="sc-row${on ? " on" : ""}" data-i="${idx}" style="cursor:pointer">
+          <td style="width:14px">${scSevBadge(f.severity)}</td>
+          <td class="mono" style="font-size:11.5px;white-space:nowrap">${esc(f.rule)}</td>
+          <td class="mono faint" style="font-size:11.5px;white-space:nowrap">${esc(f.file)}:${f.line}</td>
+          <td class="mono faint" style="font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:420px">${esc(f.snippet)}</td>
+        </tr>`;
+      }).join("")}</tbody></table>` + pagerHtml(rows.length, _scanPg.n)
+      : `<div class="e-hint">${esc(t("sc.empty"))}</div>`) +
+    (sel ? scanDetailHtml(sel, rows) : "");
+
+  $("#sc-sev").onclick = (e) => {
+    const c = e.target.closest(".sc-sev"); if (!c) return;
+    _scanState.sev = c.dataset.sev; _scanState.sel = null; _scanPg.n = 1;
+    renderScanData();
+  };
+  const rs = $("#sc-rule");
+  if (rs) rs.onchange = () => { _scanState.rule = rs.value; _scanState.sel = null; _scanPg.n = 1; renderScanData(); };
+  const rb = $("#sc-rescan");
+  if (rb) rb.onclick = async () => {
+    rb.disabled = true; rb.textContent = t("sc.scanning");
+    try {
+      const nd = await fetch(API + "/scan?fresh=1", { cache: "no-store" }).then(r => r.json());
+      _scanData = nd; _scanState.sel = null; _scanPg.n = 1;
+      renderScanData();
+    } catch (e) { toast(t("set.save_fail"), "err"); }
+    rb.disabled = false; rb.textContent = t("sc.rescan");
+  };
+  document.querySelectorAll("#sc-body .sc-row").forEach(tr => {
+    tr.onclick = () => {
+      const f = rows[+tr.dataset.i];
+      _scanState.sel = f; renderScanData();
+    };
+  });
+  const pagerHost = $("#sc-body .tbl")?.closest(".panel");
+  if (pagerHost) bindPager(pagerHost, rows.length, () => _scanPg.n, p => { _scanPg.n = p; }, renderScanData);
+}
+
+function scanDetailHtml(sel, rows) {
+  const sameFile = (rows.length ? _scanData.findings : [])
+    .filter(f => f.rule === sel.rule && f.file === sel.file)
+    .sort((a, b) => a.line - b.line);
+  return panel(t("sc.detail"), `${esc(sel.rule)} · ${esc(sel.file)}:${sel.line}`,
+    `<div class="sc-detail">
+      <div class="sc-detail-meta">${scSevBadge(sel.severity)}
+        <span class="mono faint" style="font-size:11px">${esc(sel.file)}:${sel.line}</span></div>
+      <pre class="sc-snippet">${esc(sel.snippet)}</pre>
+      ${sameFile.length > 1 ? `<div class="faint" style="font-size:11.5px;margin:8px 0 4px">${esc(t("sc.same_file"))} · ${sameFile.length}</div>
+        <div class="mono" style="font-size:11.5px;line-height:1.7">${sameFile.map(f =>
+          `<div class="${f.line === sel.line ? "sc-hl" : ""}">:${f.line}  ${esc(f.snippet.slice(0, 120))}</div>`).join("")}</div>` : ""}
+    </div>`);
+}
+
 /* ---------- Settings ---------- */
 // VI display names for schema field labels; falls back to the server `label`.
 const SET_LABEL_VI = {
@@ -4016,7 +4244,7 @@ let _pal = null, _palItems = [], _palSel = 0;
 
 function paletteItems() {
   const items = [];
-  for (const k of ["overview", "reviews", "stats", "eval", "benchmark", "logs", "settings"])
+  for (const k of ["overview", "reviews", "stats", "eval", "benchmark", "wiki", "scan", "logs", "settings"])
     items.push({ label: t("nav." + k), hint: "#/" + k, run: () => { location.hash = "#/" + k; } });
   items.push({ label: t("act.refresh"), hint: "R", run: () => route() });
   items.push({ label: t("act.lang"), hint: lang.toUpperCase(),

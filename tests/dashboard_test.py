@@ -1414,3 +1414,49 @@ def test_cap_file_patches_budget(monkeypatch):
     # stats always present
     assert all(set(f) == {"filename", "status", "additions", "deletions",
                           "patch", "patch_truncated"} for f in out)
+
+
+def test_codebase_scan_shape(client, tmp_path, monkeypatch):
+    src = tmp_path / "repo" / "pkg"
+    src.mkdir(parents=True)
+    (src / "app.py").write_text(
+        "import pickle\n"
+        "def f(x):\n"
+        "    return eval(x)\n"
+        "def g():\n"
+        "    db.execute(f\"SELECT * FROM t WHERE id={1}\")\n"
+        "# TODO: fix\n", encoding="utf-8")
+    monkeypatch.setattr(dashboard, "_SCAN_CACHE",
+                        {"ts": 0.0, "payload": None})
+    r = client.get("/api/dashboard/scan")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["files_scanned"] >= 1
+    assert body["findings_total"] >= 3
+    rules = {f["rule"] for f in body["findings"]}
+    assert {"eval-call", "sql-string-interp", "todo-fixme"} <= rules
+    sev = {f["rule"]: f["severity"] for f in body["findings"]}
+    assert sev["eval-call"] == "high"
+    # second call served from cache
+    r2 = client.get("/api/dashboard/scan")
+    assert r2.json()["generated_at"] == body["generated_at"]
+
+
+def test_wiki_shape(client):
+    monkeypatch = pytest.MonkeyPatch()
+    try:
+        pass
+    finally:
+        monkeypatch.undo()
+    r = client.get("/api/dashboard/wiki")
+    assert r.status_code == 200
+    body = r.json()
+    for k in ("root", "root_name", "file_count", "top_dirs", "top_langs",
+              "gitnexus_indexed", "codegraph_indexed"):
+        assert k in body
+
+
+def test_wiki_generate(client):
+    r = client.post("/api/dashboard/wiki/generate")
+    assert r.status_code == 200
+    assert r.json()["ok"] is True

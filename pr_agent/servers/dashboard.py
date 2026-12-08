@@ -2297,3 +2297,197 @@ async def llm_config_write(request: Request):
     payload = _llm_payload()
     payload["ok"] = True
     return JSONResponse(payload)
+
+
+# ---------- codebase scan + wiki (structural, GitNexus-ready) ----------
+
+_SCAN_EXCLUDE_DIRS = {
+    ".git", "node_modules", "venv", ".venv", "env", ".env", "__pycache__",
+    "dist", "build", ".next", ".nuxt", "target", "out", ".idea", ".vscode",
+    ".harness-core", ".agents", "tmp", "coverage", ".pytest_cache",
+    ".mypy_cache", ".ruff_cache", "vendor",
+}
+_SCAN_TEXT_EXT = {
+    ".py", ".js", ".jsx", ".ts", ".tsx", ".go", ".rs", ".java", ".rb",
+    ".php", ".cs", ".cpp", ".c", ".h", ".hpp", ".swift", ".kt", ".scala",
+    ".sh", ".bash", ".ps1", ".sql", ".html", ".css", ".scss", ".vue",
+    ".svelte", ".lua", ".pl", ".r", ".m", ".mm", ".ex", ".exs", ".erl",
+    ".hs", ".ml", ".fs", ".dart", ".proto", ".toml", ".yaml", ".yml",
+    ".ini", ".cfg", ".conf", ".env.example", ".md",
+}
+_SCAN_MAX_FILE = 512 * 1024
+_SCAN_MAX_FILES = 20000
+
+_SCAN_RULES = [
+    # (rule_id, severity, compiled regex, languages-or-None)
+    ("eval-call", "high",
+     re.compile(r"\b(?:eval|exec)\s*\("), {".py", ".js", ".jsx", ".ts", ".tsx"}),
+    ("sql-string-interp", "high",
+     re.compile(r'(?:execute|executemany|raw|query)\s*\(\s*f["\']'
+                r'|format\s*\(\s*["\'][^"\']*(?:SELECT|INSERT|UPDATE|DELETE)',
+                re.IGNORECASE), None),
+    ("shell-true", "medium",
+     re.compile(r"\bshell\s*=\s*True\b"), {".py"}),
+    ("pickle-load", "high",
+     re.compile(r"\bpickle\.(?:loads?|Unpickler)\s*\("), None),
+    ("md5-sha1", "medium",
+     re.compile(r"hashlib\.(?:md5|sha1)\s*\("), {".py"}),
+    ("hardcoded-secret", "high",
+     re.compile(r'(?:api[_-]?key|secret|passwd|password|token)\s*[:=]\s*'
+                r'["\'][A-Za-z0-9_\-+/=]{20,}["\']', re.IGNORECASE), None),
+    ("innerhtml-xss", "medium",
+     re.compile(r"\.innerHTML\s*=[^=]"), {".js", ".jsx", ".ts", ".tsx", ".vue", ".svelte", ".html"}),
+    ("dangerously-set", "high",
+     re.compile(r"dangerouslySetInnerHTML"), {".js", ".jsx", ".ts", ".tsx"}),
+    ("console-log", "low",
+     re.compile(r"\bconsole\.(?:log|debug|info)\s*\("),
+     {".js", ".jsx", ".ts", ".tsx"}),
+    ("bare-except", "medium",
+     re.compile(r"^\s*except\s*:\s*(?:#.*)?$", re.MULTILINE), {".py"}),
+    ("broad-except-pass", "low",
+     re.compile(r"except\s+(?:Exception|BaseException)[^\n]*:\s*\n\s*pass\b"),
+     {".py"}),
+    ("todo-fixme", "low",
+     re.compile(r"\b(?:TODO|FIXME|HACK|XXX)\b"),
+     {".py", ".js", ".jsx", ".ts", ".tsx", ".go", ".rs", ".java", ".rb"}),
+    ("debug-print", "low",
+     re.compile(r"^\s*print\s*\("), {".py"}),
+    ("hardcoded-ip", "low",
+     re.compile(r"""["'](?:\d{1,3}\.){3}\d{1,3}(?::\d+)?["']"""), None),
+    ("http-url", "low",
+     re.compile(r"""["']http://(?!localhost|127\.0\.0\.1)[^"']+["']"""), None),
+]
+
+_SCAN_CACHE = {"ts": 0.0, "payload": None}
+_SCAN_CACHE_TTL = 300.0
+
+
+def _scan_root() -> Path:
+    env = os.environ.get("AI_REVIEW_SCAN_ROOT")
+    if env:
+        return Path(env).expanduser().resolve()
+    return _REPO_ROOT
+
+
+def _iter_scan_files(root: Path):
+    stack = [root]
+    seen = 0
+    while stack and seen < _SCAN_MAX_FILES:
+        d = stack.pop()
+        try:
+            entries = list(d.iterdir())
+        except OSError:
+            continue
+        for p in entries:
+            try:
+                if p.is_dir():
+                    if p.name not in _SCAN_EXCLUDE_DIRS and not p.name.startswith(".git"):
+                        stack.append(p)
+                elif p.is_file():
+                    seen += 1
+                    yield p
+            except OSError:
+                continue
+
+
+def _run_codebase_scan() -> dict:
+    root = _scan_root()
+    findings = []
+    files_scanned = 0
+    t0 = time.time()
+    for p in _iter_scan_files(root):
+        ext = p.suffix.lower()
+        if ext not in _SCAN_TEXT_EXT and p.name.lower() not in ("dockerfile", "makefile"):
+            continue
+        try:
+            if p.stat().st_size > _SCAN_MAX_FILE:
+                continue
+            text = p.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        files_scanned += 1
+        rel = str(p.relative_to(root)).replace("\\", "/")
+        lines = text.splitlines()
+        for rule_id, sev, rx, langs in _SCAN_RULES:
+            if langs and ext not in langs:
+                continue
+            for i, line in enumerate(lines, 1):
+                if rx.search(line):
+                    findings.append({
+                        "rule": rule_id, "severity": sev,
+                        "file": rel, "line": i,
+                        "snippet": line.strip()[:200],
+                    })
+    by_sev = Counter(f["severity"] for f in findings)
+    by_rule = Counter(f["rule"] for f in findings)
+    return {
+        "root": str(root), "root_name": root.name,
+        "files_scanned": files_scanned,
+        "findings_total": len(findings),
+        "by_severity": dict(by_sev),
+        "by_rule": dict(by_rule.most_common()),
+        "findings": findings[:5000],
+        "duration_ms": int((time.time() - t0) * 1000),
+        "generated_at": datetime.now(UTC).isoformat(),
+    }
+
+
+@router.get("/api/dashboard/scan")
+async def codebase_scan(request: Request):
+    fresh = request.query_params.get("fresh") == "1"
+    now = time.time()
+    if not fresh and _SCAN_CACHE["payload"] and now - _SCAN_CACHE["ts"] < _SCAN_CACHE_TTL:
+        return JSONResponse(_SCAN_CACHE["payload"])
+    payload = await asyncio.to_thread(_run_codebase_scan)
+    _SCAN_CACHE["ts"] = now
+    _SCAN_CACHE["payload"] = payload
+    return JSONResponse(payload)
+
+
+def _wiki_payload() -> dict:
+    root = _scan_root()
+    dirs = {}
+    file_count = 0
+    langs = Counter()
+    readme = None
+    for p in _iter_scan_files(root):
+        try:
+            rel = p.relative_to(root)
+        except ValueError:
+            continue
+        file_count += 1
+        if p.suffix:
+            langs[p.suffix.lower()] += 1
+        top = rel.parts[0] if len(rel.parts) > 1 else "(root)"
+        dirs[top] = dirs.get(top, 0) + 1
+        if readme is None and p.name.lower().startswith("readme") and p.suffix.lower() in (".md", ".markdown", ""):
+            try:
+                readme = p.read_text(encoding="utf-8", errors="replace")[:4000]
+            except OSError:
+                pass
+    gitnexus_indexed = (root / ".gitnexus").exists()
+    codegraph_indexed = (root / ".codegraph").exists()
+    return {
+        "root": str(root), "root_name": root.name,
+        "file_count": file_count,
+        "dir_count": len([d for d in dirs if d != "(root)"]),
+        "top_dirs": sorted(dirs.items(), key=lambda kv: -kv[1])[:30],
+        "top_langs": langs.most_common(12),
+        "readme": readme,
+        "gitnexus_indexed": gitnexus_indexed,
+        "codegraph_indexed": codegraph_indexed,
+        "generated_at": datetime.now(UTC).isoformat(),
+    }
+
+
+@router.get("/api/dashboard/wiki")
+async def wiki_view():
+    return JSONResponse(await asyncio.to_thread(_wiki_payload))
+
+
+@router.post("/api/dashboard/wiki/generate")
+async def wiki_generate():
+    """Refresh the structural wiki. GitNexus-backed generation lands here once
+    the index exists; until then this rebuilds the tree/readme snapshot."""
+    payload = await asyncio.to_thread(_wiki_payload)
+    return JSONResponse({**payload, "ok": True})
