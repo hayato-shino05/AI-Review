@@ -1,0 +1,18 @@
+/* feature/scan.css — split from app.css */
+
+/* codebase scan + wiki */
+.sc-sev.on { color: var(--text); border-color: var(--text-3); background: var(--bg-hover); }
+.sc-row:hover td { background: var(--bg-hover); }
+.sc-row.on td { background: var(--bg-raise); }
+.sc-detail-meta { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.sc-snippet {
+  font-family: var(--mono); font-size: 11.5px; line-height: 1.5;
+  background: var(--bg-sunken); border: 1px solid var(--line); border-radius: 6px;
+  padding: 8px 10px; margin: 0; overflow-x: auto; white-space: pre;
+}
+.sc-hl { color: var(--text); font-weight: 600; }
+.wk-readme {
+  font-family: var(--mono); font-size: 12px; line-height: 1.55;
+  color: var(--text-2); white-space: pre-wrap; word-break: break-word;
+  max-height: 480px; overflow: auto; margin: 0;
+}

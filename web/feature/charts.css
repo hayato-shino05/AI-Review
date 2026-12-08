@@ -1,0 +1,74 @@
+/* feature/charts.css — split from app.css */
+
+/* ---------- KPI cards ---------- */
+.kpi-panel { margin-top: 26px; border-top: 1px solid var(--line); }
+.kpi-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 1px; background: var(--line);
+}
+.kpi { background: var(--bg); padding: 14px 16px 12px; min-width: 0; }
+.kpi-label {
+  font-family: var(--mono); font-size: 10.5px; letter-spacing: .05em;
+  text-transform: uppercase; color: var(--text-3); display: block; margin-bottom: 5px;
+}
+.kpi-val {
+  font-family: var(--mono); font-size: 25px; font-weight: 600;
+  font-variant-numeric: tabular-nums; letter-spacing: -.02em; line-height: 1.15;
+  display: block;
+}
+.kpi-meta {
+  display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap;
+  font-family: var(--mono); font-size: 11px; color: var(--text-3); margin-top: 5px;
+}
+.kpi-d { font-weight: 600; }
+.kpi-d.up { color: var(--ok); }
+.kpi-d.down { color: var(--warn); }
+.kpi-d.flat { color: var(--text-3); font-weight: 400; }
+.kpi-sub { color: var(--text-3); }
+.kpi-spark { margin-top: 8px; }
+.kpi-spark svg { width: 100%; height: 28px; display: block; }
+
+/* ---------- SVG charts ---------- */
+.chart { width: 100%; }
+.chart svg { width: 100%; height: auto; display: block; }
+.chart-empty { padding: 26px 0; text-align: center; font-size: 12px; }
+.ch-grid { stroke: var(--line); stroke-width: 1; }
+.ch-axis { stroke: var(--line-strong); stroke-width: 1; }
+.ch-label { fill: var(--text-3); font-family: var(--mono); font-size: 10px; }
+.ch-main { fill: none; stroke: var(--accent); stroke-width: 1.5; }
+.ch-area { fill: var(--text-2); opacity: .12; }
+.ch-cmp { fill: none; stroke: var(--text-3); stroke-width: 1.2; stroke-dasharray: 4 3; }
+.ch-dot { fill: var(--bg); stroke: var(--accent); stroke-width: 1.5; }
+.ch-dot-cmp { stroke: var(--text-3); }
+.ch-bar { fill: var(--text-3); opacity: .55; }
+.ch-bar.hot { fill: var(--accent); opacity: 1; }
+.ch-hlabel { fill: var(--text-2); font-family: var(--mono); font-size: 11px; }
+.ch-hval { fill: var(--text-3); font-family: var(--mono); font-size: 10.5px; }
+.ch-seg { stroke-linecap: butt; }
+.ch-d0 { stroke: var(--accent); }
+.ch-d1 { stroke: var(--text-1); }
+.ch-d2 { stroke: var(--text-2); }
+.ch-d3 { stroke: var(--text-3); }
+.ch-donut { width: 120px; height: 120px; display: block; flex: none; }
+.ch-donut-num { fill: var(--text); font-family: var(--mono); font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.tk-leg-list { display: flex; flex-direction: column; gap: 5px; font-size: 12px; min-width: 0; }
+.tk-leg { display: flex; gap: 7px; align-items: baseline; color: var(--text-2); white-space: nowrap; }
+.tk-chip { width: 9px; height: 9px; border-radius: 2px; flex: none; align-self: center; }
+.tk-chip.ch-d0 { background: var(--accent); }
+.tk-chip.ch-d1 { background: var(--text-1); }
+.tk-chip.ch-d2 { background: var(--text-2); }
+.tk-chip.ch-d3 { background: var(--text-3); }
+.chart-data summary {
+  cursor: pointer; font-family: var(--mono); font-size: 11px;
+  color: var(--text-3); padding: 9px 0; min-height: 20px;
+  display: flex; align-items: center; gap: 8px;
+}
+.chart-data summary::-webkit-details-marker { display: none; }
+.chart-data summary::before {
+  content: ""; width: 6px; height: 6px; flex: none;
+  border-right: 1.5px solid var(--text-3); border-bottom: 1.5px solid var(--text-3);
+  transform: rotate(-45deg); transition: transform var(--dur) var(--ease);
+}
+.chart-data[open] summary::before { transform: rotate(45deg); }
+.chart-data summary:hover { color: var(--text-2); }
+.chart-data[open] summary { border-bottom: 1px solid var(--line); }

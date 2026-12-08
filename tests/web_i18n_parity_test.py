@@ -1,14 +1,19 @@
-"""Smoke check: the en/vi I18N dictionaries in web/app.js stay in parity.
+"""Smoke check: the en/vi I18N dictionaries stay in parity.
 
-Regex extraction only — this asserts key-set equality between the two locale
-blocks and that every literal ``t("...")`` lookup resolves to a real ``en``
-key. Dynamic keys built by concatenation (``t("prefix." + x)``) are skipped.
+The dashboard frontend is split into ``web/feature/*.js`` modules; the
+dictionaries live in ``feature/i18n.js`` and ``t("...")`` lookups may appear
+in any feature file. Regex extraction only — this asserts key-set equality
+between the two locale blocks and that every literal ``t("...")`` lookup
+resolves to a real ``en`` key. Dynamic keys built by concatenation
+(``t("prefix." + x)``) are skipped.
 """
 
 import re
 from pathlib import Path
 
-APP_JS = Path(__file__).resolve().parents[1] / "web" / "app.js"
+WEB = Path(__file__).resolve().parents[1] / "web"
+I18N_JS = WEB / "feature" / "i18n.js"
+FEATURE_JS = sorted((WEB / "feature").glob("*.js"))
 
 _KEY_RE = re.compile(r'"((?:[^"\\]|\\.)*)"\s*:')
 _T_CALL_RE = re.compile(r'\bt\(\s*"([^"]+)"')
@@ -21,14 +26,16 @@ def _dict_keys(text: str, start: str, end: str) -> set:
 
 
 def _load():
-    text = APP_JS.read_text(encoding="utf-8")
+    text = I18N_JS.read_text(encoding="utf-8")
     en = _dict_keys(text, "  en: {", "  vi: {")
     vi = _dict_keys(text, "  vi: {", "\n};")
-    return text, en, vi
+    all_js = "\n".join(p.read_text(encoding="utf-8") for p in FEATURE_JS)
+    return all_js, en, vi
 
 
-def test_app_js_exists():
-    assert APP_JS.is_file(), f"missing {APP_JS}"
+def test_feature_files_exist():
+    assert I18N_JS.is_file(), f"missing {I18N_JS}"
+    assert len(FEATURE_JS) >= 10, "web/feature/*.js modules missing"
 
 
 def test_en_vi_key_parity():
