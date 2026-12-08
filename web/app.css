@@ -703,6 +703,14 @@ button { font: inherit; color: inherit; }
 }
 .art-clean { font-size: 12.5px; }
 
+/* verdict chip — shared by inbox rows and the overview verdicts panel */
+.vchip {
+  display: inline-block; font-family: var(--mono); font-size: 10.5px;
+  color: var(--text-2); border: 1px solid var(--line-strong);
+  border-radius: 999px; padding: 1px 8px; white-space: nowrap;
+}
+.vchip.req { color: var(--text); font-weight: 700; border-color: var(--text-1); }
+
 /* ---------- responsive ---------- */
 @media (max-width: 900px) {
   .rail { width: 48px; padding: 0 4px; }

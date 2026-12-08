@@ -226,6 +226,8 @@ const I18N = {
     "art.no_run": "No completed review run yet — the artifact appears after the first successful review.",
     "art.failed": "Latest run failed before producing a review.", "art.failed.note": "No artifact exists for this run.",
     "art.evidence": "Evidence", "art.latest": "latest run",
+    "ov.verdicts": "Latest verdicts", "ov.verdicts.note": "newest completed review per PR",
+    "empty.verdicts": "No completed reviews yet.",
     "rv.triage.title": "Static analysis", "rv.triage.note": "{n} triage items",
     "rv.triage.more": "+{n} more", "tip.triage": "Static-analysis findings reported by the reviewer",
 
@@ -529,6 +531,8 @@ const I18N = {
     "art.no_run": "Chưa có lần chạy review hoàn tất — artifact xuất hiện sau review thành công đầu tiên.",
     "art.failed": "Lần chạy gần nhất thất bại trước khi tạo review.", "art.failed.note": "Run này không có artifact.",
     "art.evidence": "Bằng chứng", "art.latest": "lần chạy gần nhất",
+    "ov.verdicts": "Verdict gần nhất", "ov.verdicts.note": "review hoàn tất mới nhất mỗi PR",
+    "empty.verdicts": "Chưa có review hoàn tất.",
     "rv.triage.title": "Phân tích tĩnh", "rv.triage.note": "{n} mục triage",
     "rv.triage.more": "+{n} mục nữa", "tip.triage": "Findings phân tích tĩnh do reviewer báo cáo",
 
@@ -824,6 +828,7 @@ async function renderOverview() {
       <span class="ov-sub" id="ov-sub"></span>
     </div>` +
     `<div class="panel"><div class="stats" id="ov-stats">${skel(4)}</div></div>` +
+    panel(t("ov.verdicts"), t("ov.verdicts.note"), `<div id="ov-verdicts">${skel(3)}</div>`) +
     panel(t("ov.queue"), t("ov.queue.note"), `<div id="ov-queue">${skel(3)}</div>`) +
     panel(t("ov.breakers"), t("ov.breakers.note"), `<div id="ov-breakers">${skel(4)}</div>`) +
     panel(t("ov.chain"), t("ov.chain.note"), `<div id="ov-chain">${skel(1)}</div>`) +
@@ -848,7 +853,7 @@ function tickElapsed() {
 let _ovLastOk = 0;
 function ovPanels() {
   const out = [];
-  for (const id of ["ov-queue", "ov-breakers", "ov-chain", "ov-events"]) {
+  for (const id of ["ov-queue", "ov-breakers", "ov-chain", "ov-events", "ov-verdicts"]) {
     const p = document.getElementById(id)?.closest(".panel");
     if (p) out.push(p);
   }
@@ -859,8 +864,9 @@ function ovPanels() {
 
 async function loadOverviewData() {
   try {
-    const [ov, q, c, m, a] = await Promise.all([
-      api("/overview"), api("/queue"), api("/circuits"), api("/models"), api("/activity")]);
+    const [ov, q, c, m, a, runs] = await Promise.all([
+      api("/overview"), api("/queue"), api("/circuits"), api("/models"), api("/activity"),
+      fetchRuns("?limit=60")]);
     setConn("ok");
     _ovLastOk = Date.now();
     ovPanels().forEach(p => {
@@ -869,6 +875,7 @@ async function loadOverviewData() {
       p.removeAttribute("title");
     });
     renderStats(ov, q, c, a);
+    renderVerdicts(runs);
     renderQueue(q);
     renderBreakers(c);
     renderChain(m);
@@ -886,7 +893,7 @@ async function loadOverviewData() {
       p.classList.add("stale");
     });
     tickElapsed();
-    ["ov-queue", "ov-breakers", "ov-chain", "ov-events"].forEach(id => {
+    ["ov-queue", "ov-breakers", "ov-chain", "ov-events", "ov-verdicts"].forEach(id => {
       const el = document.getElementById(id);
       if (el && !el.dataset.loaded) el.innerHTML = errBox(t("err.api"));
     });
@@ -931,6 +938,24 @@ function renderStats(ov, q, c, a) {
   ].map(([l, v, s, tip]) => `<div class="stat"${tip ? ` title="${esc(tip)}"` : ""}><span class="s-label">${l}</span>
       <span class="s-num ${l === t("stat.errors") && errs ? "bad" : ""}">${v}</span>
       ${s ? `<span class="s-sub">${s}</span>` : ""}</div>`).join("");
+}
+
+/* "Latest verdicts" — newest completed review per PR with its artifact verdict. */
+function renderVerdicts(runs) {
+  const el = $("#ov-verdicts"); if (!el) return;
+  if (!Array.isArray(runs)) {
+    if (!el.dataset.loaded) { el.innerHTML = errBox(t("err.api")); el.dataset.loaded = "1"; }
+    return;
+  }
+  el.dataset.loaded = "1";
+  const items = latestVerdicts(runs, 8);
+  if (!items.length) { el.innerHTML = empty(t("empty.verdicts")); return; }
+  el.innerHTML = `<table class="tbl"><tbody>${items.map(it => `<tr>
+      <td>${verdictChipHtml(it.v)}</td>
+      <td class="mono nowrap"><a href="${rvHref(it.repo, it.pr)}" title="${esc(it.repo)}">${esc(it.repo)} <span class="faint">#${esc(it.pr)}</span></a></td>
+      <td class="mono faint" style="font-size:11px">${it.v.score.toFixed(1)}/5</td>
+      <td class="nowrap faint mono" style="font-size:11px">${it.ts ? esc(fmtClock(it.ts)) : "—"}</td>
+    </tr>`).join("")}</tbody></table>`;
 }
 
 function renderQueue(q) {
@@ -1252,10 +1277,11 @@ function renderInbox(rows) {
       const evCount = evSt.findings;
       const err = latestRun && latestRun.error;
       const lastTs = Math.max(g.lastTs || 0, latestRun ? runTs(latestRun) : 0);
+      const vv = latestVerdicts(g.runs, 1)[0] || null;
       return `<tr>
         <td class="mono nowrap"><a href="${rvHref(g.repo, g.pr)}" title="${esc(g.repo)}">${esc(g.repo)}</a></td>
         <td class="mono nowrap"><a href="${GH_PR_URL(g.repo, g.pr)}" target="_blank" rel="noopener" title="${esc(t("rv.open_gh"))}">#${esc(g.pr)}</a></td>
-        <td><span class="st ${stClass(st)}">${esc(stLabel(st))}</span>${err ? ` <span class="faint" title="${esc(err)}">⚠</span>` : ""}${pausedBadge(g.repo, g.pr)}</td>
+        <td><span class="st ${stClass(st)}">${esc(stLabel(st))}</span>${err ? ` <span class="faint" title="${esc(err)}">⚠</span>` : ""}${vv ? " " + verdictChipHtml(vv.v) : ""}${pausedBadge(g.repo, g.pr)}</td>
         <td>${findingsCell(f, evCount)}</td>
         <td class="nowrap faint mono" style="font-size:11px">${lastTs ? esc(fmtClock(lastTs)) : "—"}</td>
         <td class="nowrap"><button class="btn btn-ghost btn-sm" title="${esc(t("tip.retrigger"))}" data-repo="${esc(g.repo)}" data-pr="${esc(g.pr)}">${t("btn.retrigger")}</button></td>
@@ -1370,7 +1396,7 @@ async function loadReviews() {
     }
     return;
   }
-  _rvEvents = a.events.filter(e => e.repo || e.pr);
+  _rvEvents = (Array.isArray(a.events) ? a.events : []).filter(e => e.repo || e.pr);
   _rvRuns = runs;
   setConn("ok");
   renderInbox(buildInbox(($("#rv-filter") || {}).value || ""));
@@ -1744,6 +1770,37 @@ function artifactVerdict(score, p0) {
   if (score < 3.0) return "changes_suggested";
   if (score < 4.25) return "approve_comments";
   return "approve";
+}
+
+/* Verdict for a single run record — null when the run has no usable score. */
+function runVerdict(run) {
+  if (!run || runStatus(run) !== "done") return null;
+  const score = typeof run.score === "number" ? run.score : parseFloat(run.score);
+  if (!Number.isFinite(score)) return null;
+  const p0 = parseFloat(run.p0_count) || 0;
+  return { key: artifactVerdict(score, p0), score };
+}
+
+function verdictChipHtml(v) {
+  if (!v || !v.key) return "";
+  return `<span class="vchip${v.key === "request_changes" ? " req" : ""}" title="${esc(t("tip.score"))}: ${v.score.toFixed(1)}/5">${esc(t("art.verdict." + v.key))}</span>`;
+}
+
+/* Latest verdict per repo+pr from a runs list (newest first in, newest kept). */
+function latestVerdicts(runs, cap) {
+  const seen = new Set(), out = [];
+  const sorted = (runs || []).slice().sort((a, b) => runTs(b) - runTs(a));
+  for (const r of sorted) {
+    const v = runVerdict(r);
+    if (!v) continue;
+    const repo = String(r.repo || ""), pr = prNum(r.pr ?? r.pull_request ?? r.pr_number ?? r.api_url);
+    const k = repo + "|" + pr;
+    if (!repo || !pr || seen.has(k)) continue;
+    seen.add(k);
+    out.push({ repo, pr, v, ts: runTs(r) });
+    if (out.length >= (cap || 8)) break;
+  }
+  return out;
 }
 
 /* Anchor a finding to its file's patch: returns diff rows around the
