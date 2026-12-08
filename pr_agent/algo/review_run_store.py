@@ -309,6 +309,32 @@ def compute_review_score(issues: Iterable[Any] | None) -> float:
     return round(max(0.0, min(SCORE_BASE, score)), 1)
 
 
+# Verdict bands shared with the dashboard artifact panel (web/app.js
+# artifactVerdict): request_changes on any P0 or score < 1.5, then
+# changes_suggested < 3.0, approve_comments < 4.25, else approve.
+SCORE_VERDICT_BANDS = ((1.5, "request_changes"), (3.0, "changes_suggested"),
+                       (4.25, "approve_comments"))
+
+
+def score_verdict(score: Any, p0_count: int = 0) -> str | None:
+    """Artifact verdict label for a 0-5 score; None when score is unusable."""
+    if score is None or isinstance(score, bool):
+        return None
+    try:
+        value = float(score)
+    except (TypeError, ValueError):
+        return None
+    if not 0.0 <= value <= SCORE_BASE:
+        return None
+    if (p0_count or 0) > 0 or value < SCORE_VERDICT_BANDS[0][0]:
+        return "request_changes"
+    if value < SCORE_VERDICT_BANDS[1][0]:
+        return "changes_suggested"
+    if value < SCORE_VERDICT_BANDS[2][0]:
+        return "approve_comments"
+    return "approve"
+
+
 def summarize_static_triage(result, max_items: int = TRIAGE_MAX_ITEMS) -> dict | None:
     """Compact ``triage`` payload for the run record; None when absent.
 
@@ -684,6 +710,10 @@ def record_review_run(
                     max(0.0, min(SCORE_BASE, float(score))), 1)
             except (TypeError, ValueError):
                 pass
+        verdict = score_verdict(record.get("score"),
+                                int(findings.get("p0_count") or 0))
+        if verdict:
+            record["verdict"] = verdict
         author_text = _clip_text(author, _MAX_TEXT_FIELD_CHARS)
         if author_text:
             record["author"] = author_text

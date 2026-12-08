@@ -73,7 +73,7 @@ from pr_agent.algo.review_finding_state import (
 )
 from pr_agent.algo.review_json_output import review_json_output_path, write_review_json_output
 from pr_agent.algo.review_merge import all_key_issues, chunk_hit_findings_limit, merge_review_chunks
-from pr_agent.algo.review_run_store import compute_review_score
+from pr_agent.algo.review_run_store import compute_review_score, score_verdict
 from pr_agent.algo.run_details import get_run_details, init_run_details, record_command_failure, record_model_used
 from pr_agent.algo.severity import classify_issue_severity
 from pr_agent.algo.setting_utils import normalize_setting_list
@@ -470,6 +470,31 @@ def _merge_risk_factor_hints(issues, *, num_files=0, num_hunks=0,
     if has_security:
         factors.append("security")
     return factors[:_MERGE_RISK_FACTOR_LIMIT]
+
+
+_SCORE_VERDICT_LABELS = {
+    "approve": "Approve",
+    "approve_comments": "Approve with comments",
+    "changes_suggested": "Changes suggested",
+    "request_changes": "Request changes",
+}
+
+
+def _p0_finding_count(issues) -> int:
+    """Count P0 findings for the score-verdict band; 0 on any failure."""
+    count = 0
+    for issue in issues or []:
+        if not isinstance(issue, dict):
+            continue
+        try:
+            severity = classify_issue_severity(
+                str(issue.get("issue_header") or ""),
+                str(issue.get("issue_content") or issue.get("body") or ""))
+            if severity.p_code == "P0":
+                count += 1
+        except Exception:
+            continue
+    return count
 
 
 def merge_risk_label_for_score(score) -> str:
@@ -3840,9 +3865,14 @@ class PRReviewer:
             factors = getattr(self, "_merge_readiness_factors", None) or []
             if self._merge_readiness_score < 4.0 and factors:
                 factor_hint = f" (factors: {', '.join(factors)})"
+            verdict = score_verdict(
+                self._merge_readiness_score,
+                _p0_finding_count((data.get("review") or {}).get("key_issues_to_review")))
+            verdict_label = _SCORE_VERDICT_LABELS.get(verdict, "")
+            verdict_text = f" — {verdict_label}" if verdict_label else ""
             markdown_text = (markdown_text or "") + (
                 f"\n\n<sub>Merge readiness score: "
-                f"{self._merge_readiness_score:.1f}/5{factor_hint}</sub>")
+                f"{self._merge_readiness_score:.1f}/5{verdict_text}{factor_hint}</sub>")
 
         # Context-sources footer (showContextSources, default on): lists the
         # non-diff feeds that actually contributed to this run's prompt; ""

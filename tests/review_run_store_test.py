@@ -361,6 +361,19 @@ def test_compute_review_score_clamps_at_zero():
     assert rrs.compute_review_score(p3) == round(5 - 0.1 * 0.875, 1) == 4.9
 
 
+def test_score_verdict_bands():
+    assert rrs.score_verdict(None) is None
+    assert rrs.score_verdict("x") is None
+    assert rrs.score_verdict(6.0) is None
+    assert rrs.score_verdict(0.0) == "request_changes"
+    assert rrs.score_verdict(1.4) == "request_changes"
+    assert rrs.score_verdict(4.9, p0_count=1) == "request_changes"
+    assert rrs.score_verdict(2.9) == "changes_suggested"
+    assert rrs.score_verdict(3.0) == "approve_comments"
+    assert rrs.score_verdict(4.2) == "approve_comments"
+    assert rrs.score_verdict(4.3) == "approve"
+
+
 def test_record_stores_score_author_and_triage(memory_dir):
     triage = {"count": 2, "items": [
         {"severity": "warning", "file": "a.py", "title": "unused import"},

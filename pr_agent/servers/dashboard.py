@@ -684,7 +684,8 @@ _RUNS_REL_PATH = Path("repo_memory") / "review_runs.jsonl"
 _RUNS_TAIL_LINES = 500
 _RUNS_TAIL_BYTES = 512 * 1024
 _RUN_TEXT_FIELDS = ("ts", "repo", "pr", "level", "trigger", "command",
-                    "outcome", "model", "error", "head_sha", "author")
+                    "outcome", "model", "error", "head_sha", "author",
+                    "verdict")
 _RUN_COUNT_FIELDS = ("findings_count", "p0_count", "p1_count", "p2_count",
                      "p3_count")
 _FINDING_KEYS = ("severity", "file", "line", "title", "finding_id",
@@ -838,6 +839,7 @@ def _normalize_run(d: dict) -> dict:
         "duration_s": rec["duration_s"], "model": rec["model"],
         "error": rec["error"], "head_sha": rec["head_sha"],
         "author": rec["author"], "score": rec["score"],
+        "verdict": rec["verdict"],
         "findings": rec["findings"], "triage": rec["triage"],
         "outdated": rec["outdated"],
     }

@@ -226,6 +226,8 @@ const I18N = {
     "art.no_run": "No completed review run yet — the artifact appears after the first successful review.",
     "art.failed": "Latest run failed before producing a review.", "art.failed.note": "No artifact exists for this run.",
     "art.evidence": "Evidence", "art.latest": "latest run",
+    "art.pick_run": "Pick a run", "art.export_json": "Export JSON",
+    "art.copied_json": "Artifact JSON copied to clipboard",
     "ov.verdicts": "Latest verdicts", "ov.verdicts.note": "newest completed review per PR",
     "empty.verdicts": "No completed reviews yet.",
     "rv.triage.title": "Static analysis", "rv.triage.note": "{n} triage items",
@@ -267,6 +269,7 @@ const I18N = {
     "stats.all_findings": "All findings", "stats.all_findings.note": "every recorded finding across runs",
     "stats.fnd_filter_ph": "Filter findings…", "stats.fnd_filter_aria": "Filter findings",
     "stats.sev_all": "All", "stats.export_csv": "Export CSV",
+    "stats.verdict_dist.note": "latest verdict per PR",
     "stats.fnd_showing": "showing first {shown} of {total}",
     "stats.per_author": "Per author", "tip.stats_author": "Aggregated per PR author",
     "stats.author_none": "No author data yet — older runs don't record an author.",
@@ -531,6 +534,8 @@ const I18N = {
     "art.no_run": "Chưa có lần chạy review hoàn tất — artifact xuất hiện sau review thành công đầu tiên.",
     "art.failed": "Lần chạy gần nhất thất bại trước khi tạo review.", "art.failed.note": "Run này không có artifact.",
     "art.evidence": "Bằng chứng", "art.latest": "lần chạy gần nhất",
+    "art.pick_run": "Chọn lần chạy", "art.export_json": "Xuất JSON",
+    "art.copied_json": "Đã sao chép JSON artifact vào clipboard",
     "ov.verdicts": "Verdict gần nhất", "ov.verdicts.note": "review hoàn tất mới nhất mỗi PR",
     "empty.verdicts": "Chưa có review hoàn tất.",
     "rv.triage.title": "Phân tích tĩnh", "rv.triage.note": "{n} mục triage",
@@ -572,6 +577,7 @@ const I18N = {
     "stats.all_findings": "Tất cả findings", "stats.all_findings.note": "mọi finding đã ghi trên các lần chạy",
     "stats.fnd_filter_ph": "Lọc findings…", "stats.fnd_filter_aria": "Lọc findings",
     "stats.sev_all": "Tất cả", "stats.export_csv": "Xuất CSV",
+    "stats.verdict_dist.note": "verdict mới nhất mỗi PR",
     "stats.fnd_showing": "hiển thị {shown} đầu trong {total}",
     "stats.per_author": "Theo tác giả", "tip.stats_author": "Tổng hợp theo tác giả PR",
     "stats.author_none": "Chưa có dữ liệu tác giả — các lần chạy cũ không ghi nhận author.",
@@ -1756,6 +1762,12 @@ function renderPrFindings(prd, sorted, repo, pr) {
 
 const ART_CTX = 4;
 const _openArtFiles = new Set();
+const _artRunSel = {};  // repo|pr -> run key of the artifact run the user picked
+let _artJsonPayload = null;  // JSON-serializable artifact of the last render
+
+function artRunKey(r) {
+  return String(runTs(r)) + "|" + String(r && r.head_sha || "");
+}
 
 function artifactShaEq(a, b) {
   a = String(a || "").toLowerCase(); b = String(b || "").toLowerCase();
@@ -1772,18 +1784,24 @@ function artifactVerdict(score, p0) {
   return "approve";
 }
 
-/* Verdict for a single run record — null when the run has no usable score. */
+/* Verdict for a single run record — prefers the verdict stored by the
+   backend at record time, else derives it from score + p0_count. */
 function runVerdict(run) {
   if (!run || runStatus(run) !== "done") return null;
+  const stored = String(run.verdict || "");
   const score = typeof run.score === "number" ? run.score : parseFloat(run.score);
-  if (!Number.isFinite(score)) return null;
+  if (!["approve", "approve_comments", "changes_suggested", "request_changes"].includes(stored) &&
+      !Number.isFinite(score)) return null;
   const p0 = parseFloat(run.p0_count) || 0;
-  return { key: artifactVerdict(score, p0), score };
+  const key = ["approve", "approve_comments", "changes_suggested", "request_changes"].includes(stored)
+    ? stored : artifactVerdict(score, p0);
+  return { key, score: Number.isFinite(score) ? score : null };
 }
 
 function verdictChipHtml(v) {
   if (!v || !v.key) return "";
-  return `<span class="vchip${v.key === "request_changes" ? " req" : ""}" title="${esc(t("tip.score"))}: ${v.score.toFixed(1)}/5">${esc(t("art.verdict." + v.key))}</span>`;
+  const scoreTip = v.score != null ? `: ${v.score.toFixed(1)}/5` : "";
+  return `<span class="vchip${v.key === "request_changes" ? " req" : ""}" title="${esc(t("tip.score"))}${scoreTip}">${esc(t("art.verdict." + v.key))}</span>`;
 }
 
 /* Latest verdict per repo+pr from a runs list (newest first in, newest kept). */
@@ -1863,12 +1881,21 @@ function renderPrArtifact(prd, sorted, repo, pr) {
   if (!host) return;
   if (!prd || !Array.isArray(prd.findings)) { host.innerHTML = ""; return; }
   const doneRuns = (sorted || []).filter(r => runStatus(r) === "done");
-  const latestRun = doneRuns[0] || null;
-  const runsAll = sorted || [];
-  const newestAny = runsAll[0] || null;
+  const newestAny = (sorted || [])[0] || null;
+  const selKey = repo + "|" + pr;
+  const picked = _artRunSel[selKey];
+  const artifactRun = (picked && doneRuns.find(r => artRunKey(r) === picked)) || doneRuns[0] || null;
+  const isLatest = !artifactRun || artifactRun === doneRuns[0];
   const meta = prd.meta && typeof prd.meta === "object" ? prd.meta : null;
-  const score = typeof prd.score === "number" && Number.isFinite(prd.score) ? prd.score : null;
-  const items = prd.findings.slice().sort((x, y) => {
+  /* Findings/score: the /pr payload reflects the newest successful run; an
+     older selected run falls back to its own recorded finding details. */
+  const srcFindings = isLatest ? prd.findings
+    : (artifactRun && Array.isArray(artifactRun.findings) ? artifactRun.findings : []);
+  const score = isLatest
+    ? (typeof prd.score === "number" && Number.isFinite(prd.score) ? prd.score : null)
+    : (artifactRun ? (typeof artifactRun.score === "number" ? artifactRun.score : parseFloat(artifactRun.score)) : null);
+  const scoreOk = score != null && Number.isFinite(score) ? score : null;
+  const items = (Array.isArray(srcFindings) ? srcFindings : []).slice().sort((x, y) => {
     const so = f => { const m = String(f.severity || "").toUpperCase(); return /^P[0-3]$/.test(m) ? +m[1] : 9; };
     return so(x) - so(y) || String(x.file || "").localeCompare(String(y.file || "")) ||
       (Number(x.line) || 0) - (Number(y.line) || 0);
@@ -1881,35 +1908,51 @@ function renderPrArtifact(prd, sorted, repo, pr) {
     evMap.set(i, rows);
     if (!rows) unver.push(f);
   });
-  const p0 = latestRun && Number.isFinite(+latestRun.p0_count) ? +latestRun.p0_count
+  const p0 = artifactRun && Number.isFinite(+artifactRun.p0_count) ? +artifactRun.p0_count
     : items.filter(f => String(f.severity || "").toUpperCase() === "P0").length;
-  const verdict = artifactVerdict(score, p0);
+  const verdict = artifactRun ? artifactVerdict(scoreOk, p0) : null;
   const verdictKey = verdict ? `art.verdict.${verdict}` : "art.verdict.none";
 
   /* ---- head / meta line ---- */
   const metaBits = [];
-  if (latestRun) {
-    if (latestRun.model) metaBits.push(esc(latestRun.model));
-    const d = fmtDur(latestRun.duration_s); if (d !== "—") metaBits.push(esc(d));
-    const ts = runTs(latestRun); if (ts) metaBits.push(esc(fmtClock(ts)));
-    if (latestRun.head_sha) metaBits.push(`<span class="mono faint" title="head sha">${esc(String(latestRun.head_sha).slice(0, 7))}</span>`);
+  if (artifactRun) {
+    if (artifactRun.model) metaBits.push(esc(artifactRun.model));
+    const d = fmtDur(artifactRun.duration_s); if (d !== "—") metaBits.push(esc(d));
+    const ts = runTs(artifactRun); if (ts) metaBits.push(esc(fmtClock(ts)));
+    if (artifactRun.head_sha) metaBits.push(`<span class="mono faint" title="head sha">${esc(String(artifactRun.head_sha).slice(0, 7))}</span>`);
   }
   const staleInfo = prd.stale && typeof prd.stale === "object" ? prd.stale : null;
-  const staleLegacy = !("stale" in prd) && latestRun && meta && meta.head_sha &&
-    !artifactShaEq(latestRun.head_sha, meta.head_sha);
-  const outdated = staleInfo ? staleInfo.scope !== "none" : !!staleLegacy;
-  const movedClean = !!(staleInfo && staleInfo.scope === "none");
+  /* File-scoped staleness is only computed for the newest run; an older
+     selected run falls back to a plain head-sha comparison. */
+  const staleLegacy = !("stale" in prd) && artifactRun && meta && meta.head_sha &&
+    !artifactShaEq(artifactRun.head_sha, meta.head_sha);
+  const outdated = isLatest
+    ? (staleInfo ? staleInfo.scope !== "none" : !!staleLegacy)
+    : !!(artifactRun && meta && meta.head_sha && !artifactShaEq(artifactRun.head_sha, meta.head_sha));
+  const movedClean = !!(isLatest && staleInfo && staleInfo.scope === "none");
+
+  /* ---- run selector + JSON export (panel head) ---- */
+  let headExtra = "";
+  if (doneRuns.length > 1) {
+    const opts = doneRuns.slice(0, 12).map(r => {
+      const ts = runTs(r);
+      const label = `${ts ? fmtClock(ts) : "?"} · ${String(r.head_sha || "").slice(0, 7) || "—"} · ${r.model || ""}`.trim();
+      return `<option value="${esc(artRunKey(r))}"${artRunKey(r) === artRunKey(artifactRun) ? " selected" : ""}>${esc(label)}</option>`;
+    }).join("");
+    headExtra += `<select id="art-run-sel" class="art-sel" title="${esc(t("art.pick_run"))}">${opts}</select>`;
+  }
+  headExtra += `<button class="btn btn-ghost btn-sm" id="art-json" title="${esc(t("art.export_json"))}">${esc(t("art.export_json"))}</button>`;
 
   /* ---- verdict block ---- */
   let verdictHtml;
-  if (!latestRun && newestAny) {
+  if (!artifactRun && newestAny) {
     verdictHtml = `<div class="art-verdict">${esc(t("art.failed"))}</div>
       <div class="art-sum faint">${esc(t("art.failed.note"))}</div>`;
-  } else if (!latestRun) {
+  } else if (!artifactRun) {
     verdictHtml = `<div class="art-verdict faint">${esc(t("art.no_run"))}</div>`;
   } else {
-    const scoreHtml = score != null
-      ? `<span class="art-score">${esc(score.toFixed(1))}<span class="faint">/5</span></span>` : "";
+    const scoreHtml = scoreOk != null
+      ? `<span class="art-score">${esc(scoreOk.toFixed(1))}<span class="faint">/5</span></span>` : "";
     const sum = items.length
       ? esc(t("art.findings", { n: items.length, f: new Set(items.map(f => f.file).filter(Boolean)).size }))
       : esc(t("art.clean"));
@@ -1922,14 +1965,14 @@ function renderPrArtifact(prd, sorted, repo, pr) {
         </div>
         ${outdated ? `<span class="art-badge">${esc(t("art.outdated"))}</span>` : ""}
       </div>
-      ${outdated && latestRun && meta && meta.head_sha ? `<div class="art-outdated-note faint">${esc(t("art.outdated.note", { sha: String(latestRun.head_sha).slice(0, 7), head: String(meta.head_sha).slice(0, 7) }))}</div>` : ""}
+      ${outdated && artifactRun && meta && meta.head_sha ? `<div class="art-outdated-note faint">${esc(t("art.outdated.note", { sha: String(artifactRun.head_sha).slice(0, 7), head: String(meta.head_sha).slice(0, 7) }))}</div>` : ""}
       ${movedClean ? `<div class="art-outdated-note art-moved faint">${esc(t("art.moved"))}</div>` : ""}`;
   }
 
   /* ---- findings grouped by file ---- */
   let findingsHtml = "";
   const groupFiles = [];
-  if (latestRun) {
+  if (artifactRun) {
     if (!items.length) {
       findingsHtml = `<div class="art-clean faint" style="padding:6px 16px 14px">${esc(t("art.clean"))}</div>`;
     } else {
@@ -1956,7 +1999,7 @@ function renderPrArtifact(prd, sorted, repo, pr) {
             ${sevBadge(worst && worst.severity)}
             <span class="faint" style="margin-left:auto">${fs.length}</span>
           </div>
-          <ul class="findings-list art-finds">${fs.map(([f, i]) => artFindingItem(f, latestRun, i, evMap.get(i))).join("")}</ul>
+          <ul class="findings-list art-finds">${fs.map(([f, i]) => artFindingItem(f, artifactRun, i, evMap.get(i))).join("")}</ul>
         </div>`;
       }).join("");
     }
@@ -1968,10 +2011,31 @@ function renderPrArtifact(prd, sorted, repo, pr) {
       ${unver.map(f => `<div class="art-unver-it">${sevBadge(f.severity)}<span class="fnd-title">${esc(f.title || "—")}</span>${f.file ? `<span class="fnd-loc">${esc(f.file)}${f.line ? ":" + f.line : ""}</span>` : ""}</div>`).join("")}
     </div>` : "";
 
+  _artJsonPayload = artifactRun ? {
+    repo, pr: prNum(pr),
+    run: {
+      ts: artifactRun.ts || null, model: artifactRun.model || "",
+      head_sha: artifactRun.head_sha || "", score: scoreOk,
+      verdict: verdict || null, duration_s: artifactRun.duration_s ?? null,
+    },
+    stale: staleInfo || (outdated ? { scope: "unknown" } : { scope: "none" }),
+    findings: items,
+    unverifiable: unver,
+  } : null;
+
   host.innerHTML = `<div class="panel"><div class="panel-head">
       <span class="panel-title">${esc(t("art.title"))}</span>
       <span class="panel-note">${esc(t("art.note"))}</span>
+      <span class="panel-actions">${headExtra}</span>
     </div>${verdictHtml}${findingsHtml}${unverHtml}</div>`;
+
+  const sel = $("#art-run-sel");
+  if (sel) sel.onchange = () => {
+    _artRunSel[selKey] = sel.value;
+    renderPrArtifact(prd, sorted, repo, pr);
+  };
+  const jsonBtn = $("#art-json");
+  if (jsonBtn) jsonBtn.onclick = () => exportArtifactJson();
 
   host.querySelectorAll(".art-file-head").forEach((h, gi) => {
     const file = groupFiles[gi];
@@ -1985,6 +2049,16 @@ function renderPrArtifact(prd, sorted, repo, pr) {
   });
   bindFndDetails(host);
   bindCopyButtons(host);
+}
+
+async function exportArtifactJson() {
+  if (!_artJsonPayload) { toast(t("art.no_run"), "err"); return; }
+  try {
+    await navigator.clipboard.writeText(JSON.stringify(_artJsonPayload, null, 2));
+    toast(t("art.copied_json"));
+  } catch {
+    toast(t("fnd.copy_fail"), "err");
+  }
 }
 
 /* "Static analysis" panel: triage items from the newest run that emitted
@@ -2599,7 +2673,7 @@ function renderStatsData(d) {
 
 /* ---------- Stats: all-findings table + CSV export ---------- */
 const FND_ROW_CAP = 500;
-const _stf = { q: "", sev: "all", rows: null };  // rows: null = loading/failed
+const _stf = { q: "", sev: "all", rows: null, runs: null };  // rows/runs: null = loading/failed
 
 function statsFindingsPanel() {
   const sevBtn = (s) =>
@@ -2611,6 +2685,7 @@ function statsFindingsPanel() {
       <button class="btn btn-ghost btn-sm" id="stf-csv"${_stf.rows && statsFindingsFiltered().length ? "" : " disabled"}>${t("stats.export_csv")}</button>
       <span class="t-meta" id="stf-meta"></span>
     </div>
+    <div id="stf-verdicts" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px"></div>
     <div id="stf-body">${skel(5)}</div>`);
 }
 
@@ -2666,6 +2741,17 @@ function statsFindingRow(r) {
 
 function renderStatsFindings() {
   const body = $("#stf-body"), meta = $("#stf-meta"), csv = $("#stf-csv");
+  const vhost = $("#stf-verdicts");
+  if (vhost) {
+    const counts = {};
+    if (_stf.runs) for (const it of latestVerdicts(_stf.runs, 100000)) {
+      counts[it.v.key] = (counts[it.v.key] || 0) + 1;
+    }
+    const keys = ["approve", "approve_comments", "changes_suggested", "request_changes"];
+    vhost.innerHTML = keys.filter(k => counts[k]).map(k =>
+      `<span class="vchip${k === "request_changes" ? " req" : ""}">${esc(t("art.verdict." + k))} · ${counts[k]}</span>`).join("") +
+      (keys.some(k => counts[k]) ? `<span class="faint" style="font-size:11px;align-self:center">${esc(t("stats.verdict_dist.note"))}</span>` : "");
+  }
   if (!body) return;
   if (_stf.rows === null) {
     body.innerHTML = errBox(t("err.findings"));
@@ -2706,7 +2792,8 @@ function bindStatsFindings() {
 async function loadStatsFindings() {
   const body = $("#stf-body"); if (!body) return;
   const runs = await fetchRuns("?limit=2000");
-  _stf.rows = Array.isArray(runs) ? flattenRunFindings(runs) : null;
+  _stf.runs = Array.isArray(runs) ? runs : null;
+  _stf.rows = _stf.runs ? flattenRunFindings(_stf.runs) : null;
   renderStatsFindings();
 }
 
