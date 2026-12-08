@@ -2153,6 +2153,27 @@ class PRReviewer:
             return ""
         return value if isinstance(value, str) else ""
 
+    def _review_changed_lines(self, previous_state) -> dict | None:
+        """Head-side line ranges changed since the previous complete review.
+
+        Backs ADDRESSSED detection for findings the new review stopped
+        reporting. Providers without ``get_changed_lines_since`` and any
+        lookup failure return None, which resolves absent findings exactly
+        as before — detection is advisory and never blocks the review.
+        """
+        try:
+            last_run = (previous_state or {}).get("last_run")
+            since_sha = last_run.get("head_sha") if isinstance(last_run, dict) else ""
+            getter = getattr(self.git_provider, "get_changed_lines_since", None)
+            if not since_sha or not callable(getter):
+                return None
+            lines = getter(str(since_sha))
+            return lines if isinstance(lines, dict) else None
+        except Exception as e:
+            get_logger().warning(
+                f"Addressed-finding detection unavailable; resolving without it: {e}")
+            return None
+
     def _review_comment_max_chars(self) -> int | None:
         for attribute in ("max_comment_chars", "max_comment_length"):
             value = getattr(self.git_provider, attribute, None)
@@ -2244,6 +2265,10 @@ class PRReviewer:
             # None and the previous fingerprint is preserved.
             review_fingerprint=(
                 getattr(self, "_review_fingerprint", None) if allow_resolution else None),
+            # Only a complete review may mark findings addressed; the delta
+            # lookup is skipped entirely otherwise to bound provider calls.
+            changed_lines=(
+                self._review_changed_lines(parsed.state) if allow_resolution else None),
         )
         if parsed.state is not None or result.changed:
             self._review_state_result = result
