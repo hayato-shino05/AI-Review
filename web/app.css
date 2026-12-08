@@ -651,6 +651,58 @@ button { font: inherit; color: inherit; }
 .diff-ctx .dl-sign { color: transparent; }
 .diff-more { padding: 4px 0 10px; }
 
+/* ---------- review artifact ---------- */
+.art-head { display: flex; gap: 18px; align-items: flex-start; padding: 14px 16px 4px; flex-wrap: wrap; }
+.art-score {
+  font-family: var(--mono); font-size: 30px; font-weight: 700;
+  letter-spacing: -.02em; line-height: 1; flex: none;
+}
+.art-score .faint { font-size: 14px; font-weight: 400; }
+.art-verdict { font-size: 16px; font-weight: 600; letter-spacing: -.01em; }
+.art-verdict.v-req { font-weight: 700; }
+.art-sum { font-size: 12.5px; color: var(--text-2); margin-top: 3px; }
+.art-meta {
+  display: flex; gap: 6px 12px; flex-wrap: wrap; margin-top: 7px;
+  font-family: var(--mono); font-size: 11px; color: var(--text-3);
+}
+.art-badge {
+  font-family: var(--mono); font-size: 10.5px; color: var(--warn);
+  border: 1px solid var(--line-strong); border-radius: 999px;
+  padding: 3px 10px; flex: none; margin-top: 4px;
+}
+.art-outdated-note { padding: 0 16px 10px; font-size: 12px; }
+.art-file { border-top: 1px solid var(--line); }
+.art-file:first-of-type { border-top: none; }
+.art-file.open .art-file-head .chev { color: var(--text); }
+.art-file-head {
+  display: flex; align-items: baseline; gap: 10px;
+  padding: 9px 16px; cursor: pointer; user-select: none;
+}
+.art-file-head:hover { background: rgba(255, 255, 255, .02); }
+.art-file-head .chev { color: var(--text-3); font-size: 11px; flex: none; }
+.art-fname { font-family: var(--mono); font-size: 12px; }
+.art-finds { display: none; margin: 0; }
+.art-file.open .art-finds { display: block; }
+.art-ev {
+  border: 1px solid var(--line); border-radius: var(--radius-sm);
+  margin: 6px 0 8px; overflow: hidden; max-height: 320px; overflow-y: auto;
+}
+.art-ev .diff-lines { padding: 4px 0; }
+.art-unanchored {
+  font-family: var(--mono); font-size: 10px; color: var(--warn);
+  border: 1px solid var(--line-strong); border-radius: 4px;
+  padding: 0 5px; flex: none;
+}
+.art-unver {
+  margin: 4px 16px 14px; padding: 10px 14px;
+  border: 1px dashed var(--line-strong); border-radius: var(--radius-sm);
+}
+.art-unver-it {
+  display: flex; align-items: baseline; gap: 10px; padding: 3px 0;
+  font-size: 12.5px;
+}
+.art-clean { font-size: 12.5px; }
+
 /* ---------- responsive ---------- */
 @media (max-width: 900px) {
   .rail { width: 48px; padding: 0 4px; }

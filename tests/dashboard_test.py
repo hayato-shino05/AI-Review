@@ -1212,6 +1212,99 @@ def test_pr_detail_cache(client, monkeypatch):
     assert len(calls) == 1  # second hit served from the 60s TTL cache
 
 
+class _FakeCompare:
+    def __init__(self, files):
+        self.files = files
+
+
+class _FakeCompareFile:
+    def __init__(self, filename, previous_filename=None):
+        self.filename = filename
+        self.previous_filename = previous_filename
+
+
+class _FakeCompareRepo:
+    def __init__(self, files):
+        self._files = files
+
+    def compare(self, base, head):
+        return _FakeCompare(self._files)
+
+
+def _stub_pr_head_sha(monkeypatch, head_sha):
+    def fake_fetch(repo, pr_number):
+        return ({
+            "title": "t", "state": "open", "user": "u", "additions": 1,
+            "deletions": 0, "changed_files": 1, "html_url": "u",
+            "base_ref": "main", "head_ref": "b", "head_sha": head_sha,
+        }, [])
+    monkeypatch.setattr(dashboard, "_fetch_pr_detail", fake_fetch)
+
+
+def _stub_compare(monkeypatch, files):
+    class _GH:
+        def get_repo(self, repo):
+            return _FakeCompareRepo(files)
+    monkeypatch.setattr(dashboard, "_github_client", _GH)
+
+
+def _stale_pr_setup(monkeypatch, pr, touched):
+    _write_runs(dashboard._REPO_ROOT, [
+        _run_line(pr=pr, repo="acme/widgets", outcome="success",
+                  head_sha="runsha0001",
+                  findings=[{"file": "src/a.py", "title": "f"}]),
+    ])
+    _stub_pr_head_sha(monkeypatch, "headsha999")
+    _stub_compare(monkeypatch, touched)
+
+
+def test_pr_detail_stale_scope_findings(client, monkeypatch):
+    _stale_pr_setup(monkeypatch, "21", [
+        _FakeCompareFile("src/a.py"), _FakeCompareFile("src/b.py")])
+    body = client.get("/api/dashboard/pr",
+                      params={"repo": "acme/widgets", "pr": "21"}).json()
+    assert body["stale"]["scope"] == "findings"
+    assert body["stale"]["overlap"] == ["src/a.py"]
+    assert body["stale"]["touched"] == 2
+
+
+def test_pr_detail_stale_scope_none(client, monkeypatch):
+    _stale_pr_setup(monkeypatch, "22", [
+        _FakeCompareFile("src/b.py"), _FakeCompareFile("docs/c.md")])
+    body = client.get("/api/dashboard/pr",
+                      params={"repo": "acme/widgets", "pr": "22"}).json()
+    assert body["stale"]["scope"] == "none"
+    assert body["stale"]["overlap"] == []
+
+
+def test_pr_detail_stale_scope_unknown_on_error(client, monkeypatch):
+    _write_runs(dashboard._REPO_ROOT, [
+        _run_line(pr="23", repo="acme/widgets", outcome="success",
+                  head_sha="runsha0001",
+                  findings=[{"file": "src/a.py", "title": "f"}]),
+    ])
+    _stub_pr_head_sha(monkeypatch, "headsha999")
+
+    def _raise():
+        raise RuntimeError("api down")
+    monkeypatch.setattr(dashboard, "_github_client", _raise)
+    body = client.get("/api/dashboard/pr",
+                      params={"repo": "acme/widgets", "pr": "23"}).json()
+    assert body["stale"]["scope"] == "unknown"
+
+
+def test_pr_detail_stale_none_when_sha_matches(client, monkeypatch):
+    _write_runs(dashboard._REPO_ROOT, [
+        _run_line(pr="24", repo="acme/widgets", outcome="success",
+                  head_sha="same-sha",
+                  findings=[{"file": "src/a.py", "title": "f"}]),
+    ])
+    _stub_pr_head_sha(monkeypatch, "same-sha")
+    body = client.get("/api/dashboard/pr",
+                      params={"repo": "acme/widgets", "pr": "24"}).json()
+    assert body["stale"] is None
+
+
 def test_cap_file_patches_budget(monkeypatch):
     monkeypatch.setattr(dashboard, "_PR_DETAIL_PATCH_BUDGET", 100)
     files = [

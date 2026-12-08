@@ -214,6 +214,18 @@ const I18N = {
     "fnd.copy_prompt": "Copy as fix prompt", "fnd.copied_prompt": "Fix prompt copied to clipboard",
     "rv.score": "Merge readiness {score}/5",
     "tip.score": "Latest review score — merge readiness out of 5",
+    "art.title": "Review artifact", "art.note": "deterministic report from the latest run",
+    "art.verdict.approve": "Approve", "art.verdict.approve_comments": "Approve with comments",
+    "art.verdict.changes_suggested": "Changes suggested", "art.verdict.request_changes": "Request changes",
+    "art.verdict.none": "No verdict", "art.verdict.partial": "Partial — verification incomplete",
+    "art.merge": "Merge readiness", "art.findings": "{n} findings in {f} files",
+    "art.clean": "No findings — this review came back clean.",
+    "art.unver": "Not verifiable from diff", "art.unver.note": "{n} findings could not be anchored to diff lines — weigh them with extra care.",
+    "art.outdated": "head moved since this run", "art.outdated.note": "Artifact covers {sha}; the PR head is now {head}. Findings may be stale — consider retriggering.",
+    "art.moved": "head moved since this run — no finding files were touched, findings are unaffected.",
+    "art.no_run": "No completed review run yet — the artifact appears after the first successful review.",
+    "art.failed": "Latest run failed before producing a review.", "art.failed.note": "No artifact exists for this run.",
+    "art.evidence": "Evidence", "art.latest": "latest run",
     "rv.triage.title": "Static analysis", "rv.triage.note": "{n} triage items",
     "rv.triage.more": "+{n} more", "tip.triage": "Static-analysis findings reported by the reviewer",
 
@@ -505,6 +517,18 @@ const I18N = {
     "fnd.copy_prompt": "Sao chép thành prompt sửa lỗi", "fnd.copied_prompt": "Đã sao chép fix prompt",
     "rv.score": "Sẵn sàng merge {score}/5",
     "tip.score": "Điểm review mới nhất — độ sẵn sàng merge trên thang 5",
+    "art.title": "Artifact review", "art.note": "báo cáo deterministic từ lần chạy gần nhất",
+    "art.verdict.approve": "Duyệt", "art.verdict.approve_comments": "Duyệt kèm nhận xét",
+    "art.verdict.changes_suggested": "Nên chỉnh sửa", "art.verdict.request_changes": "Yêu cầu chỉnh sửa",
+    "art.verdict.none": "Chưa có verdict", "art.verdict.partial": "Chưa đầy đủ — verification chưa xong",
+    "art.merge": "Sẵn sàng merge", "art.findings": "{n} findings trong {f} file",
+    "art.clean": "Không có finding — review lần này sạch.",
+    "art.unver": "Không kiểm chứng được từ diff", "art.unver.note": "{n} findings không neo được vào dòng diff — cần cân nhắc kỹ hơn.",
+    "art.outdated": "head đã đổi kể từ lần chạy này", "art.outdated.note": "Artifact cho {sha}; head PR hiện tại là {head}. Findings có thể đã cũ — cân nhắc retrigger.",
+    "art.moved": "head đã đổi kể từ lần chạy này — không file nào có finding bị đụng, findings không bị ảnh hưởng.",
+    "art.no_run": "Chưa có lần chạy review hoàn tất — artifact xuất hiện sau review thành công đầu tiên.",
+    "art.failed": "Lần chạy gần nhất thất bại trước khi tạo review.", "art.failed.note": "Run này không có artifact.",
+    "art.evidence": "Bằng chứng", "art.latest": "lần chạy gần nhất",
     "rv.triage.title": "Phân tích tĩnh", "rv.triage.note": "{n} mục triage",
     "rv.triage.more": "+{n} mục nữa", "tip.triage": "Findings phân tích tĩnh do reviewer báo cáo",
 
@@ -1522,6 +1546,7 @@ async function renderReviewDetail(repo, pr) {
       <button class="btn btn-ghost btn-sm" id="rvd-refresh">${t("btn.reload")}</button>
     </div>
     <div id="rvd-head">${skel(2)}</div>
+    <div id="rvd-artifact"></div>
     <div class="panel"><div class="panel-head">
       <span class="panel-title">${t("rv.findings.title")}</span>
       <span class="panel-note" id="rvd-fnd-note"></span>
@@ -1701,6 +1726,210 @@ function renderPrFindings(prd, sorted, repo, pr) {
     a.onclick = (e) => { e.preventDefault(); e.stopPropagation(); window.open(a.href, "_blank", "noopener"); });
 }
 
+/* ---------- Review artifact ---------- */
+
+const ART_CTX = 4;
+const _openArtFiles = new Set();
+
+function artifactShaEq(a, b) {
+  a = String(a || "").toLowerCase(); b = String(b || "").toLowerCase();
+  if (!a || !b) return true;
+  const n = Math.min(a.length, b.length, 12);
+  return a.slice(0, n) === b.slice(0, n);
+}
+
+function artifactVerdict(score, p0) {
+  if (typeof score !== "number" || !Number.isFinite(score)) return null;
+  if (p0 > 0 || score < 1.5) return "request_changes";
+  if (score < 3.0) return "changes_suggested";
+  if (score < 4.25) return "approve_comments";
+  return "approve";
+}
+
+/* Anchor a finding to its file's patch: returns diff rows around the
+   finding's new-side line, or null when it cannot be located. */
+function artifactEvidence(f, files) {
+  const fname = String((f && f.file) || "");
+  const ln = Number(f && f.line);
+  if (!fname || !Number.isFinite(ln)) return null;
+  const file = (files || []).find(x => String(x.filename || "") === fname);
+  if (!file || !file.patch) return null;
+  const rows = parsePatchRows(file.patch);
+  let idx = -1;
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    if ((r.t === "a" || r.t === "c") && r.new === ln) { idx = i; break; }
+  }
+  if (idx < 0) return null;
+  return rows.slice(Math.max(0, idx - ART_CTX), Math.min(rows.length, idx + ART_CTX + 1))
+    .filter(r => r.t !== "m");
+}
+
+function artFindingItem(f, run, i, evRows) {
+  const lineTxt = f.line != null && f.line !== ""
+    ? "L" + f.line + (f.end_line != null && String(f.end_line) !== String(f.line) ? "-L" + f.end_line : "")
+    : null;
+  const loc = [f.file, lineTxt].filter(x => x != null && x !== "").join(":");
+  const acts = findingButtons(run, f, loc);
+  let confHtml = "";
+  if (f.confidence != null && f.confidence !== "") {
+    const cn = typeof f.confidence === "string" && f.confidence.trim().endsWith("%")
+      ? parseFloat(f.confidence) : Number(f.confidence);
+    if (Number.isFinite(cn))
+      confHtml = `<span class="fnd-conf mono" title="${esc(t("fnd.confidence"))}">${esc(fmtPct(cn))}</span>`;
+  }
+  const unanchored = !evRows ? `<span class="art-unanchored" title="${esc(t("art.unver"))}">?</span>` : "";
+  const title = `<span class="fnd-title" title="${esc(f.title || "")}">${esc(f.title || "—")}</span>`;
+  const locHtml = loc ? `<span class="fnd-loc">${esc(loc)}</span>` : "";
+  const evHtml = evRows
+    ? `<div class="fndx-sec"><div class="fndx-lbl">${t("art.evidence")}</div><div class="art-ev"><div class="diff-lines">${evRows.map(diffLineHtml).join("")}</div></div></div>`
+    : "";
+  const secs = [
+    evHtml,
+    f.content ? `<div class="fndx-sec"><div class="fndx-lbl">${t("fnd.details")}</div><div class="fndx-txt">${esc(f.content)}</div></div>` : "",
+    f.reasoning ? `<div class="fndx-sec"><div class="fndx-lbl">${t("fnd.reasoning")}</div><div class="fndx-txt">${esc(f.reasoning)}</div></div>` : "",
+    f.suggestion ? `<div class="fndx-sec fndx-sugg"><div class="fndx-lbl">${t("fnd.suggestion")}</div><div class="fndx-txt">${esc(f.suggestion)}</div></div>` : "",
+  ].join("");
+  if (!secs)
+    return `<li>${sevBadge(f.severity)}${unanchored}${title}${confHtml}${locHtml}${acts}</li>`;
+  const key = "artf|" + (f.finding_id || `${f.file}:${f.line}:${i}`);
+  return `<li class="fndx-li"><details class="fndx"${_openFindings.has(key) ? " open" : ""} data-key="${esc(key)}">
+    <summary>${sevBadge(f.severity)}${unanchored}${title}${confHtml}${locHtml}${acts}</summary>
+    <div class="fndx-body">${secs}</div></details></li>`;
+}
+
+/* "Review artifact" panel: verdict + score + findings grouped by file with
+   diff-anchored evidence. Fed entirely by the /pr payload + run list — no
+   extra fetches. */
+function renderPrArtifact(prd, sorted, repo, pr) {
+  const host = $("#rvd-artifact");
+  if (!host) return;
+  if (!prd || !Array.isArray(prd.findings)) { host.innerHTML = ""; return; }
+  const doneRuns = (sorted || []).filter(r => runStatus(r) === "done");
+  const latestRun = doneRuns[0] || null;
+  const runsAll = sorted || [];
+  const newestAny = runsAll[0] || null;
+  const meta = prd.meta && typeof prd.meta === "object" ? prd.meta : null;
+  const score = typeof prd.score === "number" && Number.isFinite(prd.score) ? prd.score : null;
+  const items = prd.findings.slice().sort((x, y) => {
+    const so = f => { const m = String(f.severity || "").toUpperCase(); return /^P[0-3]$/.test(m) ? +m[1] : 9; };
+    return so(x) - so(y) || String(x.file || "").localeCompare(String(y.file || "")) ||
+      (Number(x.line) || 0) - (Number(y.line) || 0);
+  });
+  const files = Array.isArray(prd.files) ? prd.files : [];
+  const evMap = new Map();
+  const unver = [];
+  items.forEach((f, i) => {
+    const rows = artifactEvidence(f, files);
+    evMap.set(i, rows);
+    if (!rows) unver.push(f);
+  });
+  const p0 = latestRun && Number.isFinite(+latestRun.p0_count) ? +latestRun.p0_count
+    : items.filter(f => String(f.severity || "").toUpperCase() === "P0").length;
+  const verdict = artifactVerdict(score, p0);
+  const verdictKey = verdict ? `art.verdict.${verdict}` : "art.verdict.none";
+
+  /* ---- head / meta line ---- */
+  const metaBits = [];
+  if (latestRun) {
+    if (latestRun.model) metaBits.push(esc(latestRun.model));
+    const d = fmtDur(latestRun.duration_s); if (d !== "—") metaBits.push(esc(d));
+    const ts = runTs(latestRun); if (ts) metaBits.push(esc(fmtClock(ts)));
+    if (latestRun.head_sha) metaBits.push(`<span class="mono faint" title="head sha">${esc(String(latestRun.head_sha).slice(0, 7))}</span>`);
+  }
+  const staleInfo = prd.stale && typeof prd.stale === "object" ? prd.stale : null;
+  const staleLegacy = !("stale" in prd) && latestRun && meta && meta.head_sha &&
+    !artifactShaEq(latestRun.head_sha, meta.head_sha);
+  const outdated = staleInfo ? staleInfo.scope !== "none" : !!staleLegacy;
+  const movedClean = !!(staleInfo && staleInfo.scope === "none");
+
+  /* ---- verdict block ---- */
+  let verdictHtml;
+  if (!latestRun && newestAny) {
+    verdictHtml = `<div class="art-verdict">${esc(t("art.failed"))}</div>
+      <div class="art-sum faint">${esc(t("art.failed.note"))}</div>`;
+  } else if (!latestRun) {
+    verdictHtml = `<div class="art-verdict faint">${esc(t("art.no_run"))}</div>`;
+  } else {
+    const scoreHtml = score != null
+      ? `<span class="art-score">${esc(score.toFixed(1))}<span class="faint">/5</span></span>` : "";
+    const sum = items.length
+      ? esc(t("art.findings", { n: items.length, f: new Set(items.map(f => f.file).filter(Boolean)).size }))
+      : esc(t("art.clean"));
+    verdictHtml = `<div class="art-head">
+        ${scoreHtml}
+        <div style="min-width:0">
+          <div class="art-verdict${verdict === "request_changes" ? " v-req" : ""}">${esc(t(verdictKey))}</div>
+          <div class="art-sum">${sum}</div>
+          ${metaBits.length ? `<div class="art-meta">${metaBits.join('<span class="faint">·</span>')}</div>` : ""}
+        </div>
+        ${outdated ? `<span class="art-badge">${esc(t("art.outdated"))}</span>` : ""}
+      </div>
+      ${outdated && latestRun && meta && meta.head_sha ? `<div class="art-outdated-note faint">${esc(t("art.outdated.note", { sha: String(latestRun.head_sha).slice(0, 7), head: String(meta.head_sha).slice(0, 7) }))}</div>` : ""}
+      ${movedClean ? `<div class="art-outdated-note art-moved faint">${esc(t("art.moved"))}</div>` : ""}`;
+  }
+
+  /* ---- findings grouped by file ---- */
+  let findingsHtml = "";
+  const groupFiles = [];
+  if (latestRun) {
+    if (!items.length) {
+      findingsHtml = `<div class="art-clean faint" style="padding:6px 16px 14px">${esc(t("art.clean"))}</div>`;
+    } else {
+      const groups = new Map();
+      items.forEach((f, i) => {
+        const k = String(f.file || "");
+        if (!groups.has(k)) groups.set(k, []);
+        groups.get(k).push([f, i]);
+      });
+      findingsHtml = [...groups.entries()].map(([file, fs]) => {
+        groupFiles.push(file);
+        const dir = file.includes("/") ? file.slice(0, file.lastIndexOf("/") + 1) : "";
+        const base = file.split("/").pop() || file || "—";
+        const open = _openArtFiles.has(file);
+        const worst = fs.reduce((a, b) => {
+          const sa = String(a[0].severity || "").toUpperCase(), sb = String(b[0].severity || "").toUpperCase();
+          const ra = /^P[0-3]$/.test(sa) ? +sa[1] : 9, rb = /^P[0-3]$/.test(sb) ? +sb[1] : 9;
+          return ra < rb ? a : b;
+        }, fs[0])[0];
+        return `<div class="art-file${open ? " open" : ""}">
+          <div class="art-file-head" role="button" tabindex="0">
+            <span class="chev">${open ? "▾" : "▸"}</span>
+            <span class="art-fname"><span class="faint">${esc(dir)}</span><b>${esc(base)}</b></span>
+            ${sevBadge(worst && worst.severity)}
+            <span class="faint" style="margin-left:auto">${fs.length}</span>
+          </div>
+          <ul class="findings-list art-finds">${fs.map(([f, i]) => artFindingItem(f, latestRun, i, evMap.get(i))).join("")}</ul>
+        </div>`;
+      }).join("");
+    }
+  }
+
+  const unverHtml = unver.length ? `<div class="art-unver">
+      <div class="fndx-lbl" style="margin-bottom:4px">${esc(t("art.unver"))} · ${unver.length}</div>
+      <div class="faint" style="font-size:12px;margin-bottom:6px">${esc(t("art.unver.note", { n: unver.length }))}</div>
+      ${unver.map(f => `<div class="art-unver-it">${sevBadge(f.severity)}<span class="fnd-title">${esc(f.title || "—")}</span>${f.file ? `<span class="fnd-loc">${esc(f.file)}${f.line ? ":" + f.line : ""}</span>` : ""}</div>`).join("")}
+    </div>` : "";
+
+  host.innerHTML = `<div class="panel"><div class="panel-head">
+      <span class="panel-title">${esc(t("art.title"))}</span>
+      <span class="panel-note">${esc(t("art.note"))}</span>
+    </div>${verdictHtml}${findingsHtml}${unverHtml}</div>`;
+
+  host.querySelectorAll(".art-file-head").forEach((h, gi) => {
+    const file = groupFiles[gi];
+    const tgl = () => {
+      const open = h.parentElement.classList.toggle("open");
+      h.querySelector(".chev").textContent = open ? "▾" : "▸";
+      if (open) _openArtFiles.add(file); else _openArtFiles.delete(file);
+    };
+    h.onclick = tgl;
+    h.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); tgl(); } };
+  });
+  bindFndDetails(host);
+  bindCopyButtons(host);
+}
+
 /* "Static analysis" panel: triage items from the newest run that emitted
    any. Injected between Findings and Files changed; empty when absent. */
 function renderPrTriage(sorted) {
@@ -1864,6 +2093,7 @@ async function loadReviewDetail(repo, pr) {
     sorted.map(r => numOrNull(r && r.score)).find(v => v != null) ?? null;
   const authorFb = sorted.map(r => r && r.author).find(a => typeof a === "string" && a) || "";
   renderPrHead(prd, repo, pr, score, authorFb);
+  renderPrArtifact(prd, sorted, repo, pr);
   renderPrTriage(sorted);
   renderPrFindings(prd, sorted, repo, pr);
   renderPrFiles(prd, repo, pr);
@@ -1886,7 +2116,7 @@ async function loadReviewDetail(repo, pr) {
   }
   // timeline from log events
   const wantPr = prNum(pr);
-  const events = (a ? a.events : (_rvEvents.length ? _rvEvents : []))
+  const events = ((a && Array.isArray(a.events)) ? a.events : (_rvEvents.length ? _rvEvents : []))
     .filter(e => wantPr && e.pr === wantPr && e.repo && sameRepo(e.repo, repo));
   const evNote = $("#rvd-ev-note");
   if (evNote) evNote.textContent = `${events.length}`;
@@ -1907,7 +2137,7 @@ async function loadReviewDetail(repo, pr) {
     }).join("")}</tbody></table>` : empty(t("empty.pr_events"),
       `<div class="e-hint">${esc(t("empty.pr_events.hint"))}</div>`);
   evEl.querySelectorAll("[data-repo]").forEach(b => b.onclick = () => retrigger(b.dataset.repo, b.dataset.pr, b));
-  if (a) { _rvEvents = a.events.filter(e => e.repo || e.pr); setConn("ok"); }
+  if (a && Array.isArray(a.events)) { _rvEvents = a.events.filter(e => e.repo || e.pr); setConn("ok"); }
 }
 
 async function retrigger(repo, pr, btn) {

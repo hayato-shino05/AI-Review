@@ -905,6 +905,38 @@ _PR_REPO_RE = re.compile(r"^[\w.-]+/[\w.-]+$")
 _PR_DETAIL_FILES_MAX = 100
 _PR_DETAIL_PATCH_BUDGET = 150_000
 _PR_DETAIL_TTL_S = 60.0
+# GitHub caps compare files at 300 with no pagination — a full page means the
+# touched set may be incomplete, so the scope verdict is inconclusive.
+_PR_STALE_FILES_MAX = 300
+
+
+def _norm_repo_path(p) -> str:
+    p = str(p or "")
+    return p[2:] if p.startswith("./") else p
+
+
+def _stale_scope(repo: str, run_sha: str, head_sha: str, finding_files: set) -> dict:
+    """Classify whether commits since the artifact's run touched finding files.
+
+    Returns {"scope": "findings"|"none"|"unknown", ...}; "unknown" covers API
+    failures and the 300-file compare cap — callers should treat it as stale.
+    """
+    try:
+        compare = _github_client().get_repo(repo).compare(run_sha, head_sha)
+        files = list(compare.files)
+        if len(files) >= _PR_STALE_FILES_MAX:
+            return {"scope": "unknown"}
+        touched = set()
+        for f in files:
+            for attr in ("filename", "previous_filename"):
+                name = getattr(f, attr, None)
+                if name:
+                    touched.add(_norm_repo_path(name))
+        overlap = sorted(touched & {_norm_repo_path(x) for x in finding_files})
+        return {"scope": "findings" if overlap else "none",
+                "overlap": overlap, "touched": len(touched)}
+    except Exception:
+        return {"scope": "unknown"}
 
 
 def _github_client():
@@ -1001,28 +1033,6 @@ def _latest_pr_success_runs(repo: str, pr: str) -> list:
     return matched
 
 
-def _latest_pr_findings(repo: str, pr: str) -> list:
-    """Findings from the newest successful run for repo+pr (newest first)."""
-    successes = _latest_pr_success_runs(repo, pr)
-    for r in successes:
-        findings = r.get("findings")
-        if isinstance(findings, list) and findings:
-            return findings
-    if successes:
-        findings = successes[0].get("findings")
-        return findings if isinstance(findings, list) else []
-    return []
-
-
-def _latest_pr_score(repo: str, pr: str):
-    """Merge-readiness score of the newest successful run, or None."""
-    successes = _latest_pr_success_runs(repo, pr)
-    if not successes:
-        return None
-    score = successes[0].get("score")
-    return score if isinstance(score, (int, float)) and not isinstance(score, bool) else None
-
-
 @router.get("/api/dashboard/pr")
 async def pr_detail(repo: str = "", pr: str = ""):
     repo = (repo or "").strip()
@@ -1034,18 +1044,41 @@ async def pr_detail(repo: str = "", pr: str = ""):
     hit = _ttl_get(key)
     if hit is not None:
         return Response(content=hit, media_type="application/json")
-    findings = _latest_pr_findings(repo, pr)
+    successes = _latest_pr_success_runs(repo, pr)
+    findings = []
+    for r in successes:
+        f = r.get("findings")
+        if isinstance(f, list) and f:
+            findings = f
+            break
+    else:
+        if successes:
+            f = successes[0].get("findings")
+            findings = f if isinstance(f, list) else []
+    score = None
+    run_sha = None
+    if successes:
+        s = successes[0].get("score")
+        score = s if isinstance(s, (int, float)) and not isinstance(s, bool) else None
+        run_sha = successes[0].get("head_sha") or None
     try:
         meta, files = _fetch_pr_detail(repo, int(pr))
         error = None
     except Exception as e:
         meta, files = None, []
         error = f"{type(e).__name__}: {e}"
+    stale = None
+    head_sha = (meta or {}).get("head_sha")
+    if head_sha and run_sha and str(run_sha) != str(head_sha):
+        ffiles = {f.get("file") for f in findings
+                  if isinstance(f, dict) and f.get("file")}
+        stale = _stale_scope(repo, str(run_sha), str(head_sha), ffiles)
     resp = JSONResponse({
         "meta": meta,
         "files": files,
         "findings": findings,
-        "score": _latest_pr_score(repo, pr),
+        "score": score,
+        "stale": stale,
         "error": error,
         "time": time.time(),
     })
