@@ -98,6 +98,7 @@ const I18N = {
     "wk.updated": "Updated {ago} ago", "wk.pages_n": "{n} pages",
     "wk.no_wiki": "No wiki yet", "wk.pages": "Pages",
     "wk.gen_ai": "AI-generated", "wk.cta_sub": "{files} files · {dirs} directories — generate a wiki for this repository",
+    "wk.search_pages": "Search pages…", "wk.onpage": "On this page",
 
     "sc.files": "Files scanned", "sc.findings": "Findings", "sc.high": "High",
     "sc.medium": "Medium", "sc.low": "Low", "sc.all": "All",
@@ -458,6 +459,7 @@ const I18N = {
     "wk.updated": "Cập nhật {ago} trước", "wk.pages_n": "{n} trang",
     "wk.no_wiki": "Chưa có wiki", "wk.pages": "Trang",
     "wk.gen_ai": "AI tạo", "wk.cta_sub": "{files} tệp · {dirs} thư mục — tạo wiki cho repository này",
+    "wk.search_pages": "Tìm trang…", "wk.onpage": "Trên trang này",
 
     "sc.files": "Tệp đã quét", "sc.findings": "Findings", "sc.high": "Nghiêm trọng",
     "sc.medium": "Trung bình", "sc.low": "Thấp", "sc.all": "Tất cả",

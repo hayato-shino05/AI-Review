@@ -215,7 +215,22 @@ function mdInline(s) {
       '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
 }
 
+let _mdHn = 0;
+function pageHeadings(md) {
+  const out = [];
+  let inCode = false;
+  for (const line of String(md || "").split("\n")) {
+    if (/^```/.test(line)) { inCode = !inCode; continue; }
+    if (inCode) continue;
+    const m = line.match(/^(#{2,3})\s+(.*)$/);
+    if (m) out.push({ id: "wk-h" + (out.length + 1), lvl: m[1].length,
+                      text: m[2].replace(/[*`]/g, "").trim() });
+  }
+  return out;
+}
+
 function mdHtml(src) {
+  _mdHn = 0;
   const lines = String(src || "").replace(/\r\n/g, "\n").split("\n");
   let html = "", inCode = false, codeBuf = [], listTag = null, tbl = null;
   const closeList = () => { if (listTag) { html += `</${listTag}>`; listTag = null; } };
@@ -246,7 +261,12 @@ function mdHtml(src) {
     }
     closeTable();
     const h = line.match(/^(#{1,4})\s+(.*)$/);
-    if (h) { closeList(); html += `<h${h[1].length}>${mdInline(h[2])}</h${h[1].length}>`; continue; }
+    if (h) {
+      closeList();
+      const lvl = h[1].length;
+      const anchor = (lvl === 2 || lvl === 3) ? ` id="wk-h${++_mdHn}"` : "";
+      html += `<h${lvl}${anchor}>${mdInline(h[2])}</h${lvl}>`; continue;
+    }
     const li = line.match(/^\s*[-*]\s+(.*)$/);
     if (li) {
       closeTable();
@@ -263,6 +283,7 @@ function mdHtml(src) {
     if (!line.trim()) { html += ""; continue; }
     if (/^>\s?/.test(line)) { html += `<blockquote>${mdInline(line.replace(/^>\s?/, ""))}</blockquote>`; continue; }
     if (/^---+\s*$/.test(line)) { html += "<hr>"; continue; }
+    if (/^sources?:/i.test(line.trim())) { html += `<p class="wk-src">${mdInline(line)}</p>`; continue; }
     html += `<p>${mdInline(line)}</p>`;
   }
   if (inCode) html += `<pre><code>${esc(codeBuf.join("\n"))}</code></pre>`;
@@ -282,6 +303,7 @@ function renderWikiDoc() {
     `<span class="st st-idle">${esc(d.generator === "llm" ? t("wk.gen_ai") : t("wk.structural"))}</span>`,
   ].filter(Boolean).join(" ");
   const pg = pages[_wikiPage] || { title: "", content: "" };
+  const heads = pageHeadings(pg.content);
   host.innerHTML =
     `<div class="wk-doc-head">
        <div>
@@ -293,14 +315,36 @@ function renderWikiDoc() {
      <div class="wk-layout">
        <nav class="wk-toc" aria-label="${esc(t("wk.pages"))}">
          <div class="wk-toc-title">${esc(t("wk.pages"))}</div>
-         ${pages.map((p, i) => `<a href="#" data-pg="${i}" class="${i === _wikiPage ? "on" : ""}">${esc(p.title)}</a>`).join("")}
+         <input id="wk-pg-q" class="wk-pg-q" type="search" placeholder="${esc(t("wk.search_pages"))}" aria-label="${esc(t("wk.search_pages"))}">
+         <div id="wk-pg-list">
+           ${pages.map((p, i) => `<a href="#" data-pg="${i}" class="${i === _wikiPage ? "on" : ""}">${esc(p.title)}</a>`).join("")}
+         </div>
        </nav>
-       <article class="wk-page" id="wk-page">${mdHtml(pg.content)}</article>
+       <article class="wk-page" id="wk-page">${
+         new RegExp("^#\\s+" + String(pg.title || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i").test((pg.content || "").trim())
+           ? "" : `<div class="wk-page-title">${esc(pg.title)}</div>`
+       }${mdHtml(pg.content)}</article>
+       ${heads.length ? `<aside class="wk-onpage" aria-label="${esc(t("wk.onpage"))}">
+         <div class="wk-toc-title">${esc(t("wk.onpage"))}</div>
+         ${heads.map(h => `<a href="#${h.id}" data-h="${h.id}" class="${h.lvl === 3 ? "sub" : ""}">${esc(h.text)}</a>`).join("")}
+       </aside>` : ""}
      </div>`;
   $("#wk-sync").onclick = ev => wikiGeneratePage(d.repo || _wikiRepo, ev.target);
-  host.querySelectorAll(".wk-toc a").forEach(a => a.onclick = ev => {
+  const pgq = $("#wk-pg-q");
+  if (pgq) pgq.oninput = () => {
+    const q = pgq.value.trim().toLowerCase();
+    host.querySelectorAll("#wk-pg-list a").forEach(a => {
+      a.style.display = !q || a.textContent.toLowerCase().includes(q) ? "" : "none";
+    });
+  };
+  host.querySelectorAll(".wk-toc a[data-pg]").forEach(a => a.onclick = ev => {
     ev.preventDefault();
     _wikiPage = Number(a.dataset.pg);
     renderWikiDoc();
+  });
+  host.querySelectorAll(".wk-onpage a").forEach(a => a.onclick = ev => {
+    ev.preventDefault();
+    const el = document.getElementById(a.dataset.h);
+    if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
   });
 }
