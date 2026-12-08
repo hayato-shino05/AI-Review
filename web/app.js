@@ -93,6 +93,15 @@ const I18N = {
     "set.edit": "Edit", "set.save": "Save", "set.cancel": "Cancel",
     "set.saved": "Saved — {key}", "set.save_fail": "Save failed",
     "set.rejected": "Rejected: {keys}", "set.overridden": "override",
+    "llm.title": "LLM connection",
+    "llm.note": "gateway endpoint & API key — key stored in settings_prod/.secrets.toml",
+    "llm.key_hint": "LLM gateway API key — stored in the secrets file, never displayed",
+    "llm.key_set": "••••{hint} (set — leave blank to keep)",
+    "llm.key_unset": "not set",
+    "llm.src_env": "key provided by environment",
+    "llm.clear_key": "Clear key",
+    "llm.saved": "LLM config saved", "llm.cleared": "API key cleared",
+    "llm.no_change": "No changes to save",
 
     "rv.inbox": "PR inbox", "rv.inbox.note": "one row per PR — events and run history merged",
     "rv.paused": "paused", "tip.paused": "Auto-reviews paused by {by} at {when} — /resume re-enables",
@@ -371,6 +380,15 @@ const I18N = {
     "set.edit": "Sửa", "set.save": "Lưu", "set.cancel": "Hủy",
     "set.saved": "Đã lưu — {key}", "set.save_fail": "Lưu thất bại",
     "set.rejected": "Bị từ chối: {keys}", "set.overridden": "ghi đè",
+    "llm.title": "Kết nối LLM",
+    "llm.note": "endpoint gateway & API key — key lưu trong settings_prod/.secrets.toml",
+    "llm.key_hint": "API key gateway LLM — lưu trong file secrets, không hiển thị",
+    "llm.key_set": "••••{hint} (đã đặt — để trống để giữ nguyên)",
+    "llm.key_unset": "chưa đặt",
+    "llm.src_env": "key từ biến môi trường",
+    "llm.clear_key": "Xóa key",
+    "llm.saved": "Đã lưu cấu hình LLM", "llm.cleared": "Đã xóa API key",
+    "llm.no_change": "Không có thay đổi để lưu",
 
     "rv.inbox": "Hộp thư PR", "rv.inbox.note": "mỗi PR một dòng — gộp sự kiện và lịch sử chạy",
     "rv.paused": "đã pause", "tip.paused": "Auto-review đang tạm dừng — {by} lúc {when} — /resume để bật lại",
@@ -2506,9 +2524,10 @@ async function renderSettings() {
 async function loadSettings() {
   const body = $("#set-body"); if (!body) return;
   try {
-    const [d, schema] = await Promise.all([
+    const [d, schema, llm] = await Promise.all([
       api("/settings"),
       api("/settings/schema").catch(() => null),
+      api("/llm").catch(() => null),
     ]);
     setConn("ok");
     // key -> schema field ({type, hint, writable}); absent = read-only
@@ -2517,16 +2536,99 @@ async function loadSettings() {
       for (const f of g.fields || []) meta[f.key] = f;
     const names = _setGroupNames();
     const groups = d.groups || [];
-    body.innerHTML = groups.length ? groups.map(g =>
+    body.innerHTML = (llm ? llmPanelHtml(llm) : "") +
+      (groups.length ? groups.map(g =>
       `<div class="panel"><div class="panel-head">
         <span class="panel-title">${esc(names[g.section] || g.section)}</span>
         <span class="panel-note">${esc(t("set.note_restart"))}</span></div>
         <div class="panel-body"><dl class="set-grid">${(g.fields || []).map(f =>
           settingRow(f, meta[f.key])).join("")}</dl></div></div>`
-    ).join("") : empty(t("empty.settings"));
+    ).join("") : empty(t("empty.settings")));
   } catch (e) {
     setConn("err");
     body.innerHTML = errBox(t("err.settings"));
+  }
+}
+
+function llmPanelHtml(llm) {
+  const envLocked = llm.source === "env";
+  const keyHint = llm.api_key_set
+    ? t("llm.key_set", { hint: llm.api_key_hint || "…" })
+    : t("llm.key_unset");
+  const srcNote = envLocked ? ` <span class="faint">· ${esc(t("llm.src_env"))}</span>` : "";
+  return `<div class="panel" id="llm-panel" data-orig-base="${esc(llm.api_base || "")}">
+    <div class="panel-head"><span class="panel-title">${esc(t("llm.title"))}</span>
+    <span class="panel-note">${esc(t("llm.note"))}</span></div>
+    <div class="panel-body">
+      <dl class="set-grid">
+        <dt title="${esc(t("set.hint.api_base"))}">api_base</dt>
+        <dd><input id="llm-base" class="set-input" type="text" spellcheck="false"
+          value="${esc(llm.api_base || "")}" placeholder="https://…"></dd>
+        <dt title="${esc(t("llm.key_hint"))}">api_key</dt>
+        <dd><input id="llm-key" class="set-input" type="password" autocomplete="off"
+          placeholder="${esc(keyHint)}" ${envLocked ? "disabled" : ""}></dd>
+      </dl>
+      <div class="set-editbox" id="llm-actions">
+        <button class="btn btn-sm llm-save">${t("set.save")}</button>
+        <button class="btn btn-ghost btn-sm llm-clear"
+          ${llm.api_key_set && !envLocked ? "" : "disabled"}>${t("llm.clear_key")}</button>
+        <span class="faint set-msg" id="llm-msg"></span>${srcNote}
+      </div>
+    </div></div>`;
+}
+
+async function postLlm(payload) {
+  const r = await fetch(API + "/llm", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const d = await r.json().catch(() => ({}));
+  return { ok: r.ok, data: d };
+}
+
+async function saveLlmConfig() {
+  const panel = $("#llm-panel"); if (!panel) return;
+  const msg = $("#llm-msg");
+  const base = ($("#llm-base") || {}).value ?? "";
+  const key = ($("#llm-key") || {}).value ?? "";
+  const payload = {};
+  // Only send api_base when edited — the GET value may be userinfo-masked.
+  if (base.trim() !== (panel.dataset.origBase || "")) payload.api_base = base.trim();
+  if (key) payload.api_key = key;
+  if (!Object.keys(payload).length) {
+    if (msg) msg.textContent = t("llm.no_change");
+    return;
+  }
+  try {
+    const { ok, data: d } = await postLlm(payload);
+    if (!ok) {
+      const text = d.error || t("set.save_fail");
+      toast(text, "err");
+      if (msg) msg.textContent = text;
+      return;
+    }
+    toast(t("llm.saved"), "ok");
+    await loadSettings();
+  } catch (e) {
+    toast(t("set.save_fail"), "err");
+  }
+}
+
+async function clearLlmKey() {
+  const msg = $("#llm-msg");
+  try {
+    const { ok, data: d } = await postLlm({ clear_api_key: true });
+    if (!ok) {
+      const text = d.error || t("set.save_fail");
+      toast(text, "err");
+      if (msg) msg.textContent = text;
+      return;
+    }
+    toast(t("llm.cleared"), "ok");
+    await loadSettings();
+  } catch (e) {
+    toast(t("set.save_fail"), "err");
   }
 }
 
@@ -2610,6 +2712,10 @@ async function saveSetting(box) {
 }
 
 function onSettingClick(e) {
+  const llmSave = e.target.closest(".llm-save");
+  if (llmSave) { saveLlmConfig(); return; }
+  const llmClear = e.target.closest(".llm-clear");
+  if (llmClear) { clearLlmKey(); return; }
   const edit = e.target.closest(".set-edit");
   if (edit) { startSettingEdit(edit); return; }
   const save = e.target.closest(".set-save");
