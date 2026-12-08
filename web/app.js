@@ -2597,6 +2597,68 @@ function renderBenchmarkData(d, b) {
 }
 
 /* ---------- Settings ---------- */
+// VI display names for schema field labels; falls back to the server `label`.
+const SET_LABEL_VI = {
+  "model": "Model chính",
+  "fallback_models": "Model dự phòng",
+  "model_weak": "Model yếu",
+  "ai_timeout": "Timeout LLM (giây)",
+  "http_request_timeout": "Timeout HTTP request (giây)",
+  "num_retries": "Số lần retry mỗi LLM call",
+  "retry_same_model_on_timeout": "Retry cùng model khi timeout",
+  "retry_same_model_on_length": "Retry cùng model khi lỗi độ dài",
+  "response_language": "Ngôn ngữ phản hồi",
+  "log_level": "Mức log",
+  "max_output_tokens": "Token output tối đa",
+  "custom_model_max_tokens": "Token tối đa cho custom model",
+  "publish_output": "Nơi publish output review",
+  "publish_output_progress": "Publish tiến trình output",
+  "deployment_type": "Kiểu triển khai GitHub",
+  "app_id": "GitHub App ID",
+  "installation_id": "GitHub App installation ID",
+  "api_base": "API base URL",
+  "enable_large_pr_chunking": "Chia chunk PR lớn",
+  "max_number_of_calls": "Số LLM call tối đa mỗi review",
+  "semantic_chunking": "Chunking theo ngữ nghĩa",
+  "chunk_prior_findings_summary": "Tóm tắt findings trước theo chunk",
+  "business_logic_pass_enabled": "Bật pass business-logic",
+  "business_logic_pass_model": "Model cho pass business-logic",
+  "business_logic_pass_timeout_seconds": "Timeout pass business-logic (giây)",
+  "business_logic_pass_repo_context_max_chars": "Repo context tối đa (ký tự)",
+  "business_logic_pass_max_chunks": "Số chunk tối đa của pass",
+  "finding_verification_enabled": "Xác minh findings",
+  "finding_verification_batch_size": "Kích thước batch xác minh",
+  "finding_verification_timeout_seconds": "Timeout xác minh (giây)",
+  "finding_verification_total_timeout_seconds": "Tổng timeout xác minh (giây)",
+  "learnings_enabled": "Bật learnings theo repo",
+  "learnings_max_chars": "Learnings tối đa (ký tự)",
+  "inline_key_issues": "Inline các issue quan trọng",
+  "persistent_inline_comments": "Comment inline tồn tại",
+  "num_max_findings": "Số findings tối đa mỗi review",
+  "enable_review_skip": "Bỏ qua review khi không có thay đổi",
+  "final_update_message": "Tin nhắn cập nhật cuối",
+  "enable_intro_text": "Bật text giới thiệu",
+  "enable_help_text": "Bật text hướng dẫn",
+  "enable_review_coverage_footer": "Bật footer coverage review",
+  "require_risk_assessment": "Bắt buộc đánh giá rủi ro",
+  "require_merge_recommendation": "Bắt buộc khuyến nghị merge",
+  "require_failure_modes": "Bắt buộc liệt kê failure modes",
+  "review_dimensions_enabled": "Bật review theo nhiều chiều",
+  "enabled": "Bật skills",
+  "paths": "Đường dẫn skills",
+  "max_skills_tokens": "Token skills tối đa",
+};
+
+const humanizeSettingKey = (k) => k
+  .replace(/^(?:shino_|ai_review_)/, "")
+  .split("_").filter(Boolean)
+  .map(w => w[0].toUpperCase() + w.slice(1)).join(" ");
+
+const settingLabel = (key, meta) => {
+  if (lang === "vi" && SET_LABEL_VI[key]) return SET_LABEL_VI[key];
+  return (meta && meta.label) || humanizeSettingKey(key) || key;
+};
+
 const settingHint = (k) => {
   const key = "set.hint." + k;
   return I18N.en[key] ? t(key) : t("set.hint.fallback");
@@ -2735,7 +2797,7 @@ function settingRow(f, meta) {
         data-type="${esc(meta.type || "unknown")}" data-value="${esc(JSON.stringify(f.value ?? null))}"
         title="${esc(t("set.edit"))}" aria-label="${esc(t("set.edit"))}">✎</button>`
     : "";
-  return `<dt title="${esc(settingHint(f.key))}">${esc(f.key)}${badge}</dt>
+  return `<dt title="${esc(settingHint(f.key))}"><span class="set-name">${esc(settingLabel(f.key, meta))}</span><span class="set-key">${esc(f.key)}</span>${badge}</dt>
     <dd><span class="set-val">${fmtVal(f.value)}</span>${edit}</dd>`;
 }
 

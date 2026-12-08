@@ -1552,6 +1552,74 @@ _SETTING_TYPE_NAMES = {
     dict: "object",
 }
 
+# Human-readable display names for every whitelisted key. Display-only — the
+# raw ``key`` remains the config path and is still shown as secondary text.
+_SETTING_LABELS = {
+    # model (CONFIG)
+    "model": "Primary model",
+    "fallback_models": "Fallback models",
+    "model_weak": "Weak model",
+    "ai_timeout": "LLM timeout (s)",
+    "http_request_timeout": "HTTP request timeout (s)",
+    "num_retries": "Retries per LLM call",
+    "retry_same_model_on_timeout": "Retry same model on timeout",
+    "retry_same_model_on_length": "Retry same model on length",
+    "response_language": "Response language",
+    "log_level": "Log level",
+    "max_output_tokens": "Max output tokens",
+    "custom_model_max_tokens": "Custom model max tokens",
+    "publish_output": "Publish output",
+    "publish_output_progress": "Publish output progress",
+    # github (GITHUB)
+    "deployment_type": "Deployment type",
+    "app_id": "GitHub App ID",
+    "installation_id": "GitHub App installation ID",
+    # openai (OPENAI)
+    "api_base": "API base URL",
+    # review (PR_REVIEWER)
+    "enable_large_pr_chunking": "Large PR chunking",
+    "max_number_of_calls": "Max LLM calls per review",
+    "semantic_chunking": "Semantic chunking",
+    "chunk_prior_findings_summary": "Prior-findings summary per chunk",
+    "business_logic_pass_enabled": "Business-logic review pass",
+    "business_logic_pass_model": "Business-logic pass model",
+    "business_logic_pass_timeout_seconds": "Business-logic pass timeout (s)",
+    "business_logic_pass_repo_context_max_chars": "Business-logic pass repo context (chars)",
+    "business_logic_pass_max_chunks": "Business-logic pass max chunks",
+    "finding_verification_enabled": "Finding verification",
+    "finding_verification_batch_size": "Verification batch size",
+    "finding_verification_timeout_seconds": "Verification timeout (s)",
+    "finding_verification_total_timeout_seconds": "Verification total timeout (s)",
+    "learnings_enabled": "Repo learnings",
+    "learnings_max_chars": "Learnings max chars",
+    "inline_key_issues": "Inline key issues",
+    "persistent_inline_comments": "Persistent inline comments",
+    "num_max_findings": "Max findings per review",
+    "enable_review_skip": "Skip review when no changes",
+    "final_update_message": "Final update message",
+    "enable_intro_text": "Intro text",
+    "enable_help_text": "Help text",
+    "enable_review_coverage_footer": "Review coverage footer",
+    "require_risk_assessment": "Require risk assessment",
+    "require_merge_recommendation": "Require merge recommendation",
+    "require_failure_modes": "Require failure modes",
+    "review_dimensions_enabled": "Review dimensions",
+    # skills (SKILLS)
+    "enabled": "Skills enabled",
+    "paths": "Skill paths",
+    "max_skills_tokens": "Max skills tokens",
+}
+
+
+def _setting_label(key: str) -> str:
+    """Display label for a whitelisted key; falls back to a humanized key."""
+    label = _SETTING_LABELS.get(key)
+    if label:
+        return label
+    humanized = " ".join(w.capitalize() for w in key.split("_") if w)
+    return humanized or key
+
+
 # Short hints for keys whose expected shape is not obvious from the name.
 _SETTING_HINTS = {
     "model": "Primary model identifier sent to the LLM gateway.",
@@ -1663,6 +1731,7 @@ async def settings_schema():
     for section, _prefix, keys in _SETTINGS_GROUPS:
         fields = [{
             "key": key,
+            "label": _setting_label(key),
             "type": _setting_value_type(values.get(key)),
             "hint": _SETTING_HINTS.get(key, ""),
             "writable": True,

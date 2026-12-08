@@ -900,6 +900,12 @@ def test_settings_schema_shape(client):
                                  "object", "unknown")
     keys = {f["key"] for g in body["groups"] for f in g["fields"]}
     assert "model" in keys and "num_max_findings" in keys
+    # Every whitelisted field carries a human-readable label distinct from
+    # its raw config key.
+    for g in body["groups"]:
+        for f in g["fields"]:
+            assert isinstance(f.get("label"), str) and f["label"].strip()
+            assert f["label"] != f["key"]
     # Schema must never expose secret-shaped keys.
     blob = json.dumps(body)
     for bad in ("private_key", "webhook_secret", "user_token", "api_key"):
