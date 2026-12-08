@@ -760,6 +760,41 @@ def test_analytics_resolution_empty_store(client):
     assert res["per_author"] == []
 
 
+def test_runs_outdated_passthrough_and_analytics(client):
+    repo = dashboard._REPO_ROOT
+    _write_runs(repo, [
+        _run_line(pr="1", outdated={"rate": 0.5, "resolved": 2, "total": 4}),
+        _run_line(pr="2", outdated={"rate": 1.0, "resolved": 3, "total": 3}),
+        _run_line(pr="3"),  # older record without the field
+        _run_line(pr="4", outdated={"rate": "bad", "resolved": "x",
+                                    "total": None}),
+        _run_line(pr="5", outdated="not-a-dict"),
+    ])
+    body = client.get("/api/dashboard/runs").json()
+    by_pr = {r["pr"]: r for r in body}
+    assert by_pr["1"]["outdated"] == {"rate": 0.5, "resolved": 2, "total": 4}
+    assert by_pr["2"]["outdated"]["rate"] == 1.0
+    assert by_pr["3"]["outdated"] is None
+    assert by_pr["4"]["outdated"] is None  # unparseable -> dropped
+    assert by_pr["5"]["outdated"] is None
+
+    an = client.get("/api/dashboard/analytics").json()
+    od = an["outdated"]
+    assert od["runs"] == 2
+    assert od["resolved"] == 5
+    assert od["total"] == 7
+    assert od["rate"] == round(5 / 7, 4)
+
+
+def test_analytics_outdated_empty_store(client):
+    body = client.get("/api/dashboard/analytics").json()
+    od = body["outdated"]
+    assert od["runs"] == 0
+    assert od["resolved"] == 0
+    assert od["total"] == 0
+    assert od["rate"] is None
+
+
 # ---------------------------------------------------------------------------
 # /api/dashboard/eval/run + /api/dashboard/eval/jobs
 # ---------------------------------------------------------------------------

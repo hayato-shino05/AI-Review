@@ -40,7 +40,7 @@ from pr_agent.tools.pr_generate_labels import PRGenerateLabels
 from pr_agent.tools.pr_help_message import PRHelpMessage
 from pr_agent.tools.pr_line_questions import PR_LineQuestions
 from pr_agent.tools.pr_questions import PRQuestions
-from pr_agent.tools.pr_reviewer import PRReviewer
+from pr_agent.tools.pr_reviewer import PRReviewer, compute_outdated_rate
 from pr_agent.tools.pr_similar_issue import PRSimilarIssue
 from pr_agent.tools.pr_update_changelog import PRUpdateChangelog
 
@@ -444,6 +444,21 @@ def _record_review_run(action: str, pr_url: str, tool, outcome: str,
                 getattr(tool, "_static_triage_result", None))
         except Exception:
             triage = None
+        # P1-7: resolved-fraction over the tracked review-state findings, the
+        # same metric _log_outdated_rate emits as OUTDATED_RATE. Persisted on
+        # the run record so the dashboard can aggregate suggestion adoption.
+        outdated = None
+        if outcome == "success":
+            try:
+                metric = compute_outdated_rate(
+                    getattr(getattr(tool, "_review_state_result", None),
+                            "state", None))
+                if metric is not None:
+                    rate, resolved, total = metric
+                    outdated = {"rate": round(rate, 4),
+                                "resolved": resolved, "total": total}
+            except Exception:
+                outdated = None
         trigger = "auto" if get_settings().get("config.is_auto_command", False) else "command"
         try:
             level = str(get_settings().pr_reviewer.get("review_profile", "balanced") or "balanced")
@@ -474,6 +489,7 @@ def _record_review_run(action: str, pr_url: str, tool, outcome: str,
             score=score,
             author=_tool_pr_author(tool),
             triage=triage,
+            outdated=outdated,
         )
     except Exception as e:
         get_logger().warning(f"Review-run store recording failed: {type(e).__name__}: {e}")
