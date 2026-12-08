@@ -271,6 +271,8 @@ const I18N = {
     "stats.sev_all": "All", "stats.export_csv": "Export CSV",
     "stats.verdict_dist.note": "latest verdict per PR",
     "stats.fnd_showing": "showing first {shown} of {total}",
+    "pg.prev": "← Prev", "pg.next": "Next →",
+    "pg.info": "{from}–{to} of {total}", "pg.aria": "Table pages",
     "stats.per_author": "Per author", "tip.stats_author": "Aggregated per PR author",
     "stats.author_none": "No author data yet — older runs don't record an author.",
     "stats.resolution": "PR resolution", "tip.stats_resolution": "Merged/closed PRs joined to their last review",
@@ -579,6 +581,8 @@ const I18N = {
     "stats.sev_all": "Tất cả", "stats.export_csv": "Xuất CSV",
     "stats.verdict_dist.note": "verdict mới nhất mỗi PR",
     "stats.fnd_showing": "hiển thị {shown} đầu trong {total}",
+    "pg.prev": "← Trước", "pg.next": "Sau →",
+    "pg.info": "{from}–{to} trong {total}", "pg.aria": "Trang bảng",
     "stats.per_author": "Theo tác giả", "tip.stats_author": "Tổng hợp theo tác giả PR",
     "stats.author_none": "Chưa có dữ liệu tác giả — các lần chạy cũ không ghi nhận author.",
     "stats.resolution": "PR resolution", "tip.stats_resolution": "PR đã merge/đóng được ghép với review gần nhất",
@@ -2458,6 +2462,7 @@ async function loadStatsView() {
   host.innerHTML = renderStatsData(d) + statsFindingsPanel() +
     `<div id="st-memory">${skel(3)}</div>`;
   bindStatsFindings();
+  bindStatPagers();
   loadMemoryPanel();
 }
 
@@ -2524,7 +2529,31 @@ function statsSparkline(trend) {
       `<div class="bar-col" title="${esc(x.date)}: ${fmtNum(x.count)}"><div class="bar ${i === trend.length - 1 ? "latest" : ""}" style="height:${Math.max(2, ((x.count || 0) / max) * 100)}%"></div><span class="bar-x">${i % step === 0 ? esc(String(x.date || "").slice(5)) : ""}</span></div>`).join("")}</div>`;
 }
 
+const _stPg = { day: 0, repo: 0, model: 0, author: 0 };
+const _statTblFns = {};   // table key -> () => inner html, rebuilt per renderStatsData
+const _statTblTotals = {};
+
+function regStatTbl(key, headHtml, rowsFor, total) {
+  _statTblTotals[key] = total;
+  _statTblFns[key] = () => {
+    const w = pageWin(total, _stPg[key]); _stPg[key] = w.p;
+    return `<table class="tbl"><thead><tr>${headHtml}</tr></thead><tbody>${rowsFor(w)}</tbody></table>` +
+      pagerHtml(total, _stPg[key]);
+  };
+  return `<div id="st-tbl-${key}">${_statTblFns[key]()}</div>`;
+}
+
+function bindStatPagers() {
+  for (const key of Object.keys(_statTblFns)) {
+    bindPager(document.getElementById("st-tbl-" + key), _statTblTotals[key],
+      () => _stPg[key], p => { _stPg[key] = p; },
+      () => { const el = document.getElementById("st-tbl-" + key); if (el) el.innerHTML = _statTblFns[key](); });
+  }
+}
+
 function renderStatsData(d) {
+  for (const k of Object.keys(_statTblFns)) delete _statTblFns[k];
+  for (const k of Object.keys(_statTblTotals)) delete _statTblTotals[k];
   const stat = (label, val, sub) =>
     `<div class="stat"><span class="s-label">${label}</span><span class="s-num" style="font-size:20px">${val}</span><span class="s-sub">${sub || ""}</span></div>`;
   const sev = d.findings_by_severity || {};
@@ -2552,24 +2581,22 @@ function renderStatsData(d) {
   // reviews per day — full series, monospace dates
   const days = Array.isArray(d.reviews_per_day) ? d.reviews_per_day : [];
   const perDay = panel(t("an.per_day"), "",
-    days.length ? `<table class="tbl"><thead><tr>
-        <th>${t("th.when")}</th><th>${t("stats.count")}</th>
-      </tr></thead><tbody>${days.map(x => `<tr>
+    days.length ? regStatTbl("day",
+      `<th>${t("th.when")}</th><th>${t("stats.count")}</th>`,
+      w => days.slice(w.start, w.end).map(x => `<tr>
         <td class="mono nowrap">${esc(x.date)}</td>
         <td class="num">${fmtNum(x.count)}</td>
-      </tr>`).join("")}</tbody></table>`
+      </tr>`).join(""), days.length)
     : `<span class="faint">—</span>`);
 
   // per repository — new per_repo rows, minimal fallback from top_repos
   const repos = Array.isArray(d.per_repo) && d.per_repo.length ? d.per_repo
     : (Array.isArray(d.top_repos) ? d.top_repos : []).map(r => ({ repo: r.repo, reviews: r.count }));
-  const perRepo = panel(t("stats.per_repo"), "",
-    repos.length ? `<table class="tbl"><thead><tr>
-        <th title="${esc(t("tip.stats_repo"))}">${t("th.repo")}</th>
+  const repoHead = `<th title="${esc(t("tip.stats_repo"))}">${t("th.repo")}</th>
         <th>${t("an.reviews")}</th><th>${t("an.success")}</th><th>${t("an.avg_dur")}</th>
         <th>${t("th.findings")}</th><th>${t("th.p0")}</th><th>${t("th.p1")}</th>
-        <th>${t("th.p2")}</th><th>${t("th.p3")}</th><th>${t("th.last")}</th>
-      </tr></thead><tbody>${repos.map(r => `<tr>
+        <th>${t("th.p2")}</th><th>${t("th.p3")}</th><th>${t("th.last")}</th>`;
+  const repoRow = r => `<tr>
         <td class="mono nowrap" style="font-size:11.5px" title="${esc(r.repo)}">${esc(r.repo)}</td>
         <td class="num">${fmtNum(r.reviews)}</td>
         <td class="num">${fmtPct(r.success_rate)}</td>
@@ -2580,38 +2607,34 @@ function renderStatsData(d) {
         <td class="num dim">${fmtNum(r.p2)}</td>
         <td class="num dim">${fmtNum(r.p3)}</td>
         <td class="faint nowrap" style="font-size:11px">${statCell(fmtLastSeen(r.last_seen))}</td>
-      </tr>`).join("")}</tbody></table>`
+      </tr>`;
+  const perRepo = panel(t("stats.per_repo"), "",
+    repos.length ? regStatTbl("repo", repoHead, w => repos.slice(w.start, w.end).map(repoRow).join(""), repos.length)
     : `<span class="faint">—</span>`);
 
   // per model — new per_model rows, fallback to model_usage counts
   const models = Array.isArray(d.per_model) && d.per_model.length ? d.per_model
     : Object.entries(d.model_usage || {}).map(([model, calls]) => ({ model, calls }));
-  const perModel = panel(t("stats.per_model"), "",
-    models.length ? `<table class="tbl"><thead><tr>
-        <th title="${esc(t("tip.stats_model"))}">${t("th.model")}</th>
-        <th>${t("stats.calls")}</th><th>${t("stats.failures")}</th>
-        <th>${t("an.avg_dur")}</th><th>${t("th.findings")}</th>
-      </tr></thead><tbody>${models.map(m => `<tr>
+  const modelRow = m => `<tr>
         <td class="mono" style="font-size:11.5px" title="${esc(m.model)}">${esc(m.model)}</td>
         <td class="num">${fmtNum(m.calls)}</td>
         <td class="num">${fmtNum(m.failures)}</td>
         <td class="num dim nowrap">${fmtDur(m.avg_duration_s)}</td>
         <td class="num">${fmtNum(m.findings_total)}</td>
-      </tr>`).join("")}</tbody></table>`
+      </tr>`;
+  const perModel = panel(t("stats.per_model"), "",
+    models.length ? regStatTbl("model",
+      `<th title="${esc(t("tip.stats_model"))}">${t("th.model")}</th>
+        <th>${t("stats.calls")}</th><th>${t("stats.failures")}</th>
+        <th>${t("an.avg_dur")}</th><th>${t("th.findings")}</th>`,
+      w => models.slice(w.start, w.end).map(modelRow).join(""), models.length)
     : `<span class="faint">—</span>`);
 
   // per author — absent on old backends / runs without author metadata
   const authors = Array.isArray(d.per_author) ? d.per_author : [];
-  const perAuthor = panel(t("stats.per_author"), "",
-    authors.length ? `<table class="tbl"><thead><tr>
-        <th title="${esc(t("tip.stats_author"))}">${t("rv.pr.author")}</th>
-        <th>${t("an.reviews")}</th><th>${t("an.success")}</th>
-        <th>${t("th.findings")}</th>
-        <th>${t("th.p0")}</th><th>${t("th.p1")}</th><th>${t("th.p2")}</th><th>${t("th.p3")}</th>
-        <th>${t("th.last")}</th>
-      </tr></thead><tbody>${authors.map(a => {
-        const rate = a && a.reviews ? (Number(a.successes) || 0) / Number(a.reviews) : null;
-        return `<tr>
+  const authorRow = a => {
+    const rate = a && a.reviews ? (Number(a.successes) || 0) / Number(a.reviews) : null;
+    return `<tr>
           <td class="mono" style="font-size:11.5px">${esc((a && a.author) || "—")}</td>
           <td class="num">${fmtNum(a && a.reviews)}</td>
           <td class="num">${fmtPct(rate)}</td>
@@ -2622,7 +2645,15 @@ function renderStatsData(d) {
           <td class="num dim">${fmtNum(a && a.p3)}</td>
           <td class="faint nowrap" style="font-size:11px">${statCell(fmtLastSeen(a && a.last_seen))}</td>
         </tr>`;
-      }).join("")}</tbody></table>`
+  };
+  const perAuthor = panel(t("stats.per_author"), "",
+    authors.length ? regStatTbl("author",
+      `<th title="${esc(t("tip.stats_author"))}">${t("rv.pr.author")}</th>
+        <th>${t("an.reviews")}</th><th>${t("an.success")}</th>
+        <th>${t("th.findings")}</th>
+        <th>${t("th.p0")}</th><th>${t("th.p1")}</th><th>${t("th.p2")}</th><th>${t("th.p3")}</th>
+        <th>${t("th.last")}</th>`,
+      w => authors.slice(w.start, w.end).map(authorRow).join(""), authors.length)
     : `<div class="faint" style="padding:4px 0">${esc(t("stats.author_none"))}</div>`);
 
   // resolution — merged/closed PRs joined to their last review (absent on old backends)
@@ -2672,8 +2703,32 @@ function renderStatsData(d) {
 }
 
 /* ---------- Stats: all-findings table + CSV export ---------- */
-const FND_ROW_CAP = 500;
-const _stf = { q: "", sev: "all", rows: null, runs: null };  // rows/runs: null = loading/failed
+const PAGE_SIZE = 20;
+const _stf = { q: "", sev: "all", rows: null, runs: null, page: 0 };  // rows/runs: null = loading/failed
+
+function pageWin(total, page) {
+  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const p = Math.min(Math.max(0, page | 0), pages - 1);
+  return { p, pages, start: p * PAGE_SIZE, end: Math.min(total, (p + 1) * PAGE_SIZE) };
+}
+
+function pagerHtml(total, page) {
+  const w = pageWin(total, page);
+  if (w.pages <= 1) return "";
+  return `<div class="pager" role="navigation" aria-label="${esc(t("pg.aria"))}">
+    <button class="btn btn-ghost btn-sm" data-pg="-1"${w.p === 0 ? " disabled" : ""}>${esc(t("pg.prev"))}</button>
+    <span class="t-meta">${esc(t("pg.info", { from: w.start + 1, to: w.end, total }))}</span>
+    <button class="btn btn-ghost btn-sm" data-pg="1"${w.p >= w.pages - 1 ? " disabled" : ""}>${esc(t("pg.next"))}</button>
+  </div>`;
+}
+
+function bindPager(host, total, getPage, setPage, rerender) {
+  if (!host) return;
+  host.querySelectorAll("[data-pg]").forEach(b => b.onclick = () => {
+    setPage(getPage() + (+b.dataset.pg));
+    rerender();
+  });
+}
 
 function statsFindingsPanel() {
   const sevBtn = (s) =>
@@ -2760,10 +2815,10 @@ function renderStatsFindings() {
     return;
   }
   const rows = statsFindingsFiltered();
+  const w = pageWin(rows.length, _stf.page);
+  _stf.page = w.p;
   if (csv) csv.disabled = !rows.length;
-  if (meta) meta.textContent = rows.length > FND_ROW_CAP
-    ? t("stats.fnd_showing", { shown: FND_ROW_CAP, total: rows.length })
-    : t("rv.findings.count", { n: rows.length });
+  if (meta) meta.textContent = t("rv.findings.count", { n: rows.length });
   if (!rows.length) {
     body.innerHTML = empty(_stf.rows.length ? t("empty.fnd_filter") : t("empty.all_findings"));
     return;
@@ -2771,14 +2826,16 @@ function renderStatsFindings() {
   body.innerHTML = `<table class="tbl"><thead><tr>
       <th>${t("th.when")}</th><th>${t("th.repo")}</th><th>${t("th.sev")}</th>
       <th>${t("th.file")}</th><th>${t("th.title")}</th><th>${t("th.model")}</th>
-    </tr></thead><tbody>${rows.slice(0, FND_ROW_CAP).map(statsFindingRow).join("")}</tbody></table>`;
+    </tr></thead><tbody>${rows.slice(w.start, w.end).map(statsFindingRow).join("")}</tbody></table>` +
+    pagerHtml(rows.length, _stf.page);
+  bindPager(body, rows.length, () => _stf.page, p => { _stf.page = p; }, renderStatsFindings);
 }
 
 function bindStatsFindings() {
   const q = $("#stf-q");
-  if (q) q.oninput = () => { _stf.q = q.value; renderStatsFindings(); };
+  if (q) q.oninput = () => { _stf.q = q.value; _stf.page = 0; renderStatsFindings(); };
   document.querySelectorAll("#stf-sev [data-sev]").forEach(b => b.onclick = () => {
-    _stf.sev = b.dataset.sev;
+    _stf.sev = b.dataset.sev; _stf.page = 0;
     document.querySelectorAll("#stf-sev [data-sev]").forEach(x => {
       x.classList.toggle("on", x === b);
     });
@@ -2820,7 +2877,11 @@ function exportStatsFindingsCsv() {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
+const _evPg = { runs: 0, cases: 0 };
+let _evalData = null;
+
 function renderEvalData(d) {
+  _evalData = d;
   const runs = (d.runs || []).filter(r => r.kind === "run");
   const recent = runs.slice(-24);
   const bars = (vals, fmt, tips) => {
@@ -2837,6 +2898,8 @@ function renderEvalData(d) {
   if (jEl) jEl.innerHTML = recent.length ? bars(recent.map(r => r.judge_score), v => (v ?? 0).toFixed(1),
       recent.map(r => runTip(r, "th.judge", (r.judge_score ?? 0).toFixed(1)))) : empty(t("empty.no_judge"));
 
+  const runsDesc = [...runs].reverse();
+  const wr = pageWin(runsDesc.length, _evPg.runs); _evPg.runs = wr.p;
   $("#ev-runs").innerHTML = panel(t("ev.ledger"), t("ev.ledger.note", { n: runs.length }),
     runs.length ? `<table class="tbl"><thead><tr>
       <th>${t("th.run_at")}</th><th>${t("th.mode")}</th><th>${t("th.cases")}</th>
@@ -2845,7 +2908,7 @@ function renderEvalData(d) {
       <th title="${esc(t("tip.fp_col"))}">${t("th.fp")}</th>
       <th title="${esc(t("tip.judge_col"))}">${t("th.judge")}</th>
       <th title="${esc(t("tip.duration_col"))}">${t("th.duration")}</th>
-    </tr></thead><tbody>${[...runs].reverse().slice(0, 40).map(r => `<tr>
+    </tr></thead><tbody>${runsDesc.slice(wr.start, wr.end).map(r => `<tr>
       <td class="nowrap faint mono" style="font-size:11px">${esc((r.run_at || "").slice(5, 19).replace("T", " "))}</td>
       <td class="dim">${esc(r.mode || "—")}</td>
       <td class="num">${fmtNum(r.total_cases)}</td>
@@ -2854,15 +2917,22 @@ function renderEvalData(d) {
       <td class="num">${fmtNum(r.false_positives)}</td>
       <td class="num">${r.judge_score == null ? "—" : r.judge_score.toFixed(2)}</td>
       <td class="dim nowrap">${fmtDur(r.duration_seconds)}</td>
-    </tr>`).join("")}</tbody></table>` : empty(t("empty.eval_runs"),
+    </tr>`).join("")}</tbody></table>` + pagerHtml(runsDesc.length, _evPg.runs)
+      : empty(t("empty.eval_runs"),
       `<div class="e-hint">${esc(t("empty.eval_runs.hint"))}</div>`));
+  bindPager($("#ev-runs .panel") || $("#ev-runs"), runsDesc.length,
+    () => _evPg.runs, p => { _evPg.runs = p; }, () => { if (_evalData) renderEvalData(_evalData); });
 
-  const cases = d.case_files || [];
+  const casesDesc = [...(d.case_files || [])].reverse();
+  const wc = pageWin(casesDesc.length, _evPg.cases); _evPg.cases = wc.p;
   $("#ev-cases").innerHTML = panel(t("ev.verdicts"), t("ev.verdicts.note"),
-    cases.length ? `<table class="tbl"><thead><tr><th>${t("th.file")}</th><th>${t("th.cases")}</th><th>${t("th.kept")}</th><th>${t("th.dropped")}</th><th>${t("th.confirmed")}</th><th>${t("th.refuted")}</th></tr></thead><tbody>${[...cases].reverse().slice(0, 20).map(c => {
+    casesDesc.length ? `<table class="tbl"><thead><tr><th>${t("th.file")}</th><th>${t("th.cases")}</th><th>${t("th.kept")}</th><th>${t("th.dropped")}</th><th>${t("th.confirmed")}</th><th>${t("th.refuted")}</th></tr></thead><tbody>${casesDesc.slice(wc.start, wc.end).map(c => {
       const s = c.stats || {};
       return `<tr><td class="mono" style="font-size:11.5px">${esc(c.file)}</td><td class="num">${s.cases ?? "—"}</td><td class="num">${fmtNum(s.kept)}</td><td class="num dim">${fmtNum(s.dropped)}</td><td class="num" style="color:var(--ok)">${fmtNum(s.confirmed)}</td><td class="num dim">${fmtNum(s.refuted)}</td></tr>`;
-    }).join("")}</tbody></table>` : empty(t("empty.case_files")));
+    }).join("")}</tbody></table>` + pagerHtml(casesDesc.length, _evPg.cases)
+      : empty(t("empty.case_files")));
+  bindPager($("#ev-cases .panel") || $("#ev-cases"), casesDesc.length,
+    () => _evPg.cases, p => { _evPg.cases = p; }, () => { if (_evalData) renderEvalData(_evalData); });
 
   const specs = d.specs || [];
   $("#ev-specs").innerHTML = panel(t("ev.specs"), t("ev.specs.note", { n: specs.length }),
