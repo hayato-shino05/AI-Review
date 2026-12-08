@@ -769,6 +769,18 @@ def _sanitize_triage(v) -> dict | None:
             "items": out_items}
 
 
+def _sanitize_outdated(v) -> dict | None:
+    """Whitelist the outdated-rate payload stored on run records."""
+    if not isinstance(v, dict):
+        return None
+    rate = _coerce_float(v.get("rate"))
+    resolved = _coerce_int(v.get("resolved"))
+    total = _coerce_int(v.get("total"))
+    if rate is None and resolved is None and total is None:
+        return None
+    return {"rate": rate, "resolved": resolved, "total": total}
+
+
 def _normalize_run(d: dict) -> dict:
     rec = {k: d.get(k) for k in _RUN_TEXT_FIELDS}
     for k in _RUN_COUNT_FIELDS:
@@ -777,6 +789,7 @@ def _normalize_run(d: dict) -> dict:
     rec["score"] = _coerce_float(d.get("score"))
     rec["findings"] = _sanitize_findings(d.get("findings"))
     rec["triage"] = _sanitize_triage(d.get("triage"))
+    rec["outdated"] = _sanitize_outdated(d.get("outdated"))
     # Keep the documented field order stable for consumers.
     return {
         "ts": rec["ts"], "repo": rec["repo"], "pr": rec["pr"],
@@ -789,6 +802,7 @@ def _normalize_run(d: dict) -> dict:
         "error": rec["error"], "head_sha": rec["head_sha"],
         "author": rec["author"], "score": rec["score"],
         "findings": rec["findings"], "triage": rec["triage"],
+        "outdated": rec["outdated"],
     }
 
 
@@ -1202,6 +1216,21 @@ async def analytics():
                    for c, n in sorted(command_counts.items(),
                                       key=lambda kv: (-kv[1], kv[0]))]
 
+    # Outdated-rate / suggestion-adoption aggregate (P1-7): pool resolved and
+    # tracked-finding counts across runs that carry the metric; older records
+    # simply lack the field and contribute nothing.
+    outdated_resolved = outdated_total = outdated_runs = 0
+    for r in runs:
+        o = r.get("outdated")
+        if not isinstance(o, dict):
+            continue
+        res = _coerce_int(o.get("resolved"))
+        tot = _coerce_int(o.get("total"))
+        if res is not None and tot is not None and tot > 0:
+            outdated_resolved += res
+            outdated_total += tot
+            outdated_runs += 1
+
     outcome_counts = Counter(
         (str(r.get("outcome") or "").strip().lower() or "unknown")
         for r in runs)
@@ -1344,6 +1373,13 @@ async def analytics():
         "findings_by_file": findings_by_file,
         "findings_trend": findings_trend,
         "resolution": resolution,
+        "outdated": {
+            "runs": outdated_runs,
+            "resolved": outdated_resolved,
+            "total": outdated_total,
+            "rate": (round(outdated_resolved / outdated_total, 4)
+                     if outdated_total else None),
+        },
         "time": time.time(),
     }
     resp = JSONResponse(payload)

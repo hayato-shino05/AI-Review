@@ -391,6 +391,27 @@ def test_record_omits_empty_enrichment(memory_dir):
     assert "score" not in run and "author" not in run and "triage" not in run
 
 
+def test_record_stores_outdated_metric(memory_dir):
+    outdated = {"rate": 0.5, "resolved": 2, "total": 4}
+    record = rrs.record_review_run(
+        "o/r", 1, command="review", outcome="success", outdated=outdated,
+    )
+    assert record["outdated"] == outdated
+    run = _records(memory_dir)[0]
+    assert run["outdated"]["rate"] == 0.5
+    assert run["outdated"]["resolved"] == 2
+    assert run["outdated"]["total"] == 4
+
+
+def test_record_omits_outdated_when_absent(memory_dir):
+    record = rrs.record_review_run(
+        "o/r", 1, command="review", outcome="success",
+    )
+    assert "outdated" not in record
+    run = _records(memory_dir)[0]
+    assert "outdated" not in run
+
+
 def test_record_score_clamped_on_store(memory_dir):
     record = rrs.record_review_run(
         "o/r", 1, command="review", outcome="success", score=99.0,

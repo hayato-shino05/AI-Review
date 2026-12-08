@@ -637,6 +637,7 @@ def record_review_run(
     score: float | None = None,
     author: str = "",
     triage: dict | None = None,
+    outdated: dict | None = None,
     path: Path | None = None,
 ) -> dict | None:
     """Append one run record and update the failure streak; never raises.
@@ -646,8 +647,11 @@ def record_review_run(
     :func:`summarize_finding_details`, stored under ``findings``; pass an empty
     list or None for non-review commands. ``score`` is the 0-5 merge-readiness
     score from :func:`compute_review_score` (clamped/rounded on store),
-    ``author`` the PR author login, and ``triage`` the compact dict from
-    :func:`summarize_static_triage` — all optional and omitted when empty.
+    ``author`` the PR author login, ``triage`` the compact dict from
+    :func:`summarize_static_triage`, and ``outdated`` the resolved-fraction
+    metric ``{"rate", "resolved", "total"}`` from
+    ``pr_reviewer.compute_outdated_rate`` — all optional and omitted when
+    empty.
     ``path`` overrides the runs file location (tests). Returns the recorded
     dict, or None when the write failed.
     """
@@ -685,6 +689,8 @@ def record_review_run(
             record["author"] = author_text
         if isinstance(triage, dict) and triage:
             record["triage"] = triage
+        if isinstance(outdated, dict) and outdated:
+            record["outdated"] = outdated
         _bound_record_size(record)
         target = path or runs_path()
         with _lock:

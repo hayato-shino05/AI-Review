@@ -186,6 +186,7 @@ const I18N = {
     "stats.per_author": "Per author", "tip.stats_author": "Aggregated per PR author",
     "stats.author_none": "No author data yet — older runs don't record an author.",
     "stats.resolution": "PR resolution", "tip.stats_resolution": "Merged/closed PRs joined to their last review",
+    "stats.outdated": "Outdated findings rate",
     "stats.merged": "Merged", "stats.closed": "Closed",
     "stats.findings_at_close": "Findings at last review", "stats.score_at_close": "Avg score",
     "stats.memory": "Repo memory", "stats.memory.note": "{n} repos · learnings newest first",
@@ -462,6 +463,7 @@ const I18N = {
     "stats.per_author": "Theo tác giả", "tip.stats_author": "Tổng hợp theo tác giả PR",
     "stats.author_none": "Chưa có dữ liệu tác giả — các lần chạy cũ không ghi nhận author.",
     "stats.resolution": "PR resolution", "tip.stats_resolution": "PR đã merge/đóng được ghép với review gần nhất",
+    "stats.outdated": "Tỷ lệ findings đã xử lý",
     "stats.merged": "Đã merge", "stats.closed": "Đã đóng",
     "stats.findings_at_close": "Findings ở review cuối", "stats.score_at_close": "Điểm TB",
     "stats.memory": "Bộ nhớ repo", "stats.memory.note": "{n} repo · learning mới nhất trước",
@@ -2099,6 +2101,11 @@ function renderStatsData(d) {
     </div>`)
     : "";
 
+  // outdated rate — absent on old backends / runs without tracked findings
+  const od = (d && d.outdated) || null;
+  const odSub = od && od.total ? `${fmtNum(od.resolved)}/${fmtNum(od.total)}` : "";
+  const odRate = od && od.rate != null ? fmtPct(od.rate) : "—";
+
   const cmds = Array.isArray(d.per_command) ? d.per_command : [];
   const outs = Array.isArray(d.per_outcome) ? d.per_outcome : [];
   const errs = Array.isArray(d.top_errors) ? d.top_errors : [];
@@ -2123,6 +2130,7 @@ function renderStatsData(d) {
       ${stat(t("an.success"), fmtPct(d.success_rate))}
       ${stat(t("an.avg_dur"), fmtDur(d.avg_duration_s))}
       ${stat(t("stats.findings"), fmtNum(d.findings_total))}
+      ${stat(t("stats.outdated"), odRate, odSub)}
     </div>
     ${panel(t("an.findings"), "", findingsBody)}
     ${perDay}${perRepo}${perModel}${perAuthor}${resolution}${tail}`;

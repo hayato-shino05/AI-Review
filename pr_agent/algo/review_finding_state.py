@@ -22,7 +22,11 @@ _STATE_MARKER_RE = re.compile(
 )
 _STATE_MARKER_NAMESPACE = "<!-- pr-agent-review-state"
 _WHITESPACE_RE = re.compile(r"\s+")
-_VALID_STATES = {"ACTIVE", "RESOLVED"}
+_VALID_STATES = {"ACTIVE", "RESOLVED", "ADDRESSSED"}
+# ADDRESSSED: a previous ACTIVE finding the latest review stopped reporting
+# while commits after its last-seen head touched its file+lines — likely
+# fixed, surfaced separately from RESOLVED and eligible for thread resolution.
+_STATE_ADDRESSED = "ADDRESSSED"
 _FINDING_HEADER_RE = re.compile(r"\*\*(?P<header>[^*\n]+)\*\*\n\n(?P<content>.*)", re.DOTALL)
 
 
@@ -39,6 +43,7 @@ class ReconciliationResult:
     changed: bool
     resolved_ids: tuple[str, ...]
     reopened_ids: tuple[str, ...]
+    addressed_ids: tuple[str, ...] = ()
 
 
 def _timestamp(value: str | None) -> str:
@@ -228,10 +233,10 @@ def _retained_findings(
     max_resolved_findings: int,
 ) -> list[dict[str, Any]]:
     active = [finding for finding in findings if finding["state"] == "ACTIVE"]
-    resolved = [finding for finding in findings if finding["state"] == "RESOLVED"]
+    resolved = [finding for finding in findings if finding["state"] in ("RESOLVED", _STATE_ADDRESSED)]
     resolved.sort(
         key=lambda finding: (
-            str(finding.get("resolved_at") or ""),
+            str(finding.get("resolved_at") or finding.get("addressed_at") or ""),
             str(finding["finding_id"]),
         ),
         reverse=True,
@@ -240,6 +245,52 @@ def _retained_findings(
         active + resolved[:max(0, max_resolved_findings)],
         key=lambda finding: finding["finding_id"],
     )
+
+
+def _state_path_key(path: Any) -> str:
+    return str(path or "").strip().strip(chr(96)).lstrip("/")
+
+
+def _finding_lines_addressed(finding: Mapping[str, Any], changed_lines: Mapping[str, Any]) -> bool:
+    """True when a stored finding's file+lines intersect post-review changes.
+
+    ``changed_lines`` maps repo-relative path -> iterable of ``(start, end)``
+    inclusive head-side ranges (see ``GitProvider.get_changed_lines_since``).
+    A file present with no usable ranges counts as touched at file level —
+    the v1 fallback for providers whose delta compare carries no per-line
+    data. A file absent from the map, or malformed entries throughout, means
+    "no evidence" and returns False. Advisory only: nothing here raises.
+    """
+    if not isinstance(changed_lines, Mapping):
+        return False
+    path = _state_path_key(finding.get("path"))
+    if not path:
+        return False
+    ranges = None
+    for key, value in changed_lines.items():
+        if _state_path_key(key) == path:
+            ranges = value
+            break
+    if ranges is None:
+        return False
+    if not ranges:
+        # File changed since the last review but no line granularity: count
+        # the file-level touch as addressed evidence.
+        return True
+    start = _as_line(finding.get("line_start"))
+    end = _as_line(finding.get("line_end"))
+    if start is None:
+        return True
+    if end is None or end < start:
+        end = start
+    for item in ranges:
+        try:
+            lo, hi = int(item[0]), int(item[1])
+        except (TypeError, ValueError, IndexError, KeyError):
+            continue
+        if lo <= hi and start <= hi and lo <= end:
+            return True
+    return False
 
 
 def reconcile_review_findings(
@@ -253,6 +304,7 @@ def reconcile_review_findings(
     timestamp: str | None = None,
     max_resolved_findings: int = DEFAULT_MAX_RESOLVED_FINDINGS,
     review_fingerprint: str | None = None,
+    changed_lines: Mapping[str, Any] | None = None,
 ) -> ReconciliationResult:
     """Reconcile current structured findings against the previous state.
 
@@ -266,6 +318,14 @@ def reconcile_review_findings(
     pass it after a *complete* successful review; when omitted the previous
     fingerprint is preserved rather than cleared, so partial/blocked updates
     never erase skip-unchanged information.
+
+    ``changed_lines`` optionally maps repo-relative path -> iterable of
+    ``(start, end)`` inclusive head-side line ranges changed by commits after
+    the previous review head (see ``GitProvider.get_changed_lines_since``).
+    When supplied, an ACTIVE finding absent from this review whose file+lines
+    intersect those ranges is marked ADDRESSSED instead of RESOLVED; when
+    omitted or detection data is unusable every absent finding resolves as
+    before (fail-open).
     """
     now = _timestamp(timestamp)
     current = normalize_findings(current_findings)
@@ -295,6 +355,7 @@ def reconcile_review_findings(
     reconciled: dict[str, dict[str, Any]] = {}
     resolved_ids: list[str] = []
     reopened_ids: list[str] = []
+    addressed_ids: list[str] = []
     consumed_previous: set[str] = set()
     changed = previous_state is None and bool(current)
 
@@ -348,13 +409,22 @@ def reconcile_review_findings(
             continue
         record = copy.deepcopy(previous)
         if record.get("state") == "ACTIVE" and resolution_allowed:
-            record["state"] = "RESOLVED"
-            record["resolved_at"] = now
-            if head_sha:
-                record["resolved_head_sha"] = head_sha
-            if run_id:
-                record["resolution_run_id"] = run_id
-            resolved_ids.append(finding_id)
+            if changed_lines is not None and _finding_lines_addressed(record, changed_lines):
+                record["state"] = _STATE_ADDRESSED
+                record["addressed_at"] = now
+                if head_sha:
+                    record["addressed_head_sha"] = head_sha
+                if run_id:
+                    record["addressed_run_id"] = run_id
+                addressed_ids.append(finding_id)
+            else:
+                record["state"] = "RESOLVED"
+                record["resolved_at"] = now
+                if head_sha:
+                    record["resolved_head_sha"] = head_sha
+                if run_id:
+                    record["resolution_run_id"] = run_id
+                resolved_ids.append(finding_id)
             changed = True
         reconciled[finding_id] = record
 
@@ -393,6 +463,7 @@ def reconcile_review_findings(
         changed=changed,
         resolved_ids=tuple(sorted(resolved_ids)),
         reopened_ids=tuple(sorted(reopened_ids)),
+        addressed_ids=tuple(sorted(addressed_ids)),
     )
 
 
@@ -439,8 +510,11 @@ def render_previous_findings(
                 if finding.get("finding_id") not in dismissed_by_id]
     active = [finding for finding in findings if finding.get("state") == "ACTIVE"]
     active.sort(key=lambda finding: str(finding.get("last_seen") or ""), reverse=True)
-    resolved = [finding for finding in findings if finding.get("state") == "RESOLVED"]
-    resolved.sort(key=lambda finding: str(finding.get("resolved_at") or ""), reverse=True)
+    resolved = [finding for finding in findings if finding.get("state") in ("RESOLVED", _STATE_ADDRESSED)]
+    resolved.sort(
+        key=lambda finding: str(finding.get("resolved_at") or finding.get("addressed_at") or ""),
+        reverse=True,
+    )
     entries = []
     context_chars = 2  # JSON array brackets.
     for finding in active + list(dismissed_by_id.values()) + resolved:
@@ -466,7 +540,10 @@ def _render_resolved_section(
     store (e.g. DISMISSED inline threads); ids already present are skipped.
     The list is capped at ``max_items`` (None = no cap) with a "+N more" tail.
     """
-    resolved = [finding for finding in state.get("findings", []) if finding.get("state") == "RESOLVED"]
+    resolved = [
+        finding for finding in state.get("findings", [])
+        if finding.get("state") in ("RESOLVED", _STATE_ADDRESSED)
+    ]
     seen = {finding.get("finding_id") for finding in resolved}
     for finding in extra_findings or []:
         if not isinstance(finding, Mapping):
@@ -483,7 +560,7 @@ def _render_resolved_section(
         return ""
     resolved.sort(
         key=lambda finding: (
-            str(finding.get("resolved_at") or ""),
+            str(finding.get("resolved_at") or finding.get("addressed_at") or ""),
             str(finding.get("finding_id") or ""),
         ),
         reverse=True,
@@ -501,6 +578,8 @@ def _render_resolved_section(
             if finding.get("line_end") and finding["line_end"] != finding["line_start"]:
                 location += f"-{finding['line_end']}"
         lines.extend([f"### {location}", "", finding["body"], ""])
+        if finding.get("state") == _STATE_ADDRESSED:
+            lines.extend(["<sub>_Likely addressed — later commits touched this code._</sub>", ""])
     overflow = len(resolved) - len(shown)
     if overflow > 0:
         lines.append(f"_…and {overflow} more resolved finding{'s' if overflow != 1 else ''}._")
