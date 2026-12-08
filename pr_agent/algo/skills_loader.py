@@ -285,7 +285,8 @@ def format_skills_context(skills: list[Skill], max_tokens: int) -> str:
         if used + addition > max_tokens:
             if not pieces:
                 budget = max(1, max_tokens - marker_tokens)
-                truncated = clip_tokens(formatted, budget, add_three_dots=False)
+                truncated = clip_tokens(formatted, budget, add_three_dots=False,
+                                        num_input_tokens=tokens)
                 while truncated and _count_tokens(truncated + truncate_marker) > max_tokens:
                     truncated = truncated[: int(len(truncated) * 0.9)]
                 pieces.append(truncated + truncate_marker)
