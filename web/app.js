@@ -1,7 +1,16 @@
 /* Shino Review ops console — vanilla JS, no dependencies. */
 "use strict";
 
-const API = "/api/dashboard";
+// Deploy-prefix aware: when served under a reverse-proxy path (e.g. /ai-review/),
+// the script URL is <prefix>/dashboard/app.js — derive the prefix from it so all
+// API/EventSource calls stay under the same mount. Defaults to "/" unchanged.
+const ROOT = (() => {
+  const s = document.currentScript && document.currentScript.src;
+  if (!s) return "/";
+  const i = s.indexOf("/dashboard/");
+  return i >= 0 ? s.slice(0, i + 1) : "/";
+})();
+const API = ROOT + "api/dashboard";
 const $ = (s, el = document) => el.querySelector(s);
 const view = $("#view");
 const titles = { overview: 1, reviews: 1, stats: 1, eval: 1, benchmark: 1, logs: 1, settings: 1 };
@@ -1817,7 +1826,7 @@ async function loadReviewDetail(repo, pr) {
 async function retrigger(repo, pr, btn) {
   if (btn) { btn.disabled = true; btn.textContent = "…"; }
   try {
-    const r = await fetch(`/retrigger?repo=${encodeURIComponent(repo)}&pr=${pr}`, { redirect: "manual" });
+    const r = await fetch(`${ROOT}retrigger?repo=${encodeURIComponent(repo)}&pr=${pr}`, { redirect: "manual" });
     if (r.status === 403) toast(t("toast.needs_token"), "err");
     else toast(t("toast.retriggered", { repo, pr }));
   } catch { toast(t("toast.retrigger_fail"), "err"); }
@@ -2748,7 +2757,7 @@ let logPaused = false, logLines = [];
 function startSSE() {
   const body = $("#log-body"); if (!body) return;
   body.innerHTML = "";
-  sse = new EventSource("/api/v1/logs/stream");
+  sse = new EventSource(ROOT + "api/v1/logs/stream");
   sse.onopen = () => setConn("ok");
   sse.onerror = () => setConn("err");
   sse.onmessage = (ev) => {
