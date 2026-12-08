@@ -109,6 +109,9 @@ button { font: inherit; color: inherit; }
   transition: color var(--dur) var(--ease), border-color var(--dur) var(--ease), background var(--dur) var(--ease);
 }
 .icon-btn:hover { color: var(--text); border-color: var(--text-3); background: var(--bg-hover); }
+.morph-ico { width: 14px; height: 14px; flex: none; vertical-align: -0.15em; }
+.icon-btn .morph-ico { width: 15px; height: 15px; }
+.fnd-act .morph-ico { width: 12px; height: 12px; }
 .pal-btn { font-family: var(--mono); font-size: 11px; }
 .lang-select {
   width: 100%; box-sizing: border-box;

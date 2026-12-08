@@ -15,6 +15,55 @@ const $ = (s, el = document) => el.querySelector(s);
 const view = $("#view");
 const titles = { overview: 1, reviews: 1, stats: 1, eval: 1, benchmark: 1, logs: 1, settings: 1 };
 
+/* ---------- morphicons (lazy, optional) ---------- */
+// Vendored ESM copy under web/vendor/morphicons — imported on first use (or
+// idle) so a missing/offline module never breaks the UI; icons then stay as
+// the static `d` rendered in markup.
+const MORPH = {
+  copy: "M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2zM4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2",
+  prompt: "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M16 13H8M16 17H8M10 9H8",
+  check: "M20 6 9 17l-5-5",
+  pause: "M9 5v14M15 5v14",
+  play: "m6 4 14 8-14 8V4z",
+  refresh: "M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6",
+};
+let _morphMod = null, _morphLoad = null;
+function loadMorphs() {
+  if (_morphMod) return Promise.resolve(_morphMod);
+  if (!_morphLoad)
+    _morphLoad = import(ROOT + "dashboard/vendor/morphicons/dom.js")
+      .then(m => (_morphMod = m)).catch(() => null);
+  return _morphLoad;
+}
+const _morphs = new WeakMap(); // SVGPathElement -> { morph, icon }
+// restIcon = the icon the path currently displays; used to seed the first
+// createMorph so the first morphTo still animates from it.
+function morphTo(pathEl, icon, spring, restIcon) {
+  if (!pathEl) return;
+  loadMorphs().then(mod => {
+    if (!mod) { pathEl.setAttribute("d", icon); return; }
+    if (!pathEl.isConnected) return;
+    let e = _morphs.get(pathEl);
+    if (!e) {
+      const rest = restIcon || icon;
+      e = { icon: rest, morph: mod.createMorph(pathEl, rest, { reducedMotion: "user" }) };
+      _morphs.set(pathEl, e);
+    }
+    if (e.icon !== icon) { e.morph.morphTo(icon, spring || "snappy"); e.icon = icon; }
+  }).catch(() => {});
+}
+function flashIcon(pathEl, baseIcon, ms = 1200) {
+  if (!pathEl) return;
+  morphTo(pathEl, MORPH.check, "snappy", baseIcon);
+  clearTimeout(pathEl._morphT);
+  pathEl._morphT = setTimeout(() => morphTo(pathEl, baseIcon, "snappy", MORPH.check), ms);
+}
+function morphSvg(d) {
+  return `<svg class="morph-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
+}
+if (window.requestIdleCallback) requestIdleCallback(() => loadMorphs(), { timeout: 5000 });
+else setTimeout(loadMorphs, 4000);
+
 /* ---------- i18n ---------- */
 const I18N = {
   en: {
@@ -1376,15 +1425,30 @@ function ghFindingUrl(run, f) {
 }
 
 async function copyFinding(text, okKey = "fnd.copied") {
-  try { await navigator.clipboard.writeText(text); toast(t(okKey)); return; }
+  try { await navigator.clipboard.writeText(text); toast(t(okKey)); return true; }
   catch (e) { /* non-secure context — fall through to execCommand */ }
   try {
     const ta = document.createElement("textarea");
     ta.value = text; ta.style.cssText = "position:fixed;opacity:0";
     document.body.appendChild(ta); ta.select();
     document.execCommand("copy"); ta.remove();
-    toast(t(okKey));
-  } catch (e2) { toast(t("fnd.copy_fail"), "err"); }
+    toast(t(okKey)); return true;
+  } catch (e2) { toast(t("fnd.copy_fail"), "err"); return false; }
+}
+
+function bindCopyButtons(rootEl) {
+  rootEl.querySelectorAll("[data-copy-finding]").forEach(b =>
+    b.onclick = async (e) => {
+      e.preventDefault(); e.stopPropagation();
+      if (await copyFinding(b.dataset.copyFinding))
+        flashIcon(b.querySelector(".morph-ico path"), MORPH.copy);
+    });
+  rootEl.querySelectorAll("[data-copy-fix]").forEach(b =>
+    b.onclick = async (e) => {
+      e.preventDefault(); e.stopPropagation();
+      if (await copyFinding(b.dataset.copyFix, "fnd.copied_prompt"))
+        flashIcon(b.querySelector(".morph-ico path"), MORPH.prompt);
+    });
 }
 
 /* Fuller LLM-ready prompt built from the rich fields newer runs emit. */
@@ -1400,12 +1464,12 @@ function fixPromptText(f) {
   return head + "\n\n" + body;
 }
 
-/* ⧉ basic copy · ✎ fix-prompt copy · ↗ GitHub link — shared by both finding rows. */
+/* copy · fix-prompt copy · GitHub link — shared by both finding rows. */
 function findingButtons(run, f, loc) {
   const copyText = [loc, f.title].filter(Boolean).join(" ").trim();
   const ghUrl = ghFindingUrl(run, f);
   const fp = fixPromptText(f);
-  return `${copyText ? `<button class="btn btn-ghost btn-sm fnd-act" data-copy-finding="${esc(copyText)}" title="${esc(t("fnd.copy"))}" aria-label="${esc(t("fnd.copy"))}">⧉</button>` : ""}${fp ? `<button class="btn btn-ghost btn-sm fnd-act" data-copy-fix="${esc(fp)}" title="${esc(t("fnd.copy_prompt"))}" aria-label="${esc(t("fnd.copy_prompt"))}">✎</button>` : ""}${ghUrl ? `<a class="btn btn-ghost btn-sm fnd-act" href="${esc(ghUrl)}" target="_blank" rel="noopener" title="${esc(t("fnd.open_file"))}" aria-label="${esc(t("fnd.open_file"))}">↗</a>` : ""}`;
+  return `${copyText ? `<button class="btn btn-ghost btn-sm fnd-act" data-copy-finding="${esc(copyText)}" title="${esc(t("fnd.copy"))}" aria-label="${esc(t("fnd.copy"))}">${morphSvg(MORPH.copy)}</button>` : ""}${fp ? `<button class="btn btn-ghost btn-sm fnd-act" data-copy-fix="${esc(fp)}" title="${esc(t("fnd.copy_prompt"))}" aria-label="${esc(t("fnd.copy_prompt"))}">${morphSvg(MORPH.prompt)}</button>` : ""}${ghUrl ? `<a class="btn btn-ghost btn-sm fnd-act" href="${esc(ghUrl)}" target="_blank" rel="noopener" title="${esc(t("fnd.open_file"))}" aria-label="${esc(t("fnd.open_file"))}">↗</a>` : ""}`;
 }
 
 function findingItem(r, f) {
@@ -1632,10 +1696,7 @@ function renderPrFindings(prd, sorted, repo, pr) {
   }
   el.innerHTML = `<ul class="findings-list">${items.map((f, i) => fndRichItem(f, listRun, i)).join("")}</ul>`;
   bindFndDetails(el);
-  el.querySelectorAll("[data-copy-finding]").forEach(b =>
-    b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); copyFinding(b.dataset.copyFinding); });
-  el.querySelectorAll("[data-copy-fix]").forEach(b =>
-    b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); copyFinding(b.dataset.copyFix, "fnd.copied_prompt"); });
+  bindCopyButtons(el);
   el.querySelectorAll(".fndx summary a.fnd-act").forEach(a =>
     a.onclick = (e) => { e.preventDefault(); e.stopPropagation(); window.open(a.href, "_blank", "noopener"); });
 }
@@ -1821,10 +1882,7 @@ async function loadReviewDetail(repo, pr) {
       </tr></thead><tbody>${sorted.map(renderRunRow).join("")}</tbody></table>`
       : empty(t("empty.runs"), `<div class="e-hint">${esc(t("empty.runs.hint"))}</div>`);
     bindFndDetails(runEl);
-    runEl.querySelectorAll("[data-copy-finding]").forEach(b =>
-      b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); copyFinding(b.dataset.copyFinding); });
-    runEl.querySelectorAll("[data-copy-fix]").forEach(b =>
-      b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); copyFinding(b.dataset.copyFix, "fnd.copied_prompt"); });
+    bindCopyButtons(runEl);
   }
   // timeline from log events
   const wantPr = prNum(pr);
@@ -2771,7 +2829,7 @@ function renderLogs() {
       <div class="stream-bar">
         <input id="log-filter" type="search" placeholder="${esc(t("lg.filter_ph"))}" aria-label="${esc(t("lg.filter_aria"))}" title="${esc(t("tip.log_filter"))}">
         <label title="${esc(t("tip.autoscroll"))}"><input type="checkbox" id="log-autoscroll" checked> ${t("lg.follow")}</label>
-        <button class="btn btn-ghost btn-sm" id="log-pause" title="${esc(t("tip.log_pause"))}">${t("lg.pause")}</button>
+        <button class="btn btn-ghost btn-sm" id="log-pause" title="${esc(t("tip.log_pause"))}">${morphSvg(logPaused ? MORPH.play : MORPH.pause)}<span>${t(logPaused ? "lg.resume" : "lg.pause")}</span></button>
         <div class="stream-counts" id="log-counts"></div>
       </div>
       <div class="stream-body" id="log-body"><div class="faint" style="color:var(--text-3)">${t("lg.connecting")}</div></div>
@@ -2800,7 +2858,11 @@ function closeSSE() { if (sse) { sse.close(); sse = null; } sseAlive = false; }
 function togglePause() {
   logPaused = !logPaused;
   const b = $("#log-pause");
-  if (b) b.textContent = t(logPaused ? "lg.resume" : "lg.pause");
+  if (!b) return;
+  const lbl = b.querySelector("span");
+  if (lbl) lbl.textContent = t(logPaused ? "lg.resume" : "lg.pause");
+  morphTo(b.querySelector(".morph-ico path"), logPaused ? MORPH.play : MORPH.pause, "snappy",
+    logPaused ? MORPH.pause : MORPH.play);
 }
 function appendLogLine(body, text) {
   if (logPaused) return;
@@ -2965,7 +3027,11 @@ $("#kbd-btn")?.addEventListener("click", toggleKbd);
 
 /* ---------- chrome ---------- */
 function tickClock() { const el = $("#clock"); if (el) el.textContent = new Date().toLocaleTimeString([], { hour12: false }); }
-$("#refresh").onclick = () => route();
+function refreshView() {
+  route();
+  flashIcon($("#refresh .morph-ico path"), MORPH.refresh, 800);
+}
+$("#refresh").onclick = refreshView;
 document.addEventListener("keydown", (e) => {
   if ((e.metaKey || e.ctrlKey) && (e.key === "k" || e.key === "K")) {
     e.preventDefault();
@@ -3016,7 +3082,7 @@ document.addEventListener("keydown", (e) => {
     _gTimer = setTimeout(() => { _gPending = false; }, 900);
     return;
   }
-  if (e.key === "r" || e.key === "R") route();
+  if (e.key === "r" || e.key === "R") refreshView();
 });
 /* ---------- dashboard events (queue-change SSE) ----------
    /api/dashboard/events emits "queue" whenever the dispatch queue mutates;
