@@ -1,0 +1,32 @@
+# Render.com Blueprint — https://render.com/docs/blueprint-spec
+services:
+  - type: web
+    name: ai-review
+    runtime: docker
+    plan: starter
+    healthCheckPath: /api/dashboard/overview
+    autoDeploy: true
+    disk:
+      name: ai-review-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: PORT
+        value: "3000"
+      - key: PR_AGENT_HOST
+        value: 0.0.0.0
+      - key: AI_REVIEW_REPO_MEMORY
+        value: /data/repo_memory
+      - key: AI_REVIEW_LOG_PATH
+        value: /data/pr-agent.log
+      # Secrets — set values in the Render dashboard (sync: false), never in git.
+      - key: GITHUB_APP_ID
+        sync: false
+      - key: GITHUB_PRIVATE_KEY
+        sync: false
+      - key: GITHUB_WEBHOOK_SECRET
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: OPENAI_API_BASE
+        sync: false
