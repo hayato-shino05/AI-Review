@@ -33,12 +33,15 @@ const I18N = {
 
     "ov.queue": "Dispatch queue", "ov.queue.note": "coalesced per-PR reviews",
     "ov.stale": "refresh failing — last updated {ago} ago",
+    "ov.status.ok": "Operational", "ov.status.degraded": "Degraded",
+    "ov.status.unknown": "Status unknown",
+    "ov.sub": "uptime {uptime} · pid {pid} · log {log}",
     "ov.breakers": "Model breakers", "ov.breakers.note": "open circuits retry automatically",
     "ov.chain": "Fallback chain", "ov.chain.note": "primary first, then in order",
     "ov.events": "Recent events", "ov.events.note": "from the service log",
     "ov.err_bars": "Errors / min — last hour", "tip.ov_err_bars": "ERROR+CRITICAL log lines bucketed per minute over the parsed log tail",
     "stat.uptime": "Uptime", "stat.in_review": "In review",
-    "stat.breakers_open": "Breakers open", "stat.errors": "Errors · log tail",
+    "stat.queue": "Queue depth", "stat.breakers_open": "Breakers open", "stat.errors": "Errors · log tail",
     "stat.pid": "pid {pid}", "stat.reruns": "{n} rerun(s) waiting", "stat.models": "{n} models",
     "th.repo": "Repository", "th.pr": "PR", "th.state": "State", "th.elapsed": "Elapsed", "th.rerun": "Rerun",
     "st.running": "running", "st.idle": "idle", "st.queued": "queued",
@@ -221,6 +224,7 @@ const I18N = {
     "toast.eval_started": "Eval run started — job {id}",
 
     "tip.uptime": "Wall-clock time since the service process started",
+    "tip.queue": "PRs currently in the dispatch queue (running + reruns waiting)",
     "tip.in_review": "Reviews in flight plus reruns queued in the dispatch queue",
     "tip.breakers": "Models currently in circuit-open cooldown after failures",
     "tip.errors": "ERROR/CRITICAL lines counted in the tail of the service log",
@@ -320,12 +324,15 @@ const I18N = {
 
     "ov.queue": "Hàng đợi dispatch", "ov.queue.note": "review được gộp theo PR",
     "ov.stale": "lỗi làm mới — cập nhật lần cuối {ago} trước",
+    "ov.status.ok": "Hoạt động bình thường", "ov.status.degraded": "Suy giảm",
+    "ov.status.unknown": "Chưa rõ trạng thái",
+    "ov.sub": "uptime {uptime} · pid {pid} · log {log}",
     "ov.breakers": "Bộ ngắt mạch model", "ov.breakers.note": "mạch hở tự thử lại",
     "ov.chain": "Chuỗi fallback", "ov.chain.note": "model chính trước, rồi theo thứ tự",
     "ov.events": "Sự kiện gần đây", "ov.events.note": "từ log dịch vụ",
     "ov.err_bars": "Lỗi / phút — 1 giờ qua", "tip.ov_err_bars": "Dòng log ERROR+CRITICAL gộp theo phút trong phần cuối log đã đọc",
     "stat.uptime": "Thời gian chạy", "stat.in_review": "Đang review",
-    "stat.breakers_open": "Mạch đang hở", "stat.errors": "Lỗi · cuối log",
+    "stat.queue": "Độ sâu hàng đợi", "stat.breakers_open": "Mạch đang hở", "stat.errors": "Lỗi · cuối log",
     "stat.pid": "pid {pid}", "stat.reruns": "{n} lượt chạy lại đang chờ", "stat.models": "{n} model",
     "th.repo": "Repository", "th.pr": "PR", "th.state": "Trạng thái", "th.elapsed": "Đã chạy", "th.rerun": "Chạy lại",
     "st.running": "đang chạy", "st.idle": "rảnh", "st.queued": "đã xếp hàng",
@@ -508,6 +515,7 @@ const I18N = {
     "toast.eval_started": "Đã bắt đầu eval — job {id}",
 
     "tip.uptime": "Thời gian chạy kể từ khi tiến trình dịch vụ khởi động",
+    "tip.queue": "PR đang trong hàng đợi dispatch (đang chạy + rerun chờ)",
     "tip.in_review": "Các review đang chạy cộng thêm lượt chạy lại trong hàng đợi dispatch",
     "tip.breakers": "Các model đang trong thời gian cooldown circuit-open sau lỗi",
     "tip.errors": "Số dòng ERROR/CRITICAL trong phần cuối log dịch vụ",
@@ -738,6 +746,10 @@ window.addEventListener("hashchange", route);
 /* ---------- Now ---------- */
 async function renderOverview() {
   view.innerHTML = head(t("page.overview"), t("page.overview.note")) +
+    `<div class="ov-status">
+      <span class="ov-state" id="ov-state"><span class="dot"></span><span id="ov-state-text">—</span></span>
+      <span class="ov-sub" id="ov-sub"></span>
+    </div>` +
     `<div class="panel"><div class="stats" id="ov-stats">${skel(4)}</div></div>` +
     panel(t("ov.queue"), t("ov.queue.note"), `<div id="ov-queue">${skel(3)}</div>`) +
     panel(t("ov.breakers"), t("ov.breakers.note"), `<div id="ov-breakers">${skel(4)}</div>`) +
@@ -790,6 +802,12 @@ async function loadOverviewData() {
     renderEvents(a);
   } catch (e) {
     setConn("err");
+    const stEl = $("#ov-state");
+    if (stEl) {
+      stEl.classList.remove("is-degraded");
+      const stTxt = $("#ov-state-text");
+      if (stTxt) stTxt.textContent = t("ov.status.unknown");
+    }
     ovPanels().forEach(p => {
       if (p.dataset.okTs == null) p.dataset.okTs = "0";
       p.classList.add("stale");
@@ -815,19 +833,31 @@ function renderStats(ov, q, c, a) {
   const pending = q.items.filter(i => i.pending_rerun).length;
   const open = c.models.filter(m => m.open).length;
   const errs = (a.counts || {}).ERROR || 0;
+  // degraded = open breaker or errors in the last ~15min of the log tail
+  const recentErrs = (Array.isArray(a.error_buckets) ? a.error_buckets : [])
+    .slice(-15).reduce((n, b) => n + (b.count || 0), 0);
+  const degraded = open > 0 || recentErrs > 0;
+  const stateEl = $("#ov-state");
+  if (stateEl) {
+    stateEl.classList.toggle("is-degraded", degraded);
+    const stTxt = $("#ov-state-text");
+    if (stTxt) stTxt.textContent = t(degraded ? "ov.status.degraded" : "ov.status.ok");
+  }
+  const subEl = $("#ov-sub");
+  if (subEl) subEl.textContent = t("ov.sub", {
+    uptime: fmtDur(ov.uptime_seconds), pid: ov.pid, log: fmtBytes(ov.log_size) });
   el.className = "stats";
   el.innerHTML = [
-    [t("stat.uptime"), fmtDur(ov.uptime_seconds), t("stat.pid", { pid: ov.pid }),
-      t("tip.uptime")],
     [t("stat.in_review"), active, t("stat.reruns", { n: pending }),
       t("tip.in_review")],
+    [t("stat.queue"), q.items.length, "", t("tip.queue")],
     [t("stat.breakers_open"), open, t("stat.models", { n: c.models.length }),
       t("tip.breakers")],
     [t("stat.errors"), errs, fmtBytes(ov.log_size),
       t("tip.errors")],
-  ].map(([l, v, s, tip]) => `<div class="stat" title="${esc(tip)}"><span class="s-label">${l}</span>
+  ].map(([l, v, s, tip]) => `<div class="stat"${tip ? ` title="${esc(tip)}"` : ""}><span class="s-label">${l}</span>
       <span class="s-num ${l === t("stat.errors") && errs ? "bad" : ""}">${v}</span>
-      <span class="s-sub">${s}</span></div>`).join("");
+      ${s ? `<span class="s-sub">${s}</span>` : ""}</div>`).join("");
 }
 
 function renderQueue(q) {
@@ -891,15 +921,14 @@ function renderEvents(a) {
        <div class="bars" style="height:36px;margin-bottom:12px">${buckets.map((b, i) =>
          `<div class="bar-col" title="${esc(fmtClock(b.ts))}: ${fmtNum(b.count)}"><div class="bar ${i === buckets.length - 1 ? "latest" : ""}" style="height:${Math.max(4, ((b.count || 0) / maxErr) * 100)}%;background:var(--err)"></div></div>`).join("")}</div>`
     : "";
-  const rows = (a.events || []).filter(e => e.level !== "DEBUG").slice(0, 10);
+  const rows = (a.events || []).filter(e => e.level !== "DEBUG").slice(0, 12);
   el.innerHTML = errChart + (!rows.length ? empty(t("empty.events"),
     `<a class="e-action" href="#/logs">${esc(t("empty.open_stream"))}</a>`)
-    : `<table class="tbl"><thead><tr><th>${t("th.when")}</th><th>${t("th.level")}</th><th>${t("th.event")}</th></tr></thead><tbody>${
-      rows.map(e => `<tr>
-        <td class="nowrap faint mono" style="font-size:11px">${esc(fmtClock(e.ts) || e.time.slice(11))}</td>
-        <td><span class="lvl lvl-${e.level}"${lvlTitle(e.level) ? ` title="${esc(lvlTitle(e.level))}"` : ""}>${e.level}</span></td>
-        <td class="dim" style="max-width:520px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(e.message)}">${esc(e.message)}</td>
-      </tr>`).join("")}</tbody></table>`);
+    : `<div class="tl">${rows.map(e => `<div class="tl-row">
+        <span class="tl-time">${esc(fmtClock(e.ts) || e.time.slice(11))}</span>
+        <span class="tl-lvl lvl-${e.level}"${lvlTitle(e.level) ? ` title="${esc(lvlTitle(e.level))}"` : ""}>${e.level}</span>
+        <span class="tl-msg${e.level === "ERROR" || e.level === "CRITICAL" ? " err" : ""}" title="${esc(e.message)}">${esc(e.message)}</span>
+      </div>`).join("")}</div>`);
 }
 
 /* ---------- Reviews ---------- */
@@ -2229,7 +2258,7 @@ const _stf = { q: "", sev: "all", rows: null };  // rows: null = loading/failed
 
 function statsFindingsPanel() {
   const sevBtn = (s) =>
-    `<button class="btn btn-sm ${s === _stf.sev ? "btn-primary" : "btn-ghost"}" data-sev="${s}">${s === "all" ? esc(t("stats.sev_all")) : "P" + s[1].toUpperCase()}</button>`;
+    `<button class="btn btn-sm stf-sev${s === _stf.sev ? " on" : ""}" data-sev="${s}">${s === "all" ? esc(t("stats.sev_all")) : "P" + s[1].toUpperCase()}</button>`;
   return panel(t("stats.all_findings"), t("stats.all_findings.note"),
     `<div class="toolbar" style="margin-bottom:10px">
       <input id="stf-q" type="search" placeholder="${esc(t("stats.fnd_filter_ph"))}" value="${esc(_stf.q)}" aria-label="${esc(t("stats.fnd_filter_aria"))}">
@@ -2320,8 +2349,7 @@ function bindStatsFindings() {
   document.querySelectorAll("#stf-sev [data-sev]").forEach(b => b.onclick = () => {
     _stf.sev = b.dataset.sev;
     document.querySelectorAll("#stf-sev [data-sev]").forEach(x => {
-      x.classList.toggle("btn-primary", x === b);
-      x.classList.toggle("btn-ghost", x !== b);
+      x.classList.toggle("on", x === b);
     });
     renderStatsFindings();
   });
@@ -2565,7 +2593,7 @@ function llmPanelHtml(llm) {
     ? t("llm.key_set", { hint: llm.api_key_hint || "…" })
     : t("llm.key_unset");
   const srcNote = envLocked ? ` <span class="faint">· ${esc(t("llm.src_env"))}</span>` : "";
-  return `<div class="panel" id="llm-panel" data-orig-base="${esc(llm.api_base || "")}">
+  return `<div class="panel panel-solid" id="llm-panel" data-orig-base="${esc(llm.api_base || "")}">
     <div class="panel-head"><span class="panel-title">${esc(t("llm.title"))}</span>
     <span class="panel-note">${esc(t("llm.note"))}</span></div>
     <div class="panel-body">
@@ -2578,7 +2606,7 @@ function llmPanelHtml(llm) {
           placeholder="${esc(keyHint)}" ${envLocked ? "disabled" : ""}></dd>
       </dl>
       <div class="set-editbox" id="llm-actions">
-        <button class="btn btn-sm llm-save">${t("set.save")}</button>
+        <button class="btn btn-primary btn-sm llm-save">${t("set.save")}</button>
         <button class="btn btn-ghost btn-sm llm-clear"
           ${llm.api_key_set && !envLocked ? "" : "disabled"}>${t("llm.clear_key")}</button>
         <span class="faint set-msg" id="llm-msg"></span>${srcNote}
