@@ -1450,13 +1450,14 @@ def test_wiki_repo_list(client):
     assert body["repos"][0]["local"] is True
 
 
-def test_wiki_local_payload(client):
+def test_wiki_local_payload(client, tmp_path, monkeypatch):
+    monkeypatch.setenv("AI_REVIEW_REPO_MEMORY", str(tmp_path / "mem"))
     r = client.get("/api/dashboard/wiki?repo=local")
     assert r.status_code == 200
     body = r.json()
-    for k in ("root", "root_name", "file_count", "top_dirs", "top_langs",
-              "gitnexus_indexed", "codegraph_indexed"):
-        assert k in body
+    assert body["available"] is True
+    assert body["generated"] is False
+    assert "file_count" in body["stats"]
 
 
 def test_wiki_remote_requires_gitnexus(client):
@@ -1467,10 +1468,37 @@ def test_wiki_remote_requires_gitnexus(client):
     assert body["reason"] == "gitnexus_required"
 
 
-def test_wiki_generate(client):
+def test_wiki_parse_markdown():
+    md = ("# My Repo\nintro paragraph that is definitely long enough to keep.\n\n"
+          "## Architecture\nSome **bold** text and `code`.\n\n"
+          "| A | B |\n|---|---|\n| 1 | 2 |\n\n"
+          "## Security\n- item one\n- item two\n")
+    pages = dashboard._parse_wiki_markdown(md, "repo")
+    assert [p["title"] for p in pages] == ["Overview", "Architecture", "Security"]
+    assert "bold" in pages[1]["content"]
+    assert pages[2]["content"].count("- item") == 2
+
+
+def test_wiki_generate_persists(client, tmp_path, monkeypatch):
+    monkeypatch.setenv("AI_REVIEW_REPO_MEMORY", str(tmp_path / "mem"))
+
+    async def _no_llm(ctx, repo_name):
+        return []
+
+    monkeypatch.setattr(dashboard, "_wiki_llm_pages", _no_llm)
     r = client.post("/api/dashboard/wiki/generate", json={"repo": "local"})
     assert r.status_code == 200
-    assert r.json()["ok"] is True
-    r2 = client.post("/api/dashboard/wiki/generate", json={"repo": "owner/x"})
-    assert r2.json()["ok"] is False
-    assert r2.json()["error"] == "gitnexus_required"
+    body = r.json()
+    assert body["ok"] is True and body["generated"] is True
+    assert body["pages"] and body["generator"] == "structural"
+    # Saved doc is served on subsequent reads.
+    r2 = client.get("/api/dashboard/wiki?repo=local")
+    assert r2.json()["generated"] is True
+    assert r2.json()["updated_at"] == body["updated_at"]
+    # Repo list reflects the saved wiki.
+    repos = client.get("/api/dashboard/wiki").json()["repos"]
+    assert repos[0]["has_wiki"] is True
+    assert repos[0]["wiki_pages"] == len(body["pages"])
+    r3 = client.post("/api/dashboard/wiki/generate", json={"repo": "owner/x"})
+    assert r3.json()["ok"] is False
+    assert r3.json()["error"] == "gitnexus_required"
