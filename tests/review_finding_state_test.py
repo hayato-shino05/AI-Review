@@ -1,8 +1,8 @@
 """Unit tests for review finding state reconciliation and addressed detection.
 
-Covers ``reconcile_review_findings`` (ACTIVE/RESOLVED/ADDRESSSED lifecycle,
+Covers ``reconcile_review_findings`` (ACTIVE/RESOLVED/ADDRESSED lifecycle,
 changed_lines intersection, fail-open behaviour), ``parse_review_state``
-backward compatibility with pre-ADDRESSSED markers, and
+backward compatibility with pre-ADDRESSED markers, and
 ``parse_patch_new_line_ranges`` hunk parsing.
 
 Run:  PYTHONPATH=<repo-root> python -m pytest tests/review_finding_state_test.py -v
@@ -94,7 +94,7 @@ def test_touched_lines_mark_finding_addressed():
         changed_lines={"src/a.py": [(10, 20)]},
     )
     stored = result.state["findings"][0]
-    assert stored["state"] == "ADDRESSSED"
+    assert stored["state"] == "ADDRESSED"
     assert stored["addressed_at"]
     assert result.addressed_ids == (finding["finding_id"],)
     assert result.resolved_ids == ()
@@ -117,13 +117,13 @@ def test_untouched_lines_resolve_normally():
 def test_file_level_touch_without_ranges_is_addressed():
     previous = _previous_state([_issue(start=10, end=12)])
     result = _reconcile_absent(previous, changed_lines={"src/a.py": []})
-    assert result.state["findings"][0]["state"] == "ADDRESSSED"
+    assert result.state["findings"][0]["state"] == "ADDRESSED"
 
 
 def test_partial_overlap_counts_as_addressed():
     previous = _previous_state([_issue(start=10, end=12)])
     result = _reconcile_absent(previous, changed_lines={"src/a.py": [(12, 30)]})
-    assert result.state["findings"][0]["state"] == "ADDRESSSED"
+    assert result.state["findings"][0]["state"] == "ADDRESSED"
 
 
 def test_no_line_info_falls_back_to_file_level():
@@ -131,7 +131,7 @@ def test_no_line_info_falls_back_to_file_level():
     previous = _previous_state([_issue(start=None, end=None)])
     result = _reconcile_absent(
         previous, changed_lines={"src/a.py": [(999, 1000)]})
-    assert result.state["findings"][0]["state"] == "ADDRESSSED"
+    assert result.state["findings"][0]["state"] == "ADDRESSED"
 
 
 def test_no_changed_lines_data_resolves_as_before():
@@ -169,7 +169,7 @@ def test_malformed_range_entries_never_raise():
         previous,
         changed_lines={"src/a.py": ["junk", ("x", 1), None, (10, "y"), [10, 12]]})
     # [10, 12] intersects -> addressed; malformed siblings are skipped.
-    assert result.state["findings"][0]["state"] == "ADDRESSSED"
+    assert result.state["findings"][0]["state"] == "ADDRESSED"
 
 
 def test_addressed_survives_roundtrip_through_marker():
@@ -178,11 +178,11 @@ def test_addressed_survives_roundtrip_through_marker():
     marker = serialize_review_state(result.state)
     parsed = parse_review_state(f"body\n{marker}")
     assert parsed.valid
-    assert parsed.state["findings"][0]["state"] == "ADDRESSSED"
+    assert parsed.state["findings"][0]["state"] == "ADDRESSED"
 
 
 def test_old_marker_without_addressed_still_parses():
-    # A marker written before ADDRESSSED existed carries only ACTIVE/RESOLVED.
+    # A marker written before ADDRESSED existed carries only ACTIVE/RESOLVED.
     previous = _previous_state([_issue()])
     state = json.loads(json.dumps(previous))
     for finding in state["findings"]:
@@ -196,7 +196,7 @@ def test_addressed_finding_not_reopened_silently():
     # An addressed finding that reappears in the next review becomes ACTIVE again.
     previous = _previous_state([_issue()])
     absent = _reconcile_absent(previous, changed_lines={"src/a.py": [(10, 12)]})
-    assert absent.state["findings"][0]["state"] == "ADDRESSSED"
+    assert absent.state["findings"][0]["state"] == "ADDRESSED"
     back = reconcile_review_findings(
         absent.state, [_issue()], allow_resolution=True, head_sha="c" * 40,
         run_id="run-2", timestamp="2024-06-03T00:00:00Z")
@@ -205,7 +205,7 @@ def test_addressed_finding_not_reopened_silently():
 
 def test_resolved_section_marks_likely_addressed():
     finding = {
-        "finding_id": "f1", "state": "ADDRESSSED", "path": "src/a.py",
+        "finding_id": "f1", "state": "ADDRESSED", "path": "src/a.py",
         "body": "**Bug**\n\nbad", "line_start": 10, "line_end": 12,
         "addressed_at": TS,
     }

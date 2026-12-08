@@ -22,11 +22,11 @@ _STATE_MARKER_RE = re.compile(
 )
 _STATE_MARKER_NAMESPACE = "<!-- pr-agent-review-state"
 _WHITESPACE_RE = re.compile(r"\s+")
-_VALID_STATES = {"ACTIVE", "RESOLVED", "ADDRESSSED"}
-# ADDRESSSED: a previous ACTIVE finding the latest review stopped reporting
+_VALID_STATES = {"ACTIVE", "RESOLVED", "ADDRESSED"}
+# ADDRESSED: a previous ACTIVE finding the latest review stopped reporting
 # while commits after its last-seen head touched its file+lines — likely
 # fixed, surfaced separately from RESOLVED and eligible for thread resolution.
-_STATE_ADDRESSED = "ADDRESSSED"
+_STATE_ADDRESSED = "ADDRESSED"
 _FINDING_HEADER_RE = re.compile(r"\*\*(?P<header>[^*\n]+)\*\*\n\n(?P<content>.*)", re.DOTALL)
 
 
@@ -323,7 +323,7 @@ def reconcile_review_findings(
     ``(start, end)`` inclusive head-side line ranges changed by commits after
     the previous review head (see ``GitProvider.get_changed_lines_since``).
     When supplied, an ACTIVE finding absent from this review whose file+lines
-    intersect those ranges is marked ADDRESSSED instead of RESOLVED; when
+    intersect those ranges is marked ADDRESSED instead of RESOLVED; when
     omitted or detection data is unusable every absent finding resolves as
     before (fail-open).
     """

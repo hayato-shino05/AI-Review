@@ -2156,7 +2156,7 @@ class PRReviewer:
     def _review_changed_lines(self, previous_state) -> dict | None:
         """Head-side line ranges changed since the previous complete review.
 
-        Backs ADDRESSSED detection for findings the new review stopped
+        Backs ADDRESSED detection for findings the new review stopped
         reporting. Providers without ``get_changed_lines_since`` and any
         lookup failure return None, which resolves absent findings exactly
         as before — detection is advisory and never blocks the review.

@@ -168,7 +168,7 @@ async def queue_state():
 
 
 @router.get("/api/dashboard/events")
-async def dashboard_events():
+async def dashboard_events(request: Request):
     """Lightweight SSE: emits ``queue`` whenever the dispatch-queue payload
     changes (lock added/removed, active or pending-rerun flip), so the SPA can
     re-fetch instead of waiting out its poll interval. Fail-open: clients that
@@ -177,6 +177,8 @@ async def dashboard_events():
     async def gen():
         last = None
         while True:
+            if await request.is_disconnected():
+                break
             items = _queue_items()
             sig = json.dumps(items, sort_keys=True)
             if sig != last:
@@ -602,7 +604,8 @@ _SETTINGS_GROUPS = [
 def _safe_setting_value(v):
     """Return a JSON-safe scalar/list, redacting anything that looks secret."""
     if isinstance(v, str):
-        if len(v) > 300 or "PRIVATE KEY" in v or "BEGIN " in v:
+        if (len(v) > 300 or "PRIVATE KEY" in v or "BEGIN " in v
+                or "SECRET" in v or "PASSWORD" in v or "API_KEY" in v):
             return "<redacted>"
         return v
     if isinstance(v, (int, float, bool)) or v is None:
@@ -610,7 +613,10 @@ def _safe_setting_value(v):
     if isinstance(v, (list, tuple)):
         return [_safe_setting_value(x) for x in v[:50]]
     if isinstance(v, dict):
-        return {str(k): _safe_setting_value(x) for k, x in list(v.items())[:50]}
+        from pr_agent.config_utils import is_secret_field_name
+        return {str(k): ("<redacted>" if is_secret_field_name(k)
+                         else _safe_setting_value(x))
+                for k, x in list(v.items())[:50]}
     return str(v)[:300]
 
 
