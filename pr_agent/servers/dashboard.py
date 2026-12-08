@@ -8,6 +8,7 @@ public webhook surface.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
@@ -20,7 +21,7 @@ from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from pr_agent.algo import pr_pause_state, review_run_store
 
@@ -140,8 +141,7 @@ async def overview():
     return resp
 
 
-@router.get("/api/dashboard/queue")
-async def queue_state():
+def _queue_items() -> list[dict]:
     from pr_agent.servers import github_app
 
     items = []
@@ -159,7 +159,35 @@ async def queue_state():
             "pending_rerun": entry.get("latest") is not None,
         })
     items.sort(key=lambda i: (not i["active"], i["repo"]))
-    return JSONResponse({"items": items, "time": time.time()})
+    return items
+
+
+@router.get("/api/dashboard/queue")
+async def queue_state():
+    return JSONResponse({"items": _queue_items(), "time": time.time()})
+
+
+@router.get("/api/dashboard/events")
+async def dashboard_events():
+    """Lightweight SSE: emits ``queue`` whenever the dispatch-queue payload
+    changes (lock added/removed, active or pending-rerun flip), so the SPA can
+    re-fetch instead of waiting out its poll interval. Fail-open: clients that
+    never connect simply keep polling."""
+
+    async def gen():
+        last = None
+        while True:
+            items = _queue_items()
+            sig = json.dumps(items, sort_keys=True)
+            if sig != last:
+                last = sig
+                yield ("event: queue\n"
+                       f"data: {json.dumps({'items': len(items)})}\n\n")
+            await asyncio.sleep(1.0)
+
+    return StreamingResponse(gen(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache",
+                                      "X-Accel-Buffering": "no"})
 
 
 @router.get("/api/dashboard/circuits")

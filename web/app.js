@@ -23,6 +23,7 @@ const I18N = {
     "page.settings": "Settings", "page.settings.note": "effective runtime config — edits apply to new requests",
 
     "ov.queue": "Dispatch queue", "ov.queue.note": "coalesced per-PR reviews",
+    "ov.stale": "refresh failing — last updated {ago} ago",
     "ov.breakers": "Model breakers", "ov.breakers.note": "open circuits retry automatically",
     "ov.chain": "Fallback chain", "ov.chain.note": "primary first, then in order",
     "ov.events": "Recent events", "ov.events.note": "from the service log",
@@ -39,7 +40,7 @@ const I18N = {
     "empty.events": "Quiet — no events in the log tail.",
     "err.api": "Dashboard API unreachable", "err.retry": "— retrying on next poll",
 
-    "rv.filter_ph": "Filter by repo, PR, or text…",
+    "rv.filter_ph": "Filter — repo:, pr:, level: or text…",
     "btn.reload": "Reload",
     "rv.counts": "{shown} shown · {errs} errors · {warns} warnings",
     "empty.rv_filter": "No events match that filter.",
@@ -300,6 +301,7 @@ const I18N = {
     "page.settings": "Cài đặt", "page.settings.note": "cấu hình hiệu lực — chỉnh sửa áp dụng cho request mới",
 
     "ov.queue": "Hàng đợi dispatch", "ov.queue.note": "review được gộp theo PR",
+    "ov.stale": "lỗi làm mới — cập nhật lần cuối {ago} trước",
     "ov.breakers": "Bộ ngắt mạch model", "ov.breakers.note": "mạch hở tự thử lại",
     "ov.chain": "Chuỗi fallback", "ov.chain.note": "model chính trước, rồi theo thứ tự",
     "ov.events": "Sự kiện gần đây", "ov.events.note": "từ log dịch vụ",
@@ -316,7 +318,7 @@ const I18N = {
     "empty.events": "Yên tĩnh — không có sự kiện trong log.",
     "err.api": "Không kết nối được Dashboard API", "err.retry": "— sẽ thử lại ở lần poll sau",
 
-    "rv.filter_ph": "Lọc theo repo, PR hoặc từ khóa…",
+    "rv.filter_ph": "Lọc — repo:, pr:, level: hoặc văn bản…",
     "btn.reload": "Tải lại",
     "rv.counts": "{shown} hiển thị · {errs} lỗi · {warns} cảnh báo",
     "empty.rv_filter": "Không có sự kiện khớp bộ lọc.",
@@ -723,6 +725,24 @@ function tickElapsed() {
   document.querySelectorAll("[data-since]").forEach(el => {
     el.textContent = fmtDur(Date.now() / 1000 - Number(el.dataset.since));
   });
+  // Live "last updated Xs ago" tooltip on panels whose refresh is failing.
+  document.querySelectorAll(".panel.stale[data-ok-ts]").forEach(p => {
+    const ts = Number(p.dataset.okTs);
+    p.title = t("ov.stale", { ago: ts ? fmtDur((Date.now() - ts) / 1000) : "—" });
+  });
+}
+
+/* Panels fed by loadOverviewData — dimmed + timestamped while refresh fails. */
+let _ovLastOk = 0;
+function ovPanels() {
+  const out = [];
+  for (const id of ["ov-queue", "ov-breakers", "ov-chain", "ov-events"]) {
+    const p = document.getElementById(id)?.closest(".panel");
+    if (p) out.push(p);
+  }
+  const st = $("#ov-stats")?.closest(".panel");
+  if (st) out.push(st);
+  return out;
 }
 
 async function loadOverviewData() {
@@ -730,6 +750,12 @@ async function loadOverviewData() {
     const [ov, q, c, m, a] = await Promise.all([
       api("/overview"), api("/queue"), api("/circuits"), api("/models"), api("/activity")]);
     setConn("ok");
+    _ovLastOk = Date.now();
+    ovPanels().forEach(p => {
+      p.classList.remove("stale");
+      p.dataset.okTs = String(_ovLastOk);
+      p.removeAttribute("title");
+    });
     renderStats(ov, q, c, a);
     renderQueue(q);
     renderBreakers(c);
@@ -737,6 +763,11 @@ async function loadOverviewData() {
     renderEvents(a);
   } catch (e) {
     setConn("err");
+    ovPanels().forEach(p => {
+      if (p.dataset.okTs == null) p.dataset.okTs = "0";
+      p.classList.add("stale");
+    });
+    tickElapsed();
     ["ov-queue", "ov-breakers", "ov-chain", "ov-events"].forEach(id => {
       const el = document.getElementById(id);
       if (el && !el.dataset.loaded) el.innerHTML = errBox(t("err.api"));
@@ -981,6 +1012,19 @@ function rvFilterOpts() {
     repo: ($("#rv-repo") || {}).value || "",
   };
 }
+/* `q` supports repo:/pr:/level: qualifiers; remaining tokens stay a text needle. */
+function rvParseQuery(q) {
+  const quals = { needle: "", repo: "", pr: "", level: "" };
+  const rest = [];
+  for (const tok of String(q || "").split(/\s+/)) {
+    if (!tok) continue;
+    const m = tok.match(/^(repo|pr|level):(.+)$/i);
+    if (m) quals[m[1].toLowerCase()] = m[2];
+    else rest.push(tok);
+  }
+  quals.needle = rest.join(" ").toLowerCase();
+  return quals;
+}
 function rvHash(q, outcome, repo) {
   const p = new URLSearchParams();
   if (q) p.set("q", q);
@@ -993,6 +1037,7 @@ function rvSyncHash() {
   const q = ($("#rv-filter") || {}).value || "";
   const { outcome, repo } = rvFilterOpts();
   history.replaceState(null, "", rvHash(q, outcome, repo));
+  try { localStorage.setItem("rv_filter_q", q); } catch (err) { /* private mode */ }
 }
 /* Status used for outcome filtering — same resolution as renderInbox rows. */
 function inboxGroupStatus(g) {
@@ -1035,18 +1080,22 @@ function buildInbox(q) {
     const ts = runTs(r);
     if (ts > g.lastTs) g.lastTs = ts;
   }
-  const needle = (q || "").toLowerCase();
+  const quals = rvParseQuery(q);
   const { outcome, repo } = rvFilterOpts();
   const all = [...groups.values()];
   _rvRepoOptions = [...new Set(all.map(g => g.repo).filter(Boolean))].sort();
   all.sort((a, b) => b.lastTs - a.lastTs);
   _rvInboxAll = all;   // unfiltered — retrigger-all must not miss hidden rows
+  const lvl = quals.level.toUpperCase();
   const rows = all.filter(g => {
     if (repo && !sameRepo(g.repo, repo)) return false;
+    if (quals.repo && !sameRepo(g.repo, quals.repo)) return false;
+    if (quals.pr && prNum(g.pr) !== prNum(quals.pr)) return false;
+    if (lvl && !g.events.some(e => String(e.level || "").toUpperCase() === lvl)) return false;
     if (outcome === "success" && inboxGroupStatus(g) !== "done") return false;
     if (outcome === "failure" && inboxGroupStatus(g) !== "failed") return false;
-    return !needle || (g.repo + " " + g.pr + " " +
-      g.events.map(e => e.message).join(" ")).toLowerCase().includes(needle);
+    return !quals.needle || (g.repo + " " + g.pr + " " +
+      g.events.map(e => e.message).join(" ")).toLowerCase().includes(quals.needle);
   });
   return rows;
 }
@@ -1118,7 +1167,12 @@ function rvOpenFocused() {
 }
 
 async function renderReviews(params) {
-  const q = params.get("q") || "";
+  // Bare #/reviews restores the last-used filter; an explicit ?q= always wins.
+  let q = params.get("q");
+  if (q == null) {
+    q = "";
+    try { q = localStorage.getItem("rv_filter_q") || ""; } catch (e) { /* private mode */ }
+  }
   const outcome = params.get("outcome") || "all";
   const repo = params.get("repo") || "";
   view.innerHTML = head(t("page.reviews"), t("page.reviews.note")) +
@@ -1209,11 +1263,17 @@ function rvEventRow(e) {
 }
 
 function applyRvFilter() {
-  const q = ($("#rv-filter")?.value || "").toLowerCase();
+  const rawQ = ($("#rv-filter")?.value || "");
+  const quals = rvParseQuery(rawQ);
+  const q = quals.needle;
   const repo = rvFilterOpts().repo;
+  const lvl = quals.level.toUpperCase();
   const rows = _rvEvents.filter(e =>
     (!q || (e.repo + " " + e.pr + " " + e.message).toLowerCase().includes(q)) &&
-    (!repo || sameRepo(e.repo, repo)));
+    (!repo || sameRepo(e.repo, repo)) &&
+    (!quals.repo || sameRepo(e.repo, quals.repo)) &&
+    (!quals.pr || prNum(e.pr) === prNum(quals.pr)) &&
+    (!lvl || String(e.level || "").toUpperCase() === lvl));
   const el = $("#rv-table"); if (!el) return;
   el.dataset.loaded = "1";
   const note = $("#rv-raw-note");
@@ -1222,7 +1282,7 @@ function applyRvFilter() {
   const warns = _rvEvents.filter(e => e.level === "WARNING").length;
   const meta = $("#rv-counts");
   if (meta) meta.textContent = t("rv.counts", { shown: rows.length, errs, warns });
-  if (!rows.length) { el.innerHTML = empty(q || repo ? t("empty.rv_filter") : t("empty.rv_none")); return; }
+  if (!rows.length) { el.innerHTML = empty(rawQ || repo ? t("empty.rv_filter") : t("empty.rv_none")); return; }
   el.innerHTML = `<table class="tbl"><thead><tr>
       <th>${t("th.when")}</th><th>${t("th.level")}</th><th>${t("th.repo")}</th><th>${t("th.pr")}</th><th>${t("th.command")}</th><th>${t("th.event")}</th><th></th>
     </tr></thead><tbody>${rows.slice(0, 80).map(rvEventRow).join("")}</tbody></table>`;
@@ -2815,6 +2875,26 @@ document.addEventListener("keydown", (e) => {
   }
   if (e.key === "r" || e.key === "R") route();
 });
+/* ---------- dashboard events (queue-change SSE) ----------
+   /api/dashboard/events emits "queue" whenever the dispatch queue mutates;
+   poke the active view's loader instead of waiting out the poll interval.
+   Auxiliary stream: errors stay silent (polls remain the fallback). */
+let _dashSSE = null, _dashPokeTimer = null;
+function startDashEvents() {
+  if (_dashSSE) return;
+  try {
+    _dashSSE = new EventSource(API + "/events");
+    _dashSSE.addEventListener("queue", () => {
+      clearTimeout(_dashPokeTimer);
+      _dashPokeTimer = setTimeout(() => {
+        if (document.getElementById("ov-queue")) loadOverviewData();
+        else if (document.getElementById("rv-inbox")) loadReviews();
+      }, 400);
+    });
+  } catch (e) { _dashSSE = null; }
+}
+
 tickClock(); clockTimer = setInterval(tickClock, 1000);
+startDashEvents();
 route();
 setInterval(() => { if (!sseAlive && !pollTimer) setConn("err"); }, 30000);
