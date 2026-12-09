@@ -608,7 +608,7 @@ def _judge_tolerant(ground_truth: str, review_output: str) -> dict:
         dict.fromkeys(
             [
                 jm.PRIMARY_MODEL,
-                "openrouter/nvidia/nemotron-3.5-super-vl:free",
+                jm.SECONDARY_MODEL,
                 jm.FALLBACK_MODEL,
             ]
         )
@@ -641,6 +641,7 @@ def _judge_tolerant(ground_truth: str, review_output: str) -> dict:
             # this fallback duplicates judge.py's transport, not its logic).
             jm.apply_evidence_cap(result, ground_truth)
             result["_judge_transport"] = "tolerant-fallback"
+            result["_judge_model"] = candidate
             # Same usage policy as judge.judge(): real `usage` when the gateway
             # returns it, otherwise a flagged chars/4 estimate (never null).
             usage = data.get("usage")
@@ -743,8 +744,12 @@ def _judge_with_retry(ground_truth: str, review_output: str) -> dict:
 # --- Judge verdict cache ---------------------------------------------------
 # Keyed by SHA256 of (ground_truth, review_output, judge models, judge prompt)
 # so identical case+output pairs across re-runs reuse the verdict and skip the
-# LLM call entirely. Stores successful verdicts only; capped at
-# JUDGE_CACHE_MAX_ENTRIES with oldest-first eviction (LRU touch on hit).
+# LLM call entirely. The model list covers EVERY candidate judge()/
+# _judge_tolerant may select (primary -> secondary -> fallback), since the
+# winner is only known after the call — the full chain is the deterministic
+# proxy for "the effective judge model actually used". Stores successful
+# verdicts only; capped at JUDGE_CACHE_MAX_ENTRIES with oldest-first eviction
+# (LRU touch on hit).
 JUDGE_CACHE_PATH = BASE_DIR / ".judge_cache.json"
 JUDGE_CACHE_MAX_ENTRIES = 500
 # Guards the load-modify-store cycle in _judge_with_cache: parallel --workers
@@ -759,6 +764,7 @@ def _judge_cache_key(ground_truth: str, review_output: str) -> str:
         str(ground_truth or ""),
         str(review_output or ""),
         judge_module.PRIMARY_MODEL,
+        getattr(judge_module, "SECONDARY_MODEL", ""),
         judge_module.FALLBACK_MODEL,
         getattr(judge_module, "_JUDGE_PROMPT", ""),
     ):
@@ -1045,6 +1051,15 @@ def _run_case(case: dict, work_dir: Path, model: str | None = None) -> dict:
             "case_duration_seconds": round(time.perf_counter() - case_start, 3),
             "token_usage": usage,
             "judge_usage": scores.get("_usage") if isinstance(scores, dict) else None,
+            # True when judge usage is the flagged chars/4 estimate rather
+            # than provider-reported tokens (judge._estimate_usage sets
+            # usage["estimated"]). False for real usage, judge-skipped clean
+            # cases, cache hits (no _usage) and judge failures.
+            "judge_usage_estimated": bool(
+                isinstance(scores, dict)
+                and isinstance(scores.get("_usage"), dict)
+                and scores["_usage"].get("estimated")
+            ),
             "judge_skipped": (
                 scores.get("judge") == "skipped_clean"
                 if isinstance(scores, dict)
@@ -1077,6 +1092,7 @@ def _run_case(case: dict, work_dir: Path, model: str | None = None) -> dict:
             "case_duration_seconds": round(time.perf_counter() - case_start, 3),
             "token_usage": {},
             "judge_usage": None,
+            "judge_usage_estimated": False,
             "judge_skipped": False,
             "judge_cached": False,
             "model": model,
@@ -1117,6 +1133,40 @@ def _aggregate_p1_fp(results: list[dict]) -> tuple[int, int, int]:
     return total_p1, caught_p1, fp_cases
 
 
+def _severity_recall(results: list[dict]) -> dict:
+    """Per-severity recall: {sev: {"total", "caught", "rate"}}.
+
+    Informational only (not a gate metric). Clean-control cases
+    (severity ""/"none"/missing) are excluded from recall buckets — a clean
+    case has no seeded bug to "catch" — and counted separately under
+    ``"clean"`` as {"total", "passed"}.
+    """
+    buckets: dict[str, dict] = {}
+    clean = {"total": 0, "passed": 0}
+    for r in results:
+        if not isinstance(r, dict):
+            continue
+        sev = str(r.get("severity") or "").strip().upper()
+        passed = r.get("verdict") == "PASS"
+        if sev in ("", "NONE"):
+            clean["total"] += 1
+            clean["passed"] += int(passed)
+            continue
+        b = buckets.setdefault(sev, {"total": 0, "caught": 0})
+        b["total"] += 1
+        b["caught"] += int(passed)
+    out = {}
+    for sev in sorted(buckets):
+        b = buckets[sev]
+        out[sev] = {
+            "total": b["total"],
+            "caught": b["caught"],
+            "rate": round(b["caught"] / b["total"], 4) if b["total"] else None,
+        }
+    out["clean"] = clean
+    return out
+
+
 def run_all(
     dry_run: bool = False,
     no_llm: bool = False,
@@ -1154,6 +1204,7 @@ def run_all(
             ),
             # Giữ schema summary đồng nhất với chế độ real-pipeline.
             "recall_rate": None,
+            "severity_recall": {},
             "average_judge_score": None,
             "violations": [],
             "flaky_cases": [],
@@ -1234,6 +1285,7 @@ def run_all(
         "total_cases": len(cases),
         "total_duration_seconds": total_duration,
         "recall_rate": round(recall_rate, 4),
+        "severity_recall": _severity_recall(results),
         "caught_p1": caught_p1,
         "total_p1": total_p1,
         "false_positives": fp_rate,

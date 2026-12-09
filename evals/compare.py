@@ -8,6 +8,7 @@ Usage:
     python evals/compare.py NAME=RUN.json NAME2=RUN2.json
     python evals/compare.py RUN.json --json
     python evals/compare.py RUN.json --out comparison.md
+    python evals/compare.py A.json B.json --per-case
 
 Each input may be prefixed ``NAME=`` to override the row label; otherwise the
 label is the run's configured/observed model, falling back to the file stem.
@@ -209,6 +210,65 @@ def to_markdown(rows: list[dict]) -> str:
     return "\n".join(lines)
 
 
+def _per_case_diffs(data_a: dict, data_b: dict,
+                    label_a: str = "A", label_b: str = "B") -> list[dict]:
+    """Case-by-case diff between two runner.py summaries.
+
+    Returns one row per case present in either run where the verdict or the
+    overall score changed: {case_id, verdict_a, verdict_b, overall_a,
+    overall_b, delta}. Cases identical in both runs are omitted.
+    """
+    def _index(data):
+        return {
+            r.get("case_id"): r
+            for r in (data.get("results") or [])
+            if isinstance(r, dict) and r.get("case_id")
+        }
+
+    idx_a, idx_b = _index(data_a), _index(data_b)
+    rows = []
+    for cid in sorted(set(idx_a) | set(idx_b)):
+        ra, rb = idx_a.get(cid), idx_b.get(cid)
+        va = ra.get("verdict") if ra else None
+        vb = rb.get("verdict") if rb else None
+        oa = _num(ra.get("overall")) if ra else None
+        ob = _num(rb.get("overall")) if rb else None
+        if va == vb and oa == ob:
+            continue
+        rows.append({
+            "case_id": cid,
+            "verdict_a": va,
+            "verdict_b": vb,
+            "overall_a": oa,
+            "overall_b": ob,
+            "delta": (ob - oa) if oa is not None and ob is not None else None,
+        })
+    return rows
+
+
+def per_case_markdown(diffs: list[dict], label_a: str, label_b: str) -> str:
+    """Compact markdown table for one baseline-vs-run per-case diff."""
+    lines = [f"Per-case diff ({label_a} -> {label_b}):"]
+    if not diffs:
+        lines.append("- no per-case differences")
+        return "\n".join(lines)
+    lines.append("| Case | Verdict | Overall | dOverall |")
+    lines.append("|" + "---|" * 4)
+    for d in diffs:
+        va = d.get("verdict_a") or "-"
+        vb = d.get("verdict_b") or "-"
+        verdict = f"{va}->{vb}" if va != vb else va
+        oa = d.get("overall_a")
+        ob = d.get("overall_b")
+        delta = d.get("delta")
+        lines.append(
+            f"| {d.get('case_id')} | {verdict} | "
+            f"{oa if oa is not None else '-'} -> {ob if ob is not None else '-'} | "
+            f"{'-' if delta is None else f'{delta:+.2f}'} |"
+        )
+    return "\n".join(lines)
+
+
 def _parse_input(arg: str) -> tuple[str | None, Path]:
     if "=" in arg and not Path(arg).exists():
         name, _, rest = arg.partition("=")
@@ -225,9 +285,15 @@ def main(argv: list[str] | None = None) -> int:
                         help="eval-*.json history files; optional NAME= prefix sets the row label")
     parser.add_argument("--json", action="store_true", help="emit JSON rows instead of markdown")
     parser.add_argument("--out", metavar="PATH", help="write output to file instead of stdout")
+    parser.add_argument(
+        "--per-case", action="store_true",
+        help="also diff results case-by-case: each run after the first is "
+             "compared against the first (baseline) run — verdict flips and "
+             "overall-score deltas per case_id")
     args = parser.parse_args(argv)
 
     rows = []
+    datas = []  # (label, raw summary dict) parallel to rows, for --per-case
     errors = []
     for arg in args.runs:
         label, path = _parse_input(arg)
@@ -239,7 +305,9 @@ def main(argv: list[str] | None = None) -> int:
         if not isinstance(data, dict):
             errors.append(f"{arg}: not a JSON object")
             continue
-        rows.append(summarize_run(data, label=label, fallback=path.stem))
+        row = summarize_run(data, label=label, fallback=path.stem)
+        rows.append(row)
+        datas.append((row.get("label") or "run", data))
 
     for e in errors:
         print(f"[compare] skip {e}", file=sys.stderr)
@@ -247,8 +315,34 @@ def main(argv: list[str] | None = None) -> int:
         print("[compare] no valid run files", file=sys.stderr)
         return 2
 
-    output = (json.dumps(compare_runs(rows), ensure_ascii=False, indent=2)
-              if args.json else to_markdown(compare_runs(rows)))
+    compared = compare_runs(rows)
+    if args.per_case and len(datas) > 1:
+        base_label, base_data = datas[0]
+        per_case = [
+            {
+                "baseline": base_label,
+                "run": run_label,
+                "diffs": _per_case_diffs(base_data, data,
+                                         label_a=base_label, label_b=run_label),
+            }
+            for run_label, data in datas[1:]
+        ]
+    else:
+        per_case = []
+
+    if args.json:
+        payload = compared
+        if args.per_case:
+            payload = {"runs": compared, "per_case": per_case}
+        output = json.dumps(payload, ensure_ascii=False, indent=2)
+    else:
+        output = to_markdown(compared)
+        if args.per_case:
+            sections = [
+                per_case_markdown(pc["diffs"], pc["baseline"], pc["run"])
+                for pc in per_case
+            ]
+            output = output.rstrip() + "\n\n" + "\n\n".join(sections)
     if args.out:
         Path(args.out).write_text(output + "\n", encoding="utf-8")
     else:

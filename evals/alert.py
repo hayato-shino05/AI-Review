@@ -15,6 +15,11 @@ if not os.path.exists(SECRETS_PATH):
 REPO = "hayato-shino05/AI-Review"
 DEFAULT_LABELS = ["quality-alert", "bug", "automated-eval"]
 ALERT_TITLE_PREFIX = "[AI-Review Eval]"
+# Issues search is paginated: per_page=100, up to 3 pages, stopping early on
+# the first short page (GitHub returns newest-first; 300 open labeled issues
+# is far beyond any realistic alert backlog).
+ALERT_SEARCH_PER_PAGE = 100
+ALERT_SEARCH_MAX_PAGES = 3
 
 
 def _load_app_token() -> Optional[str]:
@@ -147,18 +152,28 @@ def _find_open_alert_issue(token: str):
         "Authorization": f"Bearer {token}",
         "Accept": "application/vnd.github+json",
     }
+    issues = []
     try:
-        resp = requests.get(
-            f"https://api.github.com/repos/{REPO}/issues",
-            headers=headers,
-            params={"state": "open", "labels": "automated-eval", "per_page": 30},
-            timeout=30,
-        )
-        resp.raise_for_status()
-        issues = resp.json()
+        for page in range(1, ALERT_SEARCH_MAX_PAGES + 1):
+            resp = requests.get(
+                f"https://api.github.com/repos/{REPO}/issues",
+                headers=headers,
+                params={
+                    "state": "open",
+                    "labels": "automated-eval",
+                    "per_page": ALERT_SEARCH_PER_PAGE,
+                    "page": page,
+                },
+                timeout=30,
+            )
+            resp.raise_for_status()
+            batch = resp.json()
+            if not isinstance(batch, list):
+                return None
+            issues.extend(batch)
+            if len(batch) < ALERT_SEARCH_PER_PAGE:
+                break  # last page reached
     except Exception:  # noqa: BLE001 - search failure must not suppress the alert
-        return None
-    if not isinstance(issues, list):
         return None
     best = None
     for issue in issues:

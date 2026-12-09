@@ -64,6 +64,7 @@ def _load_router_config() -> tuple[str, str]:
 
 ROUTER_URL, ROUTER_KEY = _load_router_config()
 PRIMARY_MODEL = "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free"
+SECONDARY_MODEL = "openrouter/nvidia/nemotron-3.5-super-vl:free"
 FALLBACK_MODEL = "openrouter/baidu/ernie-5.5-flash-preview:free"
 TIMEOUT_SECONDS = 45
 
@@ -224,7 +225,7 @@ def judge(ground_truth: str, review_output: str, model: str = PRIMARY_MODEL) -> 
     last_exc: Exception | None = None
     candidates = (
         model,
-        "openrouter/nvidia/nemotron-3.5-super-vl:free",
+        SECONDARY_MODEL,
         FALLBACK_MODEL if model == PRIMARY_MODEL else PRIMARY_MODEL,
     )
     for candidate in candidates:
@@ -256,6 +257,9 @@ def judge(ground_truth: str, review_output: str, model: str = PRIMARY_MODEL) -> 
                 result["_usage"] = usage
             else:
                 result["_usage"] = _estimate_usage(prompt, content)
+            # Record which candidate actually produced the verdict so
+            # consumers (cache, history) can tell effective from requested.
+            result["_judge_model"] = candidate
             return apply_evidence_cap(result, ground_truth)
         except Exception as exc:
             last_error = str(exc)

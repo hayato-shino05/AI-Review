@@ -1,4 +1,5 @@
 {
+  "note": "All cases in this corpus (DIM-UI-01, DIM-BIZ-01, DIM-PERF-01) are duplicated in corpus/review_cases_hard.json, which is the authoritative tier:\"hard\" copy (same diff + ground_truth). This file is kept as a standalone selectable corpus for --corpus dimension runs; runner._load_cases only reads the \"cases\" key.",
   "cases": [
     {
       "id": "DIM-UI-01",
