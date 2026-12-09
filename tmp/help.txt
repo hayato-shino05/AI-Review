@@ -1,0 +1,17 @@
+Keyboard shortcuts
+⌘K / Ctrl K
+Command palette
+?
+Show / hide this help
+/
+Focus the filter box on this page
+1 – 6
+Jump to a section (1–7)
+G + letter
+Go to a section — press G then the letter (o r s e b l t)
+J / K · Enter
+Reviews inbox — j/k move, Enter opens the PR
+R
+Reload current view
+Esc
+Close the topmost overlay

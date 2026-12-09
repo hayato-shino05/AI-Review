@@ -8,19 +8,23 @@ public webhook surface.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
+import tomllib
 import uuid
 from collections import Counter
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 
 from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from pr_agent.algo import pr_pause_state, review_run_store
 
@@ -140,8 +144,7 @@ async def overview():
     return resp
 
 
-@router.get("/api/dashboard/queue")
-async def queue_state():
+def _queue_items() -> list[dict]:
     from pr_agent.servers import github_app
 
     items = []
@@ -159,7 +162,37 @@ async def queue_state():
             "pending_rerun": entry.get("latest") is not None,
         })
     items.sort(key=lambda i: (not i["active"], i["repo"]))
-    return JSONResponse({"items": items, "time": time.time()})
+    return items
+
+
+@router.get("/api/dashboard/queue")
+async def queue_state():
+    return JSONResponse({"items": _queue_items(), "time": time.time()})
+
+
+@router.get("/api/dashboard/events")
+async def dashboard_events(request: Request):
+    """Lightweight SSE: emits ``queue`` whenever the dispatch-queue payload
+    changes (lock added/removed, active or pending-rerun flip), so the SPA can
+    re-fetch instead of waiting out its poll interval. Fail-open: clients that
+    never connect simply keep polling."""
+
+    async def gen():
+        last = None
+        while True:
+            if await request.is_disconnected():
+                break
+            items = _queue_items()
+            sig = json.dumps(items, sort_keys=True)
+            if sig != last:
+                last = sig
+                yield ("event: queue\n"
+                       f"data: {json.dumps({'items': len(items)})}\n\n")
+            await asyncio.sleep(1.0)
+
+    return StreamingResponse(gen(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache",
+                                      "X-Accel-Buffering": "no"})
 
 
 @router.get("/api/dashboard/circuits")
@@ -478,7 +511,19 @@ def _eval_summary(path: Path) -> dict | None:
     if not isinstance(d, dict):
         return None
     if "run_at" in d:
-        return {
+        tokens = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+        has_tokens = False
+        for r in d.get("results") or []:
+            u = r.get("token_usage") if isinstance(r, dict) else None
+            if not isinstance(u, dict):
+                continue
+            has_tokens = True
+            for k in tokens:
+                try:
+                    tokens[k] += int(u.get(k) or 0)
+                except (TypeError, ValueError):
+                    pass
+        out = {
             "kind": "run", "file": path.name,
             "run_at": d.get("run_at"), "mode": d.get("mode"),
             "total_cases": d.get("total_cases"),
@@ -488,6 +533,9 @@ def _eval_summary(path: Path) -> dict | None:
             "false_positives": d.get("false_positives"),
             "judge_score": d.get("average_judge_score"),
         }
+        if has_tokens:
+            out["tokens"] = tokens
+        return out
     # per-case verifier detail file: {case_id: {stats, verdicts}}
     stats = {"total": 0, "kept": 0, "dropped": 0, "confirmed": 0,
              "refuted": 0, "insufficient": 0, "cases": len(d)}
@@ -574,7 +622,8 @@ _SETTINGS_GROUPS = [
 def _safe_setting_value(v):
     """Return a JSON-safe scalar/list, redacting anything that looks secret."""
     if isinstance(v, str):
-        if len(v) > 300 or "PRIVATE KEY" in v or "BEGIN " in v:
+        if (len(v) > 300 or "PRIVATE KEY" in v or "BEGIN " in v
+                or "SECRET" in v or "PASSWORD" in v or "API_KEY" in v):
             return "<redacted>"
         return v
     if isinstance(v, (int, float, bool)) or v is None:
@@ -582,7 +631,10 @@ def _safe_setting_value(v):
     if isinstance(v, (list, tuple)):
         return [_safe_setting_value(x) for x in v[:50]]
     if isinstance(v, dict):
-        return {str(k): _safe_setting_value(x) for k, x in list(v.items())[:50]}
+        from pr_agent.config_utils import is_secret_field_name
+        return {str(k): ("<redacted>" if is_secret_field_name(k)
+                         else _safe_setting_value(x))
+                for k, x in list(v.items())[:50]}
     return str(v)[:300]
 
 
@@ -647,9 +699,13 @@ _RUNS_REL_PATH = Path("repo_memory") / "review_runs.jsonl"
 _RUNS_TAIL_LINES = 500
 _RUNS_TAIL_BYTES = 512 * 1024
 _RUN_TEXT_FIELDS = ("ts", "repo", "pr", "level", "trigger", "command",
-                    "outcome", "model", "error", "head_sha", "author")
+                    "outcome", "model", "error", "head_sha", "author",
+                    "verdict")
 _RUN_COUNT_FIELDS = ("findings_count", "p0_count", "p1_count", "p2_count",
                      "p3_count")
+_RUN_TOKEN_FIELDS = ("prompt_tokens", "completion_tokens",
+                     "cache_read_tokens", "cache_creation_tokens",
+                     "total_tokens")
 _FINDING_KEYS = ("severity", "file", "line", "title", "finding_id",
                  "content", "reasoning", "confidence", "end_line",
                  "suggestion")
@@ -769,14 +825,30 @@ def _sanitize_triage(v) -> dict | None:
             "items": out_items}
 
 
+def _sanitize_outdated(v) -> dict | None:
+    """Whitelist the outdated-rate payload stored on run records."""
+    if not isinstance(v, dict):
+        return None
+    rate = _coerce_float(v.get("rate"))
+    resolved = _coerce_int(v.get("resolved"))
+    total = _coerce_int(v.get("total"))
+    if rate is None and resolved is None and total is None:
+        return None
+    return {"rate": rate, "resolved": resolved, "total": total}
+
+
 def _normalize_run(d: dict) -> dict:
     rec = {k: d.get(k) for k in _RUN_TEXT_FIELDS}
     for k in _RUN_COUNT_FIELDS:
         rec[k] = _coerce_int(d.get(k))
     rec["duration_s"] = _coerce_float(d.get("duration_s"))
     rec["score"] = _coerce_float(d.get("score"))
+    rec["cost_usd"] = _coerce_float(d.get("cost_usd"))
+    for k in _RUN_TOKEN_FIELDS:
+        rec[k] = _coerce_int(d.get(k))
     rec["findings"] = _sanitize_findings(d.get("findings"))
     rec["triage"] = _sanitize_triage(d.get("triage"))
+    rec["outdated"] = _sanitize_outdated(d.get("outdated"))
     # Keep the documented field order stable for consumers.
     return {
         "ts": rec["ts"], "repo": rec["repo"], "pr": rec["pr"],
@@ -788,7 +860,15 @@ def _normalize_run(d: dict) -> dict:
         "duration_s": rec["duration_s"], "model": rec["model"],
         "error": rec["error"], "head_sha": rec["head_sha"],
         "author": rec["author"], "score": rec["score"],
+        "verdict": rec["verdict"],
         "findings": rec["findings"], "triage": rec["triage"],
+        "outdated": rec["outdated"],
+        "prompt_tokens": rec["prompt_tokens"],
+        "completion_tokens": rec["completion_tokens"],
+        "cache_read_tokens": rec["cache_read_tokens"],
+        "cache_creation_tokens": rec["cache_creation_tokens"],
+        "total_tokens": rec["total_tokens"],
+        "cost_usd": rec["cost_usd"],
     }
 
 
@@ -854,6 +934,38 @@ _PR_REPO_RE = re.compile(r"^[\w.-]+/[\w.-]+$")
 _PR_DETAIL_FILES_MAX = 100
 _PR_DETAIL_PATCH_BUDGET = 150_000
 _PR_DETAIL_TTL_S = 60.0
+# GitHub caps compare files at 300 with no pagination — a full page means the
+# touched set may be incomplete, so the scope verdict is inconclusive.
+_PR_STALE_FILES_MAX = 300
+
+
+def _norm_repo_path(p) -> str:
+    p = str(p or "")
+    return p[2:] if p.startswith("./") else p
+
+
+def _stale_scope(repo: str, run_sha: str, head_sha: str, finding_files: set) -> dict:
+    """Classify whether commits since the artifact's run touched finding files.
+
+    Returns {"scope": "findings"|"none"|"unknown", ...}; "unknown" covers API
+    failures and the 300-file compare cap — callers should treat it as stale.
+    """
+    try:
+        compare = _github_client().get_repo(repo).compare(run_sha, head_sha)
+        files = list(compare.files)
+        if len(files) >= _PR_STALE_FILES_MAX:
+            return {"scope": "unknown"}
+        touched = set()
+        for f in files:
+            for attr in ("filename", "previous_filename"):
+                name = getattr(f, attr, None)
+                if name:
+                    touched.add(_norm_repo_path(name))
+        overlap = sorted(touched & {_norm_repo_path(x) for x in finding_files})
+        return {"scope": "findings" if overlap else "none",
+                "overlap": overlap, "touched": len(touched)}
+    except Exception:
+        return {"scope": "unknown"}
 
 
 def _github_client():
@@ -950,28 +1062,6 @@ def _latest_pr_success_runs(repo: str, pr: str) -> list:
     return matched
 
 
-def _latest_pr_findings(repo: str, pr: str) -> list:
-    """Findings from the newest successful run for repo+pr (newest first)."""
-    successes = _latest_pr_success_runs(repo, pr)
-    for r in successes:
-        findings = r.get("findings")
-        if isinstance(findings, list) and findings:
-            return findings
-    if successes:
-        findings = successes[0].get("findings")
-        return findings if isinstance(findings, list) else []
-    return []
-
-
-def _latest_pr_score(repo: str, pr: str):
-    """Merge-readiness score of the newest successful run, or None."""
-    successes = _latest_pr_success_runs(repo, pr)
-    if not successes:
-        return None
-    score = successes[0].get("score")
-    return score if isinstance(score, (int, float)) and not isinstance(score, bool) else None
-
-
 @router.get("/api/dashboard/pr")
 async def pr_detail(repo: str = "", pr: str = ""):
     repo = (repo or "").strip()
@@ -983,18 +1073,41 @@ async def pr_detail(repo: str = "", pr: str = ""):
     hit = _ttl_get(key)
     if hit is not None:
         return Response(content=hit, media_type="application/json")
-    findings = _latest_pr_findings(repo, pr)
+    successes = _latest_pr_success_runs(repo, pr)
+    findings = []
+    for r in successes:
+        f = r.get("findings")
+        if isinstance(f, list) and f:
+            findings = f
+            break
+    else:
+        if successes:
+            f = successes[0].get("findings")
+            findings = f if isinstance(f, list) else []
+    score = None
+    run_sha = None
+    if successes:
+        s = successes[0].get("score")
+        score = s if isinstance(s, (int, float)) and not isinstance(s, bool) else None
+        run_sha = successes[0].get("head_sha") or None
     try:
         meta, files = _fetch_pr_detail(repo, int(pr))
         error = None
     except Exception as e:
         meta, files = None, []
         error = f"{type(e).__name__}: {e}"
+    stale = None
+    head_sha = (meta or {}).get("head_sha")
+    if head_sha and run_sha and str(run_sha) != str(head_sha):
+        ffiles = {f.get("file") for f in findings
+                  if isinstance(f, dict) and f.get("file")}
+        stale = _stale_scope(repo, str(run_sha), str(head_sha), ffiles)
     resp = JSONResponse({
         "meta": meta,
         "files": files,
         "findings": findings,
-        "score": _latest_pr_score(repo, pr),
+        "score": score,
+        "stale": stale,
         "error": error,
         "time": time.time(),
     })
@@ -1202,6 +1315,21 @@ async def analytics():
                    for c, n in sorted(command_counts.items(),
                                       key=lambda kv: (-kv[1], kv[0]))]
 
+    # Outdated-rate / suggestion-adoption aggregate (P1-7): pool resolved and
+    # tracked-finding counts across runs that carry the metric; older records
+    # simply lack the field and contribute nothing.
+    outdated_resolved = outdated_total = outdated_runs = 0
+    for r in runs:
+        o = r.get("outdated")
+        if not isinstance(o, dict):
+            continue
+        res = _coerce_int(o.get("resolved"))
+        tot = _coerce_int(o.get("total"))
+        if res is not None and tot is not None and tot > 0:
+            outdated_resolved += res
+            outdated_total += tot
+            outdated_runs += 1
+
     outcome_counts = Counter(
         (str(r.get("outcome") or "").strip().lower() or "unknown")
         for r in runs)
@@ -1323,6 +1451,81 @@ async def analytics():
                           key=lambda a: (-a["merged_prs"], a["author"]))[:10]],
     }
 
+    # --- Token/cache usage --------------------------------------------------
+    # Only runs carrying token fields contribute; records written before
+    # usage tracking (or whose provider reported none) lack the keys and are
+    # skipped, so `tokens` stays empty until real usage data exists.
+    token_runs = [
+        r for r in runs
+        if any(isinstance(r.get(k), int) and not isinstance(r.get(k), bool)
+               for k in _RUN_TOKEN_FIELDS)
+    ]
+    tokens: dict = {}
+    if token_runs:
+        totals = {k: 0 for k in _RUN_TOKEN_FIELDS}
+        day_tokens = {d: dict.fromkeys(_RUN_TOKEN_FIELDS, 0) for d in per_day}
+        day_cost: dict[str, float] = {}
+        model_tokens: dict[str, dict] = {}
+        cost_total = 0.0
+        has_cost = False
+        for r in token_runs:
+            day = _run_date(r.get("ts"))
+            day_bucket = day_tokens.get(day) if day else None
+            cost = r.get("cost_usd")
+            cost_val = (float(cost) if isinstance(cost, (int, float))
+                        and not isinstance(cost, bool) else None)
+            for k in _RUN_TOKEN_FIELDS:
+                v = r.get(k)
+                if isinstance(v, int) and not isinstance(v, bool):
+                    totals[k] += v
+                    if day_bucket is not None:
+                        day_bucket[k] += v
+            if cost_val is not None:
+                cost_total += cost_val
+                has_cost = True
+                if day_bucket is not None:
+                    day_cost[day] = day_cost.get(day, 0.0) + cost_val
+            model = str(r.get("model") or "").strip()
+            if model:
+                mt = model_tokens.get(model)
+                if mt is None:
+                    mt = {"model": model, "runs": 0,
+                          **dict.fromkeys(_RUN_TOKEN_FIELDS, 0),
+                          "cost_usd": 0.0, "has_cost": False}
+                    model_tokens[model] = mt
+                mt["runs"] += 1
+                for k in _RUN_TOKEN_FIELDS:
+                    v = r.get(k)
+                    if isinstance(v, int) and not isinstance(v, bool):
+                        mt[k] += v
+                if cost_val is not None:
+                    mt["cost_usd"] += cost_val
+                    mt["has_cost"] = True
+        totals_out = dict(totals)
+        if has_cost:
+            totals_out["cost_usd"] = round(cost_total, 6)
+        tokens["runs"] = len(token_runs)
+        tokens["totals"] = totals_out
+        tokens["per_day"] = [
+            {"date": d,
+             **{k: day_tokens[d][k] for k in _RUN_TOKEN_FIELDS},
+             **({"cost_usd": round(day_cost[d], 6)} if d in day_cost else {})}
+            for d in sorted(day_tokens)
+        ]
+        per_model_tokens = []
+        for mt in model_tokens.values():
+            entry = {"model": mt["model"], "runs": mt["runs"]}
+            entry.update({k: mt[k] for k in _RUN_TOKEN_FIELDS})
+            if mt["has_cost"]:
+                entry["cost_usd"] = round(mt["cost_usd"], 6)
+            per_model_tokens.append(entry)
+        per_model_tokens.sort(key=lambda a: (-a["runs"], a["model"]))
+        tokens["per_model"] = per_model_tokens[:20]
+        prompt_total = totals["prompt_tokens"]
+        if prompt_total > 0:
+            tokens["cache_hit_rate"] = round(
+                totals["cache_read_tokens"] / prompt_total, 4)
+
     payload = {
         "reviews_total": total,
         "success_rate": round(successes / total, 4) if total else None,
@@ -1344,6 +1547,14 @@ async def analytics():
         "findings_by_file": findings_by_file,
         "findings_trend": findings_trend,
         "resolution": resolution,
+        "tokens": tokens,
+        "outdated": {
+            "runs": outdated_runs,
+            "resolved": outdated_resolved,
+            "total": outdated_total,
+            "rate": (round(outdated_resolved / outdated_total, 4)
+                     if outdated_total else None),
+        },
         "time": time.time(),
     }
     resp = JSONResponse(payload)
@@ -1479,6 +1690,74 @@ _SETTING_TYPE_NAMES = {
     dict: "object",
 }
 
+# Human-readable display names for every whitelisted key. Display-only — the
+# raw ``key`` remains the config path and is still shown as secondary text.
+_SETTING_LABELS = {
+    # model (CONFIG)
+    "model": "Primary model",
+    "fallback_models": "Fallback models",
+    "model_weak": "Weak model",
+    "ai_timeout": "LLM timeout (s)",
+    "http_request_timeout": "HTTP request timeout (s)",
+    "num_retries": "Retries per LLM call",
+    "retry_same_model_on_timeout": "Retry same model on timeout",
+    "retry_same_model_on_length": "Retry same model on length",
+    "response_language": "Response language",
+    "log_level": "Log level",
+    "max_output_tokens": "Max output tokens",
+    "custom_model_max_tokens": "Custom model max tokens",
+    "publish_output": "Publish output",
+    "publish_output_progress": "Publish output progress",
+    # github (GITHUB)
+    "deployment_type": "Deployment type",
+    "app_id": "GitHub App ID",
+    "installation_id": "GitHub App installation ID",
+    # openai (OPENAI)
+    "api_base": "API base URL",
+    # review (PR_REVIEWER)
+    "enable_large_pr_chunking": "Large PR chunking",
+    "max_number_of_calls": "Max LLM calls per review",
+    "semantic_chunking": "Semantic chunking",
+    "chunk_prior_findings_summary": "Prior-findings summary per chunk",
+    "business_logic_pass_enabled": "Business-logic review pass",
+    "business_logic_pass_model": "Business-logic pass model",
+    "business_logic_pass_timeout_seconds": "Business-logic pass timeout (s)",
+    "business_logic_pass_repo_context_max_chars": "Business-logic pass repo context (chars)",
+    "business_logic_pass_max_chunks": "Business-logic pass max chunks",
+    "finding_verification_enabled": "Finding verification",
+    "finding_verification_batch_size": "Verification batch size",
+    "finding_verification_timeout_seconds": "Verification timeout (s)",
+    "finding_verification_total_timeout_seconds": "Verification total timeout (s)",
+    "learnings_enabled": "Repo learnings",
+    "learnings_max_chars": "Learnings max chars",
+    "inline_key_issues": "Inline key issues",
+    "persistent_inline_comments": "Persistent inline comments",
+    "num_max_findings": "Max findings per review",
+    "enable_review_skip": "Skip review when no changes",
+    "final_update_message": "Final update message",
+    "enable_intro_text": "Intro text",
+    "enable_help_text": "Help text",
+    "enable_review_coverage_footer": "Review coverage footer",
+    "require_risk_assessment": "Require risk assessment",
+    "require_merge_recommendation": "Require merge recommendation",
+    "require_failure_modes": "Require failure modes",
+    "review_dimensions_enabled": "Review dimensions",
+    # skills (SKILLS)
+    "enabled": "Skills enabled",
+    "paths": "Skill paths",
+    "max_skills_tokens": "Max skills tokens",
+}
+
+
+def _setting_label(key: str) -> str:
+    """Display label for a whitelisted key; falls back to a humanized key."""
+    label = _SETTING_LABELS.get(key)
+    if label:
+        return label
+    humanized = " ".join(w.capitalize() for w in key.split("_") if w)
+    return humanized or key
+
+
 # Short hints for keys whose expected shape is not obvious from the name.
 _SETTING_HINTS = {
     "model": "Primary model identifier sent to the LLM gateway.",
@@ -1590,6 +1869,7 @@ async def settings_schema():
     for section, _prefix, keys in _SETTINGS_GROUPS:
         fields = [{
             "key": key,
+            "label": _setting_label(key),
             "type": _setting_value_type(values.get(key)),
             "hint": _SETTING_HINTS.get(key, ""),
             "writable": True,
@@ -1691,3 +1971,853 @@ async def settings_write(request: Request):
                        "requests and import-time cached constants need restart"),
         "time": time.time(),
     })
+
+
+# ---------------------------------------------------------------------------
+# LLM gateway connection (``/api/dashboard/llm``).
+#
+# ``api_base`` stays on the whitelisted settings path
+# (``POST /api/dashboard/settings`` -> ``dashboard_overrides.toml``); this pair
+# of endpoints exists because ``OPENAI.KEY`` is secret-shaped and can never
+# travel through the overrides file. The key is written to the last-precedence
+# secrets file ``pr_agent/settings_prod/.secrets.toml`` under ``[openai]``
+# (``custom_merge_loader`` loads it after ``settings/.secrets.toml``, so it
+# wins among file sources; the dynaconf env loader still beats both).
+# Responses only ever expose ``api_key_set`` + a last-4 hint — never the key.
+# ---------------------------------------------------------------------------
+
+_LLM_SECRETS_REL = Path("pr_agent") / "settings_prod" / ".secrets.toml"
+_LLM_KEY_MAX = 500
+_LLM_BASE_MAX = 500
+_OPENAI_SECTION_RE = re.compile(r"^\s*\[\s*openai\s*\]\s*(#.*)?$", re.IGNORECASE)
+_TOML_SECTION_RE = re.compile(r"^\s*\[")
+_OPENAI_KEY_LINE_RE = re.compile(r"^\s*key\s*=", re.IGNORECASE)
+
+
+def _llm_secrets_path() -> Path:
+    return _REPO_ROOT / _LLM_SECRETS_REL
+
+
+def _llm_key_env_override() -> str | None:
+    """Return the env-provided OPENAI.KEY value, or None.
+
+    ``envvar_prefix=False`` makes dynaconf's env loader map ``OPENAI__KEY``
+    onto ``openai.key``; env vars outrank every file source.
+    """
+    for name, value in os.environ.items():
+        if name.upper() == "OPENAI__KEY" and value:
+            return value
+    return None
+
+
+def _read_secrets_openai_key(path: Path) -> str | None:
+    """Return ``[openai].key`` from the secrets file, or None. Never raises."""
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError, ValueError):
+        return None
+    section = data.get("openai")
+    if not isinstance(section, dict):
+        return None
+    value = section.get("key")
+    return value if isinstance(value, str) and value else None
+
+
+def _secrets_text_with_key(text: str, api_key: str | None) -> str:
+    """Return ``text`` with ``key`` set (str) or removed (None) under
+    ``[openai]``, preserving every other section, key and comment line."""
+    lines = text.splitlines()
+    header_idx = next(
+        (i for i, line in enumerate(lines) if _OPENAI_SECTION_RE.match(line)),
+        None)
+    if header_idx is None:
+        out = list(lines)
+        if out and out[-1].strip():
+            out.append("")
+        out.append("[openai]")
+        if api_key is not None:
+            out.append(f"key = {json.dumps(api_key, ensure_ascii=False)}")
+        out.append("")
+        return "\n".join(out) + "\n"
+    end_idx = next(
+        (i for i in range(header_idx + 1, len(lines))
+         if _TOML_SECTION_RE.match(lines[i])),
+        len(lines))
+    key_idx = next(
+        (i for i in range(header_idx + 1, end_idx)
+         if _OPENAI_KEY_LINE_RE.match(lines[i])),
+        None)
+    if api_key is None:
+        if key_idx is None:
+            return text
+        del lines[key_idx]
+        return "\n".join(lines) + "\n"
+    new_line = f"key = {json.dumps(api_key, ensure_ascii=False)}"
+    if key_idx is not None:
+        lines[key_idx] = new_line
+    else:
+        lines.insert(header_idx + 1, new_line)
+    return "\n".join(lines) + "\n"
+
+
+def _write_openai_key(path: Path, api_key: str | None) -> None:
+    """Atomically write/remove ``[openai].key`` in the secrets TOML file.
+
+    ``api_key=None`` removes the entry. The result is round-trip validated
+    with ``tomllib`` before the atomic replace so a malformed edit can never
+    reach disk.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    except OSError as e:
+        raise ValueError(f"cannot read secrets file: {e}") from e
+    body = _secrets_text_with_key(text, api_key)
+    if not text.strip():
+        body = "# Managed by AI-Review dashboard.\n\n" + body
+    tomllib.loads(body)  # raises TOMLDecodeError before anything is written
+    fd, tmp_name = tempfile.mkstemp(
+        dir=str(path.parent), prefix=path.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(body)
+        os.chmod(tmp_name, 0o600)
+        os.replace(tmp_name, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
+def _apply_llm_key_live(api_key: str | None) -> None:
+    """Mirror the secrets-file key into the running Dynaconf settings.
+
+    Skipped when an ``OPENAI__KEY`` env var is set: env outranks files, and a
+    ``set()`` here would shadow the env value until restart. Best-effort —
+    a failure only means the change applies on next process start.
+    """
+    if _llm_key_env_override() is not None:
+        return
+    try:
+        from pr_agent.config_loader import get_settings
+        s = get_settings(use_context=False)
+        current = s.get("openai")
+        merged = dict(current) if isinstance(current, dict) else {}
+        if api_key is None:
+            merged.pop("key", None)
+        else:
+            merged["key"] = api_key
+        s.set("openai", merged)
+    except Exception:
+        pass
+
+
+def _mask_url_userinfo(url):
+    """Mask ``user:pass@`` in a URL; return non-strings/parse failures as-is."""
+    if not isinstance(url, str) or not url:
+        return url
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return url
+    netloc = parts.netloc or ""
+    if "@" not in netloc:
+        return url
+    host_part = netloc.rsplit("@", 1)[-1]
+    try:
+        return urlunsplit((parts.scheme, "***@" + host_part,
+                           parts.path, parts.query, parts.fragment))
+    except ValueError:
+        return url
+
+
+def _validate_llm_api_base(raw):
+    """Return ``(value, None)`` or ``(None, error)`` for an api_base input."""
+    if not isinstance(raw, str):
+        return None, "api_base must be a string"
+    value = raw.strip()
+    if len(value) > _LLM_BASE_MAX:
+        return None, f"api_base must be at most {_LLM_BASE_MAX} characters"
+    if not value:
+        return "", None  # empty clears the dashboard override
+    if any(ch.isspace() for ch in value):
+        return None, "api_base must not contain whitespace"
+    try:
+        parts = urlsplit(value)
+    except ValueError:
+        return None, "api_base is not a valid URL"
+    if parts.scheme.lower() not in ("http", "https"):
+        return None, "api_base must be an http(s) URL"
+    if not parts.netloc:
+        return None, "api_base must include a host"
+    if parts.username is not None or parts.password is not None \
+            or "@" in parts.netloc:
+        return None, "api_base must not contain credentials"
+    return value, None
+
+
+def _validate_llm_api_key(raw):
+    """Return ``(value, None)`` or ``(None, error)`` for an api_key input."""
+    if not isinstance(raw, str):
+        return None, "api_key must be a string"
+    value = raw.strip()
+    if not value:
+        return None, "api_key must be non-empty"
+    if len(value) > _LLM_KEY_MAX:
+        return None, f"api_key must be at most {_LLM_KEY_MAX} characters"
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+        return None, "api_key must not contain control characters"
+    return value, None
+
+
+def _llm_key_hint(key) -> str | None:
+    """Last-4 hint for display; never exposes a short key in full."""
+    if not isinstance(key, str) or not key:
+        return None
+    return "…" + key[-4:] if len(key) > 4 else "…"
+
+
+def _llm_payload() -> dict:
+    """Build the GET /llm payload. Never includes the raw key."""
+    from pr_agent.config_loader import get_settings
+
+    s = get_settings(use_context=False)
+    try:
+        api_base = s.get("OPENAI.API_BASE")
+    except Exception:
+        api_base = None
+    try:
+        eff_key = s.get("OPENAI.KEY")
+    except Exception:
+        eff_key = None
+    if not isinstance(eff_key, str) or not eff_key:
+        eff_key = None
+
+    env_key = _llm_key_env_override()
+    file_key = _read_secrets_openai_key(_llm_secrets_path())
+    hint_source = env_key or file_key or eff_key
+
+    if env_key is not None:
+        source = "env"
+    elif file_key is not None or eff_key is not None:
+        # File-backed or provider-supplied (e.g. AWS secrets manager) key —
+        # the secrets file is the dashboard's canonical store either way.
+        source = "secrets"
+    else:
+        source = "unset"
+
+    return {
+        "api_base": _mask_url_userinfo(api_base),
+        "api_key_set": bool(eff_key or env_key or file_key),
+        "api_key_hint": _llm_key_hint(hint_source),
+        "source": source,
+        "time": time.time(),
+    }
+
+
+@router.get("/api/dashboard/llm")
+async def llm_config_view():
+    return JSONResponse(_llm_payload())
+
+
+@router.post("/api/dashboard/llm")
+async def llm_config_write(request: Request):
+    """Update the LLM gateway connection.
+
+    ``api_key`` (str) writes ``[openai].key`` to the secrets file;
+    ``clear_api_key: true`` removes it; ``api_base`` (optional str) is routed
+    through the existing ``dashboard_overrides.toml`` mechanism — the same
+    file and live-merge path as ``POST /api/dashboard/settings``. The key is
+    never echoed back; only ``api_key_set``/``api_key_hint`` are returned.
+    """
+    from pr_agent import config_utils
+    from pr_agent.config_loader import get_settings
+
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "request body must be valid JSON"},
+                            status_code=400)
+    if not isinstance(body, dict):
+        return JSONResponse({"error": "request body must be a JSON object"},
+                            status_code=400)
+
+    has_base = "api_base" in body
+    has_key = "api_key" in body
+    clear_key = body.get("clear_api_key") is True
+    if has_key and clear_key:
+        return JSONResponse(
+            {"error": "api_key and clear_api_key are mutually exclusive"},
+            status_code=400)
+    if not has_base and not has_key and not clear_key:
+        return JSONResponse({"error": "nothing to update"}, status_code=400)
+
+    api_base = None
+    if has_base:
+        api_base, reason = _validate_llm_api_base(body.get("api_base"))
+        if reason is not None:
+            return JSONResponse({"error": reason}, status_code=400)
+
+    api_key = None
+    if has_key:
+        api_key, reason = _validate_llm_api_key(body.get("api_key"))
+        if reason is not None:
+            return JSONResponse({"error": reason}, status_code=400)
+
+    s = get_settings(use_context=False)
+    actions = []
+    try:
+        if has_key or clear_key:
+            _write_openai_key(_llm_secrets_path(), api_key)
+            _apply_llm_key_live(None if clear_key else api_key)
+            actions.append("key=cleared" if clear_key else "key=rotated")
+        if has_base:
+            path = config_utils.overrides_path()
+            overrides = config_utils.load_override_file(path)
+            openai_sec = overrides.setdefault("openai", {})
+            if api_base:
+                openai_sec["api_base"] = api_base
+            else:
+                openai_sec.pop("api_base", None)
+            config_utils.write_override_file(overrides, path)
+            config_utils.merge_override_into_settings(s, overrides)
+            actions.append(f"api_base={api_base or '<cleared>'}")
+    except (OSError, ValueError, tomllib.TOMLDecodeError) as e:
+        return JSONResponse({"error": f"failed to persist LLM config: {e}"},
+                            status_code=500)
+
+    try:
+        from pr_agent.log import get_logger
+        get_logger().info("llm config updated: " + ", ".join(actions))
+    except Exception:
+        pass
+
+    payload = _llm_payload()
+    payload["ok"] = True
+    return JSONResponse(payload)
+
+
+# ---------- codebase scan + wiki (structural, GitNexus-ready) ----------
+
+_SCAN_EXCLUDE_DIRS = {
+    ".git", "node_modules", "venv", ".venv", "env", ".env", "__pycache__",
+    "dist", "build", ".next", ".nuxt", "target", "out", ".idea", ".vscode",
+    ".harness-core", ".agents", "tmp", "coverage", ".pytest_cache",
+    ".mypy_cache", ".ruff_cache", "vendor",
+}
+_SCAN_TEXT_EXT = {
+    ".py", ".js", ".jsx", ".ts", ".tsx", ".go", ".rs", ".java", ".rb",
+    ".php", ".cs", ".cpp", ".c", ".h", ".hpp", ".swift", ".kt", ".scala",
+    ".sh", ".bash", ".ps1", ".sql", ".html", ".css", ".scss", ".vue",
+    ".svelte", ".lua", ".pl", ".r", ".m", ".mm", ".ex", ".exs", ".erl",
+    ".hs", ".ml", ".fs", ".dart", ".proto", ".toml", ".yaml", ".yml",
+    ".ini", ".cfg", ".conf", ".env.example", ".md",
+}
+_SCAN_MAX_FILE = 512 * 1024
+_SCAN_MAX_FILES = 20000
+
+_SCAN_RULES = [
+    # (rule_id, severity, compiled regex, languages-or-None)
+    ("eval-call", "high",
+     re.compile(r"\b(?:eval|exec)\s*\("), {".py", ".js", ".jsx", ".ts", ".tsx"}),
+    ("sql-string-interp", "high",
+     re.compile(r'(?:execute|executemany|raw|query)\s*\(\s*f["\']'
+                r'|format\s*\(\s*["\'][^"\']*(?:SELECT|INSERT|UPDATE|DELETE)',
+                re.IGNORECASE), None),
+    ("shell-true", "medium",
+     re.compile(r"\bshell\s*=\s*True\b"), {".py"}),
+    ("pickle-load", "high",
+     re.compile(r"\bpickle\.(?:loads?|Unpickler)\s*\("), None),
+    ("md5-sha1", "medium",
+     re.compile(r"hashlib\.(?:md5|sha1)\s*\("), {".py"}),
+    ("hardcoded-secret", "high",
+     re.compile(r'(?:api[_-]?key|secret|passwd|password|token)\s*[:=]\s*'
+                r'["\'][A-Za-z0-9_\-+/=]{20,}["\']', re.IGNORECASE), None),
+    ("innerhtml-xss", "medium",
+     re.compile(r"\.innerHTML\s*=[^=]"), {".js", ".jsx", ".ts", ".tsx", ".vue", ".svelte", ".html"}),
+    ("dangerously-set", "high",
+     re.compile(r"dangerouslySetInnerHTML"), {".js", ".jsx", ".ts", ".tsx"}),
+    ("console-log", "low",
+     re.compile(r"\bconsole\.(?:log|debug|info)\s*\("),
+     {".js", ".jsx", ".ts", ".tsx"}),
+    ("bare-except", "medium",
+     re.compile(r"^\s*except\s*:\s*(?:#.*)?$", re.MULTILINE), {".py"}),
+    ("broad-except-pass", "low",
+     re.compile(r"except\s+(?:Exception|BaseException)[^\n]*:\s*\n\s*pass\b"),
+     {".py"}),
+    ("todo-fixme", "low",
+     re.compile(r"\b(?:TODO|FIXME|HACK|XXX)\b"),
+     {".py", ".js", ".jsx", ".ts", ".tsx", ".go", ".rs", ".java", ".rb"}),
+    ("debug-print", "low",
+     re.compile(r"^\s*print\s*\("), {".py"}),
+    ("hardcoded-ip", "low",
+     re.compile(r"""["'](?:\d{1,3}\.){3}\d{1,3}(?::\d+)?["']"""), None),
+    ("http-url", "low",
+     re.compile(r"""["']http://(?!localhost|127\.0\.0\.1)[^"']+["']"""), None),
+]
+
+_SCAN_CACHE = {"ts": 0.0, "payload": None}
+_SCAN_CACHE_TTL = 300.0
+
+
+def _scan_root() -> Path:
+    env = os.environ.get("AI_REVIEW_SCAN_ROOT")
+    if env:
+        return Path(env).expanduser().resolve()
+    return _REPO_ROOT
+
+
+def _iter_scan_files(root: Path):
+    stack = [root]
+    seen = 0
+    while stack and seen < _SCAN_MAX_FILES:
+        d = stack.pop()
+        try:
+            entries = list(d.iterdir())
+        except OSError:
+            continue
+        for p in entries:
+            try:
+                if p.is_dir():
+                    if p.name not in _SCAN_EXCLUDE_DIRS and not p.name.startswith(".git"):
+                        stack.append(p)
+                elif p.is_file():
+                    seen += 1
+                    yield p
+            except OSError:
+                continue
+
+
+def _run_codebase_scan() -> dict:
+    root = _scan_root()
+    findings = []
+    files_scanned = 0
+    t0 = time.time()
+    for p in _iter_scan_files(root):
+        ext = p.suffix.lower()
+        if ext not in _SCAN_TEXT_EXT and p.name.lower() not in ("dockerfile", "makefile"):
+            continue
+        try:
+            if p.stat().st_size > _SCAN_MAX_FILE:
+                continue
+            text = p.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        files_scanned += 1
+        rel = str(p.relative_to(root)).replace("\\", "/")
+        lines = text.splitlines()
+        for rule_id, sev, rx, langs in _SCAN_RULES:
+            if langs and ext not in langs:
+                continue
+            for i, line in enumerate(lines, 1):
+                if rx.search(line):
+                    findings.append({
+                        "rule": rule_id, "severity": sev,
+                        "file": rel, "line": i,
+                        "snippet": line.strip()[:200],
+                    })
+    by_sev = Counter(f["severity"] for f in findings)
+    by_rule = Counter(f["rule"] for f in findings)
+    return {
+        "root": str(root), "root_name": root.name,
+        "files_scanned": files_scanned,
+        "findings_total": len(findings),
+        "by_severity": dict(by_sev),
+        "by_rule": dict(by_rule.most_common()),
+        "findings": findings[:5000],
+        "duration_ms": int((time.time() - t0) * 1000),
+        "generated_at": datetime.now(UTC).isoformat(),
+    }
+
+
+@router.get("/api/dashboard/scan")
+async def codebase_scan(request: Request):
+    fresh = request.query_params.get("fresh") == "1"
+    now = time.time()
+    if not fresh and _SCAN_CACHE["payload"] and now - _SCAN_CACHE["ts"] < _SCAN_CACHE_TTL:
+        return JSONResponse(_SCAN_CACHE["payload"])
+    payload = await asyncio.to_thread(_run_codebase_scan)
+    _SCAN_CACHE["ts"] = now
+    _SCAN_CACHE["payload"] = payload
+    return JSONResponse(payload)
+
+
+def _wiki_payload() -> dict:
+    root = _scan_root()
+    dirs = {}
+    file_count = 0
+    langs = Counter()
+    readme = None
+    for p in _iter_scan_files(root):
+        try:
+            rel = p.relative_to(root)
+        except ValueError:
+            continue
+        file_count += 1
+        if p.suffix:
+            langs[p.suffix.lower()] += 1
+        top = rel.parts[0] if len(rel.parts) > 1 else "(root)"
+        dirs[top] = dirs.get(top, 0) + 1
+        if readme is None and p.name.lower().startswith("readme") and p.suffix.lower() in (".md", ".markdown", ""):
+            try:
+                readme = p.read_text(encoding="utf-8", errors="replace")[:4000]
+            except OSError:
+                pass
+    gitnexus_indexed = (root / ".gitnexus").exists()
+    codegraph_indexed = (root / ".codegraph").exists()
+    return {
+        "root": str(root), "root_name": root.name,
+        "file_count": file_count,
+        "dir_count": len([d for d in dirs if d != "(root)"]),
+        "top_dirs": sorted(dirs.items(), key=lambda kv: -kv[1])[:30],
+        "top_langs": langs.most_common(12),
+        "readme": readme,
+        "gitnexus_indexed": gitnexus_indexed,
+        "codegraph_indexed": codegraph_indexed,
+        "generated_at": datetime.now(UTC).isoformat(),
+    }
+
+
+# ---------- wiki: persisted docs + on-demand generation ----------
+
+_WIKI_MAX_TREE = 400
+_WIKI_MANIFESTS = (
+    "package.json", "pyproject.toml", "requirements.txt", "setup.py",
+    "Cargo.toml", "go.mod", "pom.xml", "build.gradle", "composer.json",
+    "Gemfile", "Dockerfile", "docker-compose.yml",
+)
+_WIKI_LLM_TIMEOUT = 300.0
+
+
+def _wiki_store_dir() -> Path:
+    return _memory_root() / "wiki"
+
+
+def _wiki_doc_path(repo_name: str) -> Path | None:
+    try:
+        from pr_agent.algo.repo_memory import safe_repo_stem
+        stem = safe_repo_stem(repo_name)
+    except Exception:
+        stem = None
+    if not stem:
+        stem = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(repo_name)).strip(".") or None
+    if not stem:
+        return None
+    return _wiki_store_dir() / f"{stem}.json"
+
+
+def _wiki_load(repo_name: str) -> dict | None:
+    path = _wiki_doc_path(repo_name)
+    if not path or not path.is_file():
+        return None
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        return doc if isinstance(doc, dict) and doc.get("pages") else None
+    except Exception:
+        return None
+
+
+def _wiki_save(repo_name: str, doc: dict) -> bool:
+    path = _wiki_doc_path(repo_name)
+    if not path:
+        return False
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, path)
+        return True
+    except Exception:
+        return False
+
+
+def _wiki_index() -> dict[str, dict]:
+    """repo name -> {updated_at, pages, generator} for every saved wiki."""
+    out: dict[str, dict] = {}
+    d = _wiki_store_dir()
+    if not d.is_dir():
+        return out
+    for p in d.glob("*.json"):
+        try:
+            doc = json.loads(p.read_text(encoding="utf-8"))
+            name = str(doc.get("repo") or "")
+            if name:
+                out[name] = {
+                    "updated_at": doc.get("updated_at") or doc.get("generated_at") or "",
+                    "pages": len(doc.get("pages") or []),
+                    "generator": doc.get("generator") or "",
+                }
+        except Exception:
+            continue
+    return out
+
+
+def _wiki_repo_list() -> list[dict]:
+    """Distinct repos seen in review runs, most recently active first."""
+    agg: dict[str, dict] = {}
+    for r in _read_review_runs():
+        name = str(r.get("repo") or "").strip()
+        if not name:
+            continue
+        a = agg.setdefault(name, {"name": name, "reviews": 0, "last_seen": ""})
+        a["reviews"] += 1
+        ts = str(r.get("ts") or r.get("run_at") or "")
+        if ts > a["last_seen"]:
+            a["last_seen"] = ts
+    repos = sorted(agg.values(), key=lambda a: a["last_seen"], reverse=True)
+    root = _scan_root()
+    repos.insert(0, {
+        "name": root.name, "local": True, "reviews": 0, "last_seen": "",
+        "path": str(root),
+    })
+    idx = _wiki_index()
+    for r in repos:
+        meta = idx.get(r["name"])
+        if meta:
+            r.update({"has_wiki": True, "wiki_updated_at": meta["updated_at"],
+                      "wiki_pages": meta["pages"], "wiki_generator": meta["generator"]})
+        else:
+            r["has_wiki"] = False
+    return repos[:200]
+
+
+def _wiki_context(root: Path) -> dict:
+    """Cheap repo digest fed to the wiki generator: tree + README + manifests."""
+    tree, readme, manifests = [], None, {}
+    for p in _iter_scan_files(root):
+        try:
+            rel = str(p.relative_to(root)).replace("\\", "/")
+        except ValueError:
+            continue
+        name = p.name.lower()
+        if len(tree) < _WIKI_MAX_TREE and (p.suffix.lower() in _SCAN_TEXT_EXT
+                                           or name in _WIKI_MANIFESTS
+                                           or name.startswith("readme")):
+            tree.append(rel)
+        if readme is None and name.startswith("readme") and p.suffix.lower() in (".md", ".markdown", ""):
+            try:
+                readme = p.read_text(encoding="utf-8", errors="replace")[:8000]
+            except OSError:
+                pass
+        if name in _WIKI_MANIFESTS and name not in manifests and len(manifests) < 8:
+            try:
+                if p.stat().st_size <= 20000:
+                    manifests[name] = p.read_text(encoding="utf-8", errors="replace")[:4000]
+            except OSError:
+                pass
+    stats = _wiki_payload()
+    return {"tree": tree, "readme": readme, "manifests": manifests, "stats": stats}
+
+
+def _slugify_heading(title: str) -> str:
+    s = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
+    return s or "page"
+
+
+def _parse_wiki_markdown(text: str, repo_name: str) -> list[dict]:
+    """Split an LLM markdown wiki into pages on '## ' headings."""
+    text = (text or "").strip()
+    if not text:
+        return []
+    pages: list[dict] = []
+    # Everything before the first '## ' is the intro/overview page.
+    parts = re.split(r"(?m)^##\s+", text)
+    intro = parts[0].strip()
+    if intro:
+        # Drop a leading '# Title' line — it duplicates the repo name.
+        intro = re.sub(r"\A#\s+[^\n]*\n?", "", intro).strip()
+        if len(intro) > 40:
+            pages.append({"id": "overview", "title": "Overview", "content": intro[:16000]})
+    for part in parts[1:]:
+        nl = part.find("\n")
+        title = (part[:nl] if nl >= 0 else part).strip()[:120] or "Section"
+        body = part[nl + 1:].strip() if nl >= 0 else ""
+        if not body:
+            continue
+        pages.append({"id": _slugify_heading(title), "title": title,
+                      "content": body[:16000]})
+        if len(pages) >= 24:
+            break
+    # De-dupe ids.
+    seen: dict[str, int] = {}
+    for pg in pages:
+        n = seen.get(pg["id"], 0)
+        seen[pg["id"]] = n + 1
+        if n:
+            pg["id"] = f"{pg['id']}-{n + 1}"
+    return pages
+
+
+def _wiki_structural_pages(ctx: dict) -> list[dict]:
+    """Deterministic fallback wiki when no LLM is reachable."""
+    st = ctx["stats"]
+    pages = []
+    readme = (ctx.get("readme") or "").strip()
+    overview = []
+    if readme:
+        overview.append(readme[:6000])
+    overview.append(
+        f"Repository `{st['root_name']}` contains {st['file_count']} files across "
+        f"{st['dir_count']} directories. Primary languages: "
+        + ", ".join(l for l, _ in st["top_langs"][:6] or [("—", 0)]) + ".")
+    pages.append({"id": "overview", "title": "Overview",
+                  "content": "\n\n".join(overview)})
+    dirs = st["top_dirs"]
+    if dirs:
+        rows = "\n".join(f"| `{n}` | {c} |" for n, c in dirs[:25])
+        pages.append({"id": "structure", "title": "Repository structure",
+                      "content": "| Directory | Files |\n|---|---|\n" + rows})
+    langs = st["top_langs"]
+    if langs:
+        rows = "\n".join(f"| {l} | {c} |" for l, c in langs[:15])
+        pages.append({"id": "languages", "title": "Languages & components",
+                      "content": "| Extension | Files |\n|---|---|\n" + rows})
+    return pages
+
+
+async def _wiki_llm_pages(ctx: dict, repo_name: str) -> list[dict]:
+    from pr_agent.algo.ai_handlers.litellm_ai_handler import LiteLLMAIHandler
+    from pr_agent.algo.utils import get_model
+
+    st = ctx["stats"]
+    manifests = "\n\n".join(f"### {k}\n```\n{v[:3000]}\n```"
+                             for k, v in list(ctx["manifests"].items())[:6])
+    user = (
+        f"Repository: {repo_name}\n"
+        f"Root name: {st['root_name']}\n"
+        f"Files: {st['file_count']} · Directories: {st['dir_count']}\n"
+        f"Top languages: {', '.join(l for l, _ in st['top_langs'][:10])}\n"
+        f"Top directories: {', '.join(n for n, _ in st['top_dirs'][:20])}\n\n"
+        f"README:\n{(ctx.get('readme') or '(none)')[:6000]}\n\n"
+        f"Manifests:\n{manifests or '(none)'}\n\n"
+        f"File tree (first {len(ctx['tree'])} entries):\n"
+        + "\n".join(ctx["tree"][:_WIKI_MAX_TREE])
+    )
+    system = (
+        "You are a documentation engine writing a codebase wiki. Output GitHub-"
+        "flavoured markdown only — no preamble, no commentary. Structure the wiki "
+        "as pages: start every page with a '## <Page Title>' heading (H2). Cover "
+        "the sections that fit THIS repository — typically: Overview & purpose, "
+        "Architecture & directory layout, Core features/modules, Data & state, "
+        "APIs / backend systems, Frontend / UI, Security, Testing, Deployment & "
+        "infrastructure, Extensibility. Adapt titles and coverage to what the "
+        "tree actually contains; skip sections with no evidence. Each page: "
+        "concise prose (2-4 short paragraphs), markdown tables for structured "
+        "facts (stacks, env vars, commands), fenced code blocks for examples. "
+        "Cite sources inline as 'Sources: path:line-range' when referencing "
+        "specific files. Never invent files, APIs, or features not evidenced by "
+        "the tree, README, or manifests. Aim for ~8-14 pages."
+    )
+    handler = LiteLLMAIHandler()
+    response, _fr = await asyncio.wait_for(
+        handler.chat_completion(
+            model=get_model("model"), system=system, user=user,
+            temperature=0.2),
+        timeout=_WIKI_LLM_TIMEOUT)
+    pages = _parse_wiki_markdown(response or "", repo_name)
+    if len(pages) < 2:
+        return []
+    return pages
+
+
+async def _wiki_generate_doc(repo_name: str) -> dict:
+    """Build (LLM) or fall back to (structural) wiki pages for the local repo."""
+    root = _scan_root()
+    ctx = await asyncio.to_thread(_wiki_context, root)
+    stats = ctx["stats"]
+    now = datetime.now(UTC).isoformat()
+    generator, model = "structural", ""
+    try:
+        pages = await _wiki_llm_pages(ctx, repo_name)
+        if pages:
+            generator = "llm"
+            try:
+                from pr_agent.algo.utils import get_model
+                model = get_model("model")
+            except Exception:
+                pass
+    except Exception:
+        pages = []
+    if not pages:
+        pages = _wiki_structural_pages(ctx)
+    doc = {
+        "version": 1,
+        "repo": repo_name,
+        "root": str(root),
+        "root_name": stats["root_name"],
+        "generator": generator,
+        "model": model,
+        "generated_at": now,
+        "updated_at": now,
+        "stats": {
+            "file_count": stats["file_count"],
+            "dir_count": stats["dir_count"],
+            "top_langs": stats["top_langs"],
+            "top_dirs": stats["top_dirs"],
+            "readme": ctx.get("readme"),
+        },
+        "gitnexus_indexed": stats["gitnexus_indexed"],
+        "codegraph_indexed": stats["codegraph_indexed"],
+        "pages": pages,
+    }
+    _wiki_save(repo_name, doc)
+    return doc
+
+
+def _wiki_local_names() -> set[str]:
+    root = _scan_root()
+    return {root.name, "local", str(root)}
+
+
+@router.get("/api/dashboard/wiki")
+async def wiki_view(request: Request):
+    repo = request.query_params.get("repo")
+    if repo:
+        if repo in _wiki_local_names():
+            name = _scan_root().name
+            doc = await asyncio.to_thread(_wiki_load, name)
+            if doc:
+                # Refresh index badges so a fresh GitNexus/CodeGraph index shows up.
+                try:
+                    fresh = await asyncio.to_thread(_wiki_payload)
+                    doc["gitnexus_indexed"] = fresh["gitnexus_indexed"]
+                    doc["codegraph_indexed"] = fresh["codegraph_indexed"]
+                except Exception:
+                    pass
+                return JSONResponse({**doc, "available": True, "generated": True})
+            stats = await asyncio.to_thread(_wiki_payload)
+            return JSONResponse({
+                "repo": name, "available": True, "generated": False,
+                "stats": stats,
+            })
+        doc = await asyncio.to_thread(_wiki_load, repo)
+        if doc:
+            return JSONResponse({**doc, "available": True, "generated": True})
+        # Remote repos need a GitNexus index — not set up yet.
+        return JSONResponse({
+            "repo": repo, "available": False,
+            "reason": "gitnexus_required",
+        })
+    return JSONResponse({
+        "repos": await asyncio.to_thread(_wiki_repo_list),
+        "generated_at": datetime.now(UTC).isoformat(),
+    })
+
+
+@router.post("/api/dashboard/wiki/generate")
+async def wiki_generate(request: Request):
+    """Generate (or regenerate = sync) the wiki for the local repo and persist
+    it under ``repo_memory/wiki/``. Remote repos require a GitNexus index."""
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    repo = str((body or {}).get("repo") or "")
+    if repo and repo not in _wiki_local_names():
+        return JSONResponse({"ok": False, "repo": repo,
+                             "error": "gitnexus_required"})
+    name = _scan_root().name
+    doc = await _wiki_generate_doc(name)
+    return JSONResponse({**doc, "ok": True, "generated": True})

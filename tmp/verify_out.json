@@ -1,0 +1,79 @@
+{
+ "console_errors": [
+  "Failed to load resource: the server responded with a status of 500 (Internal Server Error)",
+  "Failed to load resource: the server responded with a status of 500 (Internal Server Error)",
+  "Failed to load resource: the server responded with a status of 404 (Not Found)"
+ ],
+ "routes": {
+  "overview": {
+   "title": "Shino Review — Console",
+   "h1": "Now",
+   "body_len": 499,
+   "stale": 0,
+   "skeletons": 0
+  },
+  "#/reviews": {
+   "title": "Shino Review — Console",
+   "h1": "Reviews",
+   "body_len": 287,
+   "stale": 0,
+   "skeletons": 0
+  },
+  "#/stats": {
+   "title": "Shino Review — Console",
+   "h1": "Stats",
+   "body_len": 1415,
+   "stale": 0,
+   "skeletons": 0
+  },
+  "#/eval": {
+   "title": "Shino Review — Console",
+   "h1": "Eval",
+   "body_len": 584,
+   "stale": 0,
+   "skeletons": 0
+  },
+  "#/benchmark": {
+   "title": "Shino Review — Console",
+   "h1": "Benchmark",
+   "body_len": 234,
+   "stale": 0,
+   "skeletons": 0
+  },
+  "#/logs": {
+   "title": "Shino Review — Console",
+   "h1": "Stream",
+   "body_len": 36,
+   "stale": 0,
+   "skeletons": 0
+  },
+  "#/settings": {
+   "title": "Shino Review — Console",
+   "h1": "Settings",
+   "body_len": 3489,
+   "stale": 0,
+   "skeletons": 0
+  }
+ },
+ "settings": {
+  "labels": 48,
+  "keys": 48,
+  "sample": [
+   "Primary model",
+   "Fallback models",
+   "Weak model",
+   "LLM timeout (s)",
+   "HTTP request timeout (s)"
+  ]
+ },
+ "palette_open": true,
+ "palette_items": 11,
+ "palette_closed_after_esc": false,
+ "lang_vi": {
+  "html_lang": "en",
+  "select": "vi",
+  "stored": "vi",
+  "nav_sample": "Hiện tại\nĐánh giá\nThống kê\nEval\nBenchmark\nLuồng log\nCài đặt"
+ },
+ "help": null
+}

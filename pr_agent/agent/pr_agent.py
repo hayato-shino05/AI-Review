@@ -40,7 +40,7 @@ from pr_agent.tools.pr_generate_labels import PRGenerateLabels
 from pr_agent.tools.pr_help_message import PRHelpMessage
 from pr_agent.tools.pr_line_questions import PR_LineQuestions
 from pr_agent.tools.pr_questions import PRQuestions
-from pr_agent.tools.pr_reviewer import PRReviewer
+from pr_agent.tools.pr_reviewer import PRReviewer, compute_outdated_rate
 from pr_agent.tools.pr_similar_issue import PRSimilarIssue
 from pr_agent.tools.pr_update_changelog import PRUpdateChangelog
 
@@ -444,6 +444,21 @@ def _record_review_run(action: str, pr_url: str, tool, outcome: str,
                 getattr(tool, "_static_triage_result", None))
         except Exception:
             triage = None
+        # P1-7: resolved-fraction over the tracked review-state findings, the
+        # same metric _log_outdated_rate emits as OUTDATED_RATE. Persisted on
+        # the run record so the dashboard can aggregate suggestion adoption.
+        outdated = None
+        if outcome == "success":
+            try:
+                metric = compute_outdated_rate(
+                    getattr(getattr(tool, "_review_state_result", None),
+                            "state", None))
+                if metric is not None:
+                    rate, resolved, total = metric
+                    outdated = {"rate": round(rate, 4),
+                                "resolved": resolved, "total": total}
+            except Exception:
+                outdated = None
         trigger = "auto" if get_settings().get("config.is_auto_command", False) else "command"
         try:
             level = str(get_settings().pr_reviewer.get("review_profile", "balanced") or "balanced")
@@ -459,6 +474,26 @@ def _record_review_run(action: str, pr_url: str, tool, outcome: str,
                 model = str(get_settings().config.get("model") or "")
             except Exception:
                 model = ""
+        # Persist the run's token/cache usage for the dashboard analytics.
+        # Omitted entirely when the provider reported nothing, so runs keep
+        # their old shape. cost_usd is only present when LiteLLM could price
+        # at least one call (config.output_run_cost gates collection).
+        token_usage = None
+        if details is not None:
+            try:
+                token_usage = {
+                    "prompt_tokens": details.prompt_tokens,
+                    "completion_tokens": details.completion_tokens,
+                    "cache_read_tokens": details.cache_read_tokens,
+                    "cache_creation_tokens": details.cache_creation_tokens,
+                    "total_tokens": details.total_tokens,
+                }
+                if details.known_cost_call_count and details.total_cost_usd > 0:
+                    token_usage["cost_usd"] = float(details.total_cost_usd)
+                if not any(token_usage.values()):
+                    token_usage = None
+            except Exception:
+                token_usage = None
         review_run_store.record_review_run(
             repo,
             pr,
@@ -474,6 +509,8 @@ def _record_review_run(action: str, pr_url: str, tool, outcome: str,
             score=score,
             author=_tool_pr_author(tool),
             triage=triage,
+            outdated=outdated,
+            token_usage=token_usage,
         )
     except Exception as e:
         get_logger().warning(f"Review-run store recording failed: {type(e).__name__}: {e}")

@@ -49,6 +49,41 @@ HISTORY_DIR = BASE_DIR / "history"
 BASELINE_PATH = BASE_DIR / "baseline.json"
 PR_AGENT_CLI = REPO_ROOT / "pr_agent" / "cli.py"
 
+# Named corpora selectable via `--corpus <name>` (a filesystem path also works).
+CORPUS_ALIASES = {
+    "default": DEFAULT_CORPUS_PATH,
+    "hard": BASE_DIR / "corpus" / "review_cases_hard.json",
+    "dimension": BASE_DIR / "cases" / "dimension_cases.json",
+    "extra": BASE_DIR / "cases" / "extra_cases.json",
+}
+
+# Filename -> canonical corpus key, used both for --corpus resolution and for
+# matching legacy history files that predate the top-level "corpus" field
+# (their corpus identity lives in config.corpus as a path).
+_CORPUS_KEY_BY_FILENAME = {
+    "review_cases.json": "default",
+    "review_cases_hard.json": "hard",
+    "dimension_cases.json": "dimension",
+    "extra_cases.json": "extra",
+}
+
+
+def _corpus_key_for_path(path) -> str:
+    name = Path(str(path)).name
+    return _CORPUS_KEY_BY_FILENAME.get(name, Path(str(path)).stem)
+
+
+def _resolve_corpus(arg: str) -> tuple[Path, str]:
+    """Resolve --corpus value (alias name or path) -> (path, corpus_key)."""
+    key = str(arg).strip()
+    if key in CORPUS_ALIASES:
+        return CORPUS_ALIASES[key], key
+    p = Path(key)
+    if not p.is_absolute():
+        cwd_candidate = Path.cwd() / p
+        p = cwd_candidate if cwd_candidate.exists() else REPO_ROOT / p
+    return p, _corpus_key_for_path(p)
+
 # Một case = 1 lần review thật (1+ LLM call). Timeout đủ rộng cho fallback chain
 # trong .secrets.toml [config].fallback_models khi gateway rate-limit.
 # Ensemble runs (SHINO_REVIEW_PASSES>1) make N sequential LLM calls inside one
@@ -118,6 +153,54 @@ def _config_snapshot(corpus_path: Path, total_cases: int, *, dry_run: bool, no_l
 def _load_cases(corpus_path: Path = DEFAULT_CORPUS_PATH) -> list[dict]:
     with open(corpus_path, "r", encoding="utf-8") as fh:
         return json.load(fh)["cases"]
+
+
+def _corpus_key_from_summary(data: dict) -> str | None:
+    """Corpus key of a history file: prefer the top-level "corpus" field,
+    fall back to deriving it from config.corpus for legacy files."""
+    key = data.get("corpus")
+    if isinstance(key, str) and key:
+        return key
+    cfg = data.get("config")
+    if isinstance(cfg, dict) and cfg.get("corpus"):
+        return _corpus_key_for_path(cfg["corpus"])
+    return None
+
+
+def _detect_flaky(
+    current_results: list[dict],
+    corpus_key: str,
+    history_dir: Path = HISTORY_DIR,
+) -> list[str]:
+    """Case ids that FAIL now but PASSED in the most recent prior run of the
+    same corpus. Only the single newest matching eval-*.json is consulted;
+    filenames are UTC-timestamped so name order == chronological order."""
+    try:
+        candidates = sorted(history_dir.glob("eval-*.json"), reverse=True)
+    except OSError:
+        return []
+    for path in candidates:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        if _corpus_key_from_summary(data) != corpus_key:
+            continue
+        prior = {
+            r.get("case_id"): r.get("verdict")
+            for r in data.get("results") or []
+            if isinstance(r, dict)
+        }
+        return [
+            r["case_id"]
+            for r in current_results
+            if r.get("verdict") == "FAIL"
+            and prior.get(r.get("case_id")) == "PASS"
+            and r.get("case_id")
+        ]
+    return []
 
 
 def _strip_logs(text: str) -> str:
@@ -328,6 +411,8 @@ def run_all(
     only_cases: list[str] | None = None,
     corpus_path: Path = DEFAULT_CORPUS_PATH,
 ) -> dict:
+    corpus_key = _corpus_key_for_path(corpus_path)
+    run_at = datetime.now(timezone.utc).isoformat()
     cases = _load_cases(corpus_path)
     if only_cases:
         wanted = set(only_cases)
@@ -336,8 +421,11 @@ def run_all(
     if no_llm:
         checks = _validate_corpus_diffs(cases)
         summary = {
-            "run_at": datetime.now(timezone.utc).isoformat(),
+            "run_at": run_at,
+            "timestamp": run_at,
             "mode": "no-llm",
+            "git_sha": _git_head(),
+            "corpus": corpus_key,
             "note": "Corpus diffs validated against the real parser only; "
                     "no LLM review or judge calls were made.",
             "diff_checks": checks,
@@ -349,6 +437,7 @@ def run_all(
             "recall_rate": None,
             "average_judge_score": None,
             "violations": [],
+            "flaky_cases": [],
             "results": [],
         }
         print(json.dumps(summary, ensure_ascii=False, indent=2))
@@ -440,9 +529,16 @@ def run_all(
     if avg_score < SCORE_THRESHOLD:
         violations.append(f"Điểm trung bình {avg_score:.2f} < {SCORE_THRESHOLD}")
 
+    # Flaky detection runs BEFORE this run's file is written, so the newest
+    # matching eval-*.json is always a prior run.
+    flaky_cases = _detect_flaky(results, corpus_key)
+
     summary = {
-        "run_at": datetime.now(timezone.utc).isoformat(),
+        "run_at": run_at,
+        "timestamp": run_at,
         "mode": "real-pipeline",
+        "git_sha": _git_head(),
+        "corpus": corpus_key,
         "total_cases": len(cases),
         "total_duration_seconds": total_duration,
         "recall_rate": round(recall_rate, 4),
@@ -451,6 +547,7 @@ def run_all(
         "false_positives": fp_rate,
         "average_judge_score": round(avg_score, 4),
         "violations": violations,
+        "flaky_cases": flaky_cases,
         "config": _config_snapshot(
             corpus_path, len(cases), dry_run=dry_run, no_llm=False
         ),
@@ -554,7 +651,18 @@ def _update_baseline(summary: dict) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Chạy Daily Eval AI-Review")
+    parser = argparse.ArgumentParser(
+        description="Chạy Daily Eval AI-Review",
+        epilog=(
+            "corpus: 'default' (corpus/review_cases.json), 'hard' "
+            "(corpus/review_cases_hard.json), 'dimension' "
+            "(cases/dimension_cases.json), 'extra' (cases/extra_cases.json), "
+            "hoặc đường dẫn file JSON corpus bất kỳ.\n"
+            "Non-default corpora are recorded in history but excluded from "
+            "--check-baseline gating unless --gate is passed."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     parser.add_argument("--dry-run", action="store_true", help="Chạy không tạo issue GitHub")
     parser.add_argument(
         "--no-llm",
@@ -579,17 +687,38 @@ def main() -> None:
     )
     parser.add_argument(
         "--corpus",
-        type=Path,
-        default=DEFAULT_CORPUS_PATH,
-        help="Đường dẫn file corpus JSON (mặc định evals/corpus/review_cases.json)",
+        default="default",
+        metavar="NAME_OR_PATH",
+        help=(
+            "Corpus để chạy: 'default', 'hard', 'dimension', 'extra', "
+            "hoặc đường dẫn file JSON (mặc định: default)"
+        ),
+    )
+    parser.add_argument(
+        "--gate",
+        action="store_true",
+        help="Ép --check-baseline/--update-baseline áp dụng cho corpus non-default",
     )
     args = parser.parse_args()
+    corpus_path, corpus_key = _resolve_corpus(args.corpus)
     summary = run_all(
-        dry_run=args.dry_run, no_llm=args.no_llm, only_cases=args.cases, corpus_path=args.corpus
+        dry_run=args.dry_run,
+        no_llm=args.no_llm,
+        only_cases=args.cases,
+        corpus_path=corpus_path,
     )
 
     gate_failures: list[str] = []
-    if args.check_baseline:
+    # Non-default corpora are exploratory: they record history but do not gate
+    # on baseline.json unless --gate explicitly opts in.
+    gate_enabled = args.gate or corpus_key == "default"
+    if args.check_baseline and not gate_enabled:
+        print(
+            f"[eval-gate] corpus '{corpus_key}' non-default — bỏ qua baseline gate "
+            "(dùng --gate để ép)",
+            file=sys.stderr,
+        )
+    if args.check_baseline and gate_enabled:
         gate_failures = _check_baseline(summary)
         if gate_failures:
             print("[eval-gate] BASELINE REGRESSION:", file=sys.stderr)
@@ -599,12 +728,19 @@ def main() -> None:
             print("[eval-gate] baseline OK", file=sys.stderr)
 
     if args.update_baseline:
-        try:
-            _update_baseline(summary)
-            print(f"[eval-gate] baseline.json updated từ run {summary.get('run_at')}", file=sys.stderr)
-        except RuntimeError as exc:
-            print(f"[eval-gate] --update-baseline failed: {exc}", file=sys.stderr)
-            gate_failures.append(str(exc))
+        if not gate_enabled:
+            print(
+                f"[eval-gate] corpus '{corpus_key}' non-default — bỏ qua "
+                "--update-baseline (dùng --gate để ép)",
+                file=sys.stderr,
+            )
+        else:
+            try:
+                _update_baseline(summary)
+                print(f"[eval-gate] baseline.json updated từ run {summary.get('run_at')}", file=sys.stderr)
+            except RuntimeError as exc:
+                print(f"[eval-gate] --update-baseline failed: {exc}", file=sys.stderr)
+                gate_failures.append(str(exc))
 
     if gate_failures:
         sys.exit(1)

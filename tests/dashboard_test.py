@@ -760,6 +760,132 @@ def test_analytics_resolution_empty_store(client):
     assert res["per_author"] == []
 
 
+def test_runs_outdated_passthrough_and_analytics(client):
+    repo = dashboard._REPO_ROOT
+    _write_runs(repo, [
+        _run_line(pr="1", outdated={"rate": 0.5, "resolved": 2, "total": 4}),
+        _run_line(pr="2", outdated={"rate": 1.0, "resolved": 3, "total": 3}),
+        _run_line(pr="3"),  # older record without the field
+        _run_line(pr="4", outdated={"rate": "bad", "resolved": "x",
+                                    "total": None}),
+        _run_line(pr="5", outdated="not-a-dict"),
+    ])
+    body = client.get("/api/dashboard/runs").json()
+    by_pr = {r["pr"]: r for r in body}
+    assert by_pr["1"]["outdated"] == {"rate": 0.5, "resolved": 2, "total": 4}
+    assert by_pr["2"]["outdated"]["rate"] == 1.0
+    assert by_pr["3"]["outdated"] is None
+    assert by_pr["4"]["outdated"] is None  # unparseable -> dropped
+    assert by_pr["5"]["outdated"] is None
+
+    an = client.get("/api/dashboard/analytics").json()
+    od = an["outdated"]
+    assert od["runs"] == 2
+    assert od["resolved"] == 5
+    assert od["total"] == 7
+    assert od["rate"] == round(5 / 7, 4)
+
+
+def test_analytics_outdated_empty_store(client):
+    body = client.get("/api/dashboard/analytics").json()
+    od = body["outdated"]
+    assert od["runs"] == 0
+    assert od["resolved"] == 0
+    assert od["total"] == 0
+    assert od["rate"] is None
+
+
+def test_runs_token_fields_passthrough(client):
+    repo = dashboard._REPO_ROOT
+    _write_runs(repo, [
+        _run_line(pr="1", prompt_tokens=1000, completion_tokens=200,
+                  cache_read_tokens=400, cache_creation_tokens=10,
+                  total_tokens=1200, cost_usd=0.05),
+        _run_line(pr="2", prompt_tokens="oops", cost_usd="bad"),
+        _run_line(pr="3"),
+    ])
+    body = client.get("/api/dashboard/runs").json()
+    by_pr = {r["pr"]: r for r in body}
+    assert by_pr["1"]["prompt_tokens"] == 1000
+    assert by_pr["1"]["cache_read_tokens"] == 400
+    assert by_pr["1"]["total_tokens"] == 1200
+    assert by_pr["1"]["cost_usd"] == 0.05
+    # Uncoercible values normalize to None like the other numeric fields.
+    assert by_pr["2"]["prompt_tokens"] is None
+    assert by_pr["2"]["cost_usd"] is None
+    # Old records without the fields still work.
+    assert by_pr["3"]["prompt_tokens"] is None
+    assert by_pr["3"]["cost_usd"] is None
+
+
+def test_analytics_tokens_section(client):
+    repo = dashboard._REPO_ROOT
+    today = time.strftime("%Y-%m-%d", time.gmtime())
+    _write_runs(repo, [
+        _run_line(pr="1", model="m1", ts=f"{today}T01:00:00Z",
+                  prompt_tokens=1000, completion_tokens=200,
+                  cache_read_tokens=400, cache_creation_tokens=50,
+                  total_tokens=1200, cost_usd=0.10),
+        _run_line(pr="2", model="m1", ts=f"{today}T02:00:00Z",
+                  prompt_tokens=500, completion_tokens=100,
+                  cache_read_tokens=100, total_tokens=600,
+                  cost_usd=0.05),
+        # Outside the 14-day per_day window but still counted in totals.
+        _run_line(pr="3", model="m2", ts="2020-01-01T00:00:00Z",
+                  prompt_tokens=100, completion_tokens=50,
+                  total_tokens=150),
+        _run_line(pr="4"),  # no token fields -> not a token run
+    ])
+    body = client.get("/api/dashboard/analytics").json()
+    t = body["tokens"]
+    assert t["runs"] == 3
+    assert t["totals"] == {
+        "prompt_tokens": 1600, "completion_tokens": 350,
+        "cache_read_tokens": 500, "cache_creation_tokens": 50,
+        "total_tokens": 1950, "cost_usd": 0.15,
+    }
+    assert t["cache_hit_rate"] == round(500 / 1600, 4)
+    assert len(t["per_day"]) == 14
+    per_day = {d["date"]: d for d in t["per_day"]}
+    assert per_day[today]["prompt_tokens"] == 1500
+    assert per_day[today]["completion_tokens"] == 300
+    assert per_day[today]["cache_read_tokens"] == 500
+    assert per_day[today]["total_tokens"] == 1800
+    assert per_day[today]["cost_usd"] == 0.15
+    # A day with token runs but no cost data omits the key.
+    assert all("cost_usd" not in d
+               for d in t["per_day"] if d["date"] != today)
+    by_model = {m["model"]: m for m in t["per_model"]}
+    assert by_model["m1"]["runs"] == 2
+    assert by_model["m1"]["prompt_tokens"] == 1500
+    assert by_model["m1"]["cost_usd"] == 0.15
+    assert by_model["m2"]["runs"] == 1
+    assert by_model["m2"]["total_tokens"] == 150
+    assert "cost_usd" not in by_model["m2"]
+
+
+def test_analytics_tokens_empty_and_no_cost(client):
+    repo = dashboard._REPO_ROOT
+    _write_runs(repo, [
+        _run_line(pr="1"),
+        _run_line(pr="2", prompt_tokens=100, completion_tokens=20,
+                  total_tokens=120),  # tokens but no cost anywhere
+    ])
+    body = client.get("/api/dashboard/analytics").json()
+    t = body["tokens"]
+    assert t["runs"] == 1
+    assert t["totals"]["prompt_tokens"] == 100
+    assert "cost_usd" not in t["totals"]
+    assert all("cost_usd" not in d for d in t["per_day"])
+    # prompt_tokens > 0 but cache_read is 0 -> rate is 0.0, still computable.
+    assert t["cache_hit_rate"] == 0.0
+
+
+def test_analytics_tokens_empty_store(client):
+    body = client.get("/api/dashboard/analytics").json()
+    assert body["tokens"] == {}
+
+
 # ---------------------------------------------------------------------------
 # /api/dashboard/eval/run + /api/dashboard/eval/jobs
 # ---------------------------------------------------------------------------
@@ -794,7 +920,7 @@ def test_eval_run_spawns_detached(client, eval_jobs, monkeypatch, tmp_path):
     body = r.json()
     assert body["pid"] == 4321 and body["job_id"].startswith("eval-")
     argv = spawned["argv"]
-    assert argv[1].endswith("evals/runner.py")
+    assert argv[1].replace("\\", "/").endswith("evals/runner.py")
     assert "--no-llm" in argv
     assert spawned["kwargs"].get("shell") in (None, False)  # never shell=True
     assert spawned["kwargs"].get("start_new_session") is True
@@ -865,6 +991,12 @@ def test_settings_schema_shape(client):
                                  "object", "unknown")
     keys = {f["key"] for g in body["groups"] for f in g["fields"]}
     assert "model" in keys and "num_max_findings" in keys
+    # Every whitelisted field carries a human-readable label distinct from
+    # its raw config key.
+    for g in body["groups"]:
+        for f in g["fields"]:
+            assert isinstance(f.get("label"), str) and f["label"].strip()
+            assert f["label"] != f["key"]
     # Schema must never expose secret-shaped keys.
     blob = json.dumps(body)
     for bad in ("private_key", "webhook_secret", "user_token", "api_key"):
@@ -1171,6 +1303,99 @@ def test_pr_detail_cache(client, monkeypatch):
     assert len(calls) == 1  # second hit served from the 60s TTL cache
 
 
+class _FakeCompare:
+    def __init__(self, files):
+        self.files = files
+
+
+class _FakeCompareFile:
+    def __init__(self, filename, previous_filename=None):
+        self.filename = filename
+        self.previous_filename = previous_filename
+
+
+class _FakeCompareRepo:
+    def __init__(self, files):
+        self._files = files
+
+    def compare(self, base, head):
+        return _FakeCompare(self._files)
+
+
+def _stub_pr_head_sha(monkeypatch, head_sha):
+    def fake_fetch(repo, pr_number):
+        return ({
+            "title": "t", "state": "open", "user": "u", "additions": 1,
+            "deletions": 0, "changed_files": 1, "html_url": "u",
+            "base_ref": "main", "head_ref": "b", "head_sha": head_sha,
+        }, [])
+    monkeypatch.setattr(dashboard, "_fetch_pr_detail", fake_fetch)
+
+
+def _stub_compare(monkeypatch, files):
+    class _GH:
+        def get_repo(self, repo):
+            return _FakeCompareRepo(files)
+    monkeypatch.setattr(dashboard, "_github_client", _GH)
+
+
+def _stale_pr_setup(monkeypatch, pr, touched):
+    _write_runs(dashboard._REPO_ROOT, [
+        _run_line(pr=pr, repo="acme/widgets", outcome="success",
+                  head_sha="runsha0001",
+                  findings=[{"file": "src/a.py", "title": "f"}]),
+    ])
+    _stub_pr_head_sha(monkeypatch, "headsha999")
+    _stub_compare(monkeypatch, touched)
+
+
+def test_pr_detail_stale_scope_findings(client, monkeypatch):
+    _stale_pr_setup(monkeypatch, "21", [
+        _FakeCompareFile("src/a.py"), _FakeCompareFile("src/b.py")])
+    body = client.get("/api/dashboard/pr",
+                      params={"repo": "acme/widgets", "pr": "21"}).json()
+    assert body["stale"]["scope"] == "findings"
+    assert body["stale"]["overlap"] == ["src/a.py"]
+    assert body["stale"]["touched"] == 2
+
+
+def test_pr_detail_stale_scope_none(client, monkeypatch):
+    _stale_pr_setup(monkeypatch, "22", [
+        _FakeCompareFile("src/b.py"), _FakeCompareFile("docs/c.md")])
+    body = client.get("/api/dashboard/pr",
+                      params={"repo": "acme/widgets", "pr": "22"}).json()
+    assert body["stale"]["scope"] == "none"
+    assert body["stale"]["overlap"] == []
+
+
+def test_pr_detail_stale_scope_unknown_on_error(client, monkeypatch):
+    _write_runs(dashboard._REPO_ROOT, [
+        _run_line(pr="23", repo="acme/widgets", outcome="success",
+                  head_sha="runsha0001",
+                  findings=[{"file": "src/a.py", "title": "f"}]),
+    ])
+    _stub_pr_head_sha(monkeypatch, "headsha999")
+
+    def _raise():
+        raise RuntimeError("api down")
+    monkeypatch.setattr(dashboard, "_github_client", _raise)
+    body = client.get("/api/dashboard/pr",
+                      params={"repo": "acme/widgets", "pr": "23"}).json()
+    assert body["stale"]["scope"] == "unknown"
+
+
+def test_pr_detail_stale_none_when_sha_matches(client, monkeypatch):
+    _write_runs(dashboard._REPO_ROOT, [
+        _run_line(pr="24", repo="acme/widgets", outcome="success",
+                  head_sha="same-sha",
+                  findings=[{"file": "src/a.py", "title": "f"}]),
+    ])
+    _stub_pr_head_sha(monkeypatch, "same-sha")
+    body = client.get("/api/dashboard/pr",
+                      params={"repo": "acme/widgets", "pr": "24"}).json()
+    assert body["stale"] is None
+
+
 def test_cap_file_patches_budget(monkeypatch):
     monkeypatch.setattr(dashboard, "_PR_DETAIL_PATCH_BUDGET", 100)
     files = [
@@ -1189,3 +1414,91 @@ def test_cap_file_patches_budget(monkeypatch):
     # stats always present
     assert all(set(f) == {"filename", "status", "additions", "deletions",
                           "patch", "patch_truncated"} for f in out)
+
+
+def test_codebase_scan_shape(client, tmp_path, monkeypatch):
+    src = tmp_path / "repo" / "pkg"
+    src.mkdir(parents=True)
+    (src / "app.py").write_text(
+        "import pickle\n"
+        "def f(x):\n"
+        "    return eval(x)\n"
+        "def g():\n"
+        "    db.execute(f\"SELECT * FROM t WHERE id={1}\")\n"
+        "# TODO: fix\n", encoding="utf-8")
+    monkeypatch.setattr(dashboard, "_SCAN_CACHE",
+                        {"ts": 0.0, "payload": None})
+    r = client.get("/api/dashboard/scan")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["files_scanned"] >= 1
+    assert body["findings_total"] >= 3
+    rules = {f["rule"] for f in body["findings"]}
+    assert {"eval-call", "sql-string-interp", "todo-fixme"} <= rules
+    sev = {f["rule"]: f["severity"] for f in body["findings"]}
+    assert sev["eval-call"] == "high"
+    # second call served from cache
+    r2 = client.get("/api/dashboard/scan")
+    assert r2.json()["generated_at"] == body["generated_at"]
+
+
+def test_wiki_repo_list(client):
+    r = client.get("/api/dashboard/wiki")
+    assert r.status_code == 200
+    body = r.json()
+    assert "repos" in body
+    assert body["repos"][0]["local"] is True
+
+
+def test_wiki_local_payload(client, tmp_path, monkeypatch):
+    monkeypatch.setenv("AI_REVIEW_REPO_MEMORY", str(tmp_path / "mem"))
+    r = client.get("/api/dashboard/wiki?repo=local")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["available"] is True
+    assert body["generated"] is False
+    assert "file_count" in body["stats"]
+
+
+def test_wiki_remote_requires_gitnexus(client):
+    r = client.get("/api/dashboard/wiki?repo=owner/repo")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["available"] is False
+    assert body["reason"] == "gitnexus_required"
+
+
+def test_wiki_parse_markdown():
+    md = ("# My Repo\nintro paragraph that is definitely long enough to keep.\n\n"
+          "## Architecture\nSome **bold** text and `code`.\n\n"
+          "| A | B |\n|---|---|\n| 1 | 2 |\n\n"
+          "## Security\n- item one\n- item two\n")
+    pages = dashboard._parse_wiki_markdown(md, "repo")
+    assert [p["title"] for p in pages] == ["Overview", "Architecture", "Security"]
+    assert "bold" in pages[1]["content"]
+    assert pages[2]["content"].count("- item") == 2
+
+
+def test_wiki_generate_persists(client, tmp_path, monkeypatch):
+    monkeypatch.setenv("AI_REVIEW_REPO_MEMORY", str(tmp_path / "mem"))
+
+    async def _no_llm(ctx, repo_name):
+        return []
+
+    monkeypatch.setattr(dashboard, "_wiki_llm_pages", _no_llm)
+    r = client.post("/api/dashboard/wiki/generate", json={"repo": "local"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["ok"] is True and body["generated"] is True
+    assert body["pages"] and body["generator"] == "structural"
+    # Saved doc is served on subsequent reads.
+    r2 = client.get("/api/dashboard/wiki?repo=local")
+    assert r2.json()["generated"] is True
+    assert r2.json()["updated_at"] == body["updated_at"]
+    # Repo list reflects the saved wiki.
+    repos = client.get("/api/dashboard/wiki").json()["repos"]
+    assert repos[0]["has_wiki"] is True
+    assert repos[0]["wiki_pages"] == len(body["pages"])
+    r3 = client.post("/api/dashboard/wiki/generate", json={"repo": "owner/x"})
+    assert r3.json()["ok"] is False
+    assert r3.json()["error"] == "gitnexus_required"

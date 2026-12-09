@@ -97,6 +97,12 @@ SCORE_BASE = 5.0
 SCORE_SEVERITY_PENALTY = {"P0": 1.5, "P1": 0.8, "P2": 0.3, "P3": 0.1}
 SCORE_DEFAULT_CONFIDENCE = 0.75
 
+# Token/cache usage fields persisted from the run's RunDetails collector.
+# Omitted entirely when the caller has no usage to report.
+TOKEN_USAGE_INT_FIELDS = ("prompt_tokens", "completion_tokens",
+                          "cache_read_tokens", "cache_creation_tokens",
+                          "total_tokens")
+
 # Compact static-triage payload bounds for the run record.
 TRIAGE_MAX_ITEMS = 10
 TRIAGE_TITLE_CHARS = 140
@@ -307,6 +313,32 @@ def compute_review_score(issues: Iterable[Any] | None) -> float:
             confidence = SCORE_DEFAULT_CONFIDENCE
         score -= penalty * (0.5 + 0.5 * confidence)
     return round(max(0.0, min(SCORE_BASE, score)), 1)
+
+
+# Verdict bands shared with the dashboard artifact panel (web/app.js
+# artifactVerdict): request_changes on any P0 or score < 1.5, then
+# changes_suggested < 3.0, approve_comments < 4.25, else approve.
+SCORE_VERDICT_BANDS = ((1.5, "request_changes"), (3.0, "changes_suggested"),
+                       (4.25, "approve_comments"))
+
+
+def score_verdict(score: Any, p0_count: int = 0) -> str | None:
+    """Artifact verdict label for a 0-5 score; None when score is unusable."""
+    if score is None or isinstance(score, bool):
+        return None
+    try:
+        value = float(score)
+    except (TypeError, ValueError):
+        return None
+    if not 0.0 <= value <= SCORE_BASE:
+        return None
+    if (p0_count or 0) > 0 or value < SCORE_VERDICT_BANDS[0][0]:
+        return "request_changes"
+    if value < SCORE_VERDICT_BANDS[1][0]:
+        return "changes_suggested"
+    if value < SCORE_VERDICT_BANDS[2][0]:
+        return "approve_comments"
+    return "approve"
 
 
 def summarize_static_triage(result, max_items: int = TRIAGE_MAX_ITEMS) -> dict | None:
@@ -637,6 +669,8 @@ def record_review_run(
     score: float | None = None,
     author: str = "",
     triage: dict | None = None,
+    outdated: dict | None = None,
+    token_usage: dict | None = None,
     path: Path | None = None,
 ) -> dict | None:
     """Append one run record and update the failure streak; never raises.
@@ -646,10 +680,15 @@ def record_review_run(
     :func:`summarize_finding_details`, stored under ``findings``; pass an empty
     list or None for non-review commands. ``score`` is the 0-5 merge-readiness
     score from :func:`compute_review_score` (clamped/rounded on store),
-    ``author`` the PR author login, and ``triage`` the compact dict from
-    :func:`summarize_static_triage` — all optional and omitted when empty.
-    ``path`` overrides the runs file location (tests). Returns the recorded
-    dict, or None when the write failed.
+    ``author`` the PR author login, ``triage`` the compact dict from
+    :func:`summarize_static_triage`, and ``outdated`` the resolved-fraction
+    metric ``{"rate", "resolved", "total"}`` from
+    ``pr_reviewer.compute_outdated_rate`` — all optional and omitted when
+    empty. ``token_usage`` is an optional dict with the
+    :data:`TOKEN_USAGE_INT_FIELDS` counters plus ``cost_usd``; only the keys
+    present and coercible are stored, so records without usage keep their
+    shape. ``path`` overrides the runs file location (tests). Returns the
+    recorded dict, or None when the write failed.
     """
     try:
         findings = findings or {}
@@ -680,11 +719,32 @@ def record_review_run(
                     max(0.0, min(SCORE_BASE, float(score))), 1)
             except (TypeError, ValueError):
                 pass
+        verdict = score_verdict(record.get("score"),
+                                int(findings.get("p0_count") or 0))
+        if verdict:
+            record["verdict"] = verdict
         author_text = _clip_text(author, _MAX_TEXT_FIELD_CHARS)
         if author_text:
             record["author"] = author_text
         if isinstance(triage, dict) and triage:
             record["triage"] = triage
+        if isinstance(outdated, dict) and outdated:
+            record["outdated"] = outdated
+        if isinstance(token_usage, dict):
+            for key in TOKEN_USAGE_INT_FIELDS:
+                value = token_usage.get(key)
+                if value is None or isinstance(value, bool):
+                    continue
+                try:
+                    record[key] = int(value)
+                except (TypeError, ValueError):
+                    continue
+            cost = token_usage.get("cost_usd")
+            if cost is not None and not isinstance(cost, bool):
+                try:
+                    record["cost_usd"] = round(float(cost), 6)
+                except (TypeError, ValueError):
+                    pass
         _bound_record_size(record)
         target = path or runs_path()
         with _lock:

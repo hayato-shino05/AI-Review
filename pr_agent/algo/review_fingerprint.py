@@ -38,6 +38,11 @@ _STATE_FINGERPRINT_KEY = "review_fingerprint"
 # Real hunk headers look like "@@ -12,4 +12,7 @@"; requiring the "-<digit>"
 # keeps a stray context/content line starting with "@@" from opening a hunk.
 _HUNK_HEADER_RE = re.compile(r"^@@ -\d")
+# Full ``@@ -a,b +c,d @@`` header; captures the head-side start and count.
+_HUNK_RANGE_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+# Bound the ranges one patch can contribute; a pathological hunk count must
+# not turn addressed-detection into unbounded work.
+_MAX_PATCH_LINE_RANGES = 4096
 _FILE_HEADER_RE = re.compile(
     r"^(diff --git |index |new file mode|deleted file mode|old mode|new mode|"
     r"similarity index|dissimilarity index|rename from|rename to|copy from|"
@@ -93,6 +98,33 @@ def _patch_entry_lines(patch: str) -> tuple[list[str], list[str]]:
         if line.strip() and not _FILE_HEADER_RE.match(line)
     ]
     return body_lines, []
+
+
+def parse_patch_new_line_ranges(patch: str) -> list[tuple[int, int]]:
+    """Head-side (``+``) line ranges a unified-diff patch touches, inclusive.
+
+    Each ``+start,count`` hunk header contributes ``(start, start+count-1)``;
+    a pure-deletion hunk (``count`` 0, or the position-only ``+c`` form)
+    collapses to the single line the deletion sits at so findings anchored
+    there still intersect. Returns ``[]`` when the patch has no hunks —
+    callers treat that as "no line data", never as "nothing changed".
+    """
+    ranges: list[tuple[int, int]] = []
+    for line in str(patch or "").split("\n"):
+        if len(ranges) >= _MAX_PATCH_LINE_RANGES:
+            break
+        match = _HUNK_RANGE_RE.match(line)
+        if match is None:
+            continue
+        start = int(match.group(1))
+        count = int(match.group(2)) if match.group(2) is not None else 1
+        if count <= 0:
+            # Deletion-only hunk: ``+c,0`` means "after head line c".
+            anchor = max(1, start)
+            ranges.append((anchor, anchor))
+        else:
+            ranges.append((max(1, start), start + count - 1))
+    return ranges
 
 
 def _file_field(file: Any, *names: str) -> str:

@@ -42,6 +42,37 @@ class ModelTypeValidator:
         return 'gpt' in model_name or re.match(r"^o[1-9](-mini|-preview)?$", model_name)
 
 
+# Opt-in fast token estimate for large texts (SHINO_FAST_TOKEN_ESTIMATE=1).
+# rust_accel.estimate_tokens_fast counts word-like runs plus non-word bytes;
+# measured ~0.4-0.5x the tiktoken count on code/diff input, so it is a looser
+# estimate that can change budget-clipping decisions. It is therefore never
+# used by default and only for texts above _FAST_ESTIMATE_MIN_CHARS where the
+# exact encoder pass is the dominant cost. force_accurate counting is
+# unaffected.
+_FAST_ESTIMATE_ENV = "SHINO_FAST_TOKEN_ESTIMATE"
+_FAST_ESTIMATE_MIN_CHARS = 1000
+
+
+def _fast_token_estimate(text: str) -> int | None:
+    """Return the native token estimate, or None when the fast path is off.
+
+    Requires the SHINO_FAST_TOKEN_ESTIMATE env flag, a large enough input,
+    and the native library (the pure-Python fallback is slower than tiktoken
+    for large texts, so it is not a speedup).
+    """
+    if len(text) <= _FAST_ESTIMATE_MIN_CHARS:
+        return None
+    if os.environ.get(_FAST_ESTIMATE_ENV, "").strip().lower() not in ("1", "true", "on", "yes"):
+        return None
+    try:
+        from pr_agent.algo import rust_accel
+        if not rust_accel.is_native_loaded():
+            return None
+        return rust_accel.estimate_tokens_fast(text)
+    except Exception:
+        return None
+
+
 class TokenEncoder:
     _encoder_instance = None
     _model = None
@@ -329,6 +360,11 @@ class TokenHandler:
         Returns:
         The number of tokens in the patch string.
         """
+        if not force_accurate:
+            fast_estimate = _fast_token_estimate(patch)
+            if fast_estimate is not None:
+                return fast_estimate
+
         encoder_estimate = len(self.encoder.encode(patch, disallowed_special=()))
 
         # If an estimate is enough (for example, where the maximal allowed tokens is

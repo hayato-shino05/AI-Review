@@ -1,6 +1,6 @@
 # Shino AI Review (PR-Agent Custom Engine)
 
-Customized Qodo PR-Agent automated AI code reviewer, customized for tri-lingual review (`ja`, `vi`, `en`), GitHub App integration with RS256 token authentication, pixel-perfect benchmark formatting (Greptile PR Body review block + Cubic XML violation review summaries), and a hardened review pipeline: elite tri-lingual review instructions on every entry path, a second-pass finding verifier, confidence gating, fuzzy dedup, prompt-bound secret redaction, skip-unchanged fingerprinting, delta/incremental re-review, per-repo instruction injection, thread auto-resolution, an optional commit-status check, and a CI severity gate. A localhost ops dashboard (`/dashboard/`) exposes run history, analytics, eval jobs, settings editing, and a live log stream.
+Customized Qodo PR-Agent automated AI code reviewer, customized for tri-lingual review (`ja`, `vi`, `en`), GitHub App integration with RS256 token authentication, pixel-perfect benchmark formatting (Greptile PR Body review block + Cubic XML violation review summaries), and a hardened review pipeline: elite tri-lingual review instructions on every entry path, a second-pass finding verifier, confidence gating, fuzzy dedup, prompt-bound secret redaction, skip-unchanged fingerprinting, delta/incremental re-review, per-repo instruction injection, thread auto-resolution, an optional commit-status check, and a CI severity gate. A localhost ops dashboard (`/dashboard/`) exposes run history and PR analytics, eval jobs and benchmarks, persisted per-repo wiki docs, a static codebase scan, settings editing, and a live log stream.
 
 ## Overview
 
@@ -19,9 +19,16 @@ Shino AI Review is a GitHub App webhook server built on FastAPI with `uvloop`/`h
 - **Skip-unchanged + Circuit Breaker + Repo Memory** (`pr_agent/algo/review_fingerprint.py`, `circuit_state.py`, `repo_memory.py`): a content fingerprint of the PR's own diff (hunk headers and context excluded) skips auto-triggered reviews when nothing review-relevant changed — manual runs never skip. Per-model circuit breakers persist across processes via `$SHINO_CIRCUIT_STATE_FILE` (default `<repo_memory>/.circuit_state.json`); repo memory location resolves via `AI_REVIEW_REPO_MEMORY`.
 - **Delta Review** (`pr_agent/algo/pr_processing.py`): on `synchronize` pushes, `delta_review_enabled` scopes `/review` to files changed since the last-reviewed head SHA (GitHub compare API), with a watermark persisted in `repo_memory/delta_state.json`. Fail-open: missing state, compare errors, or an empty scoped file set all fall back to a full review. Default off.
 - **Per-Repo Instructions** (`repo_instructions_enabled`): fetches `.shino-review.md`, `.github/shino-review.md`, `AGENTS.md`, or `CLAUDE.md` (first match, ~8KB cap) from the PR base ref and injects it as an untrusted `REPO INSTRUCTIONS` section. Missing file or fetch failure is a no-op.
+- **Repo Review Config** (`.shino-review.json`, `pr_agent/algo/repo_review_config.py`): deterministic per-repo tuning fetched through the git provider (local checkout preferred, mtime-keyed) — `ignorePatterns`, `strictness`, `autoReview` triggers, `reviewDrafts`, `oncePerPr`, `prFilters`, `commentRouting`, display flags, `autoEffort`, `mergeRiskLabels`/`reviewEffortLabels`, `preMergeChecks`, `tools` toggles, `findingSections`, `maxFiles`/`maxHunks` overrides. Absent or unreadable file yields `{}` — zero behavior change, no LLM cost.
+- **Comment Routing & Display**: the `commentRouting` block is the per-repo inline opt-in even when global `inline_key_issues=false`; `inlineMinSeverity` (P0–P3) floors which findings go inline, `maxInlineFindings`/`maxSummaryFindings` cap placements. `showResolvedFindings` renders a collapsed resolved-findings section on re-reviews; `showContextSources` adds a `<sub>Context: …</sub>` footer listing verifiably-used context feeds; the merge-readiness footer gains deterministic factor hints below score 4.0.
+- **PR Filters** (`prFilters` in `.shino-review.json`, auto-review gate only): `labels`/`excludeLabels`, `authors`/`excludeAuthors`, `branches`/`excludeBranches`, plus `ignoreTitles` (case-insensitive regex), `allowOnlyFolders` (fnmatch over PR file names via bounded API call, fail-open), and `ignoreBotAuthors` (case-insensitive substring on login).
 - **Thread Resolution** (`resolve_fixed_review_threads`): when a complete review run marks a previous finding RESOLVED, the GitHub review thread carrying our earlier inline comment is resolved — batched GraphQL mutations, marker + file/header/lines heuristic matching, capped at `resolve_fixed_review_threads_max` (20). Best-effort; failures never block the review.
 - **Commit Status Check** (`review_status_check_enabled`, default off): after a run, posts an `ai-review/shino` commit status on the PR head SHA — success with a findings summary, failure on review error. Best-effort, GitHub only.
 - **Context Enrichment** (`shino_context_enricher.py`): path-based rules discovery (`.shino/rules.yaml`, `.coderabbit.yaml`, `.greptile/rules.md`), linked issue context (`Closes #N` → acceptance criteria), developer feedback learning (false positive / intentional suppression), calibrated confidence score (1/5 – 5/5), and real diff summary. Runs on both the single-shot and chunked review paths.
+- **Repo Knowledge + Existence Checks** (`pr_agent/algo/repo_knowledge.py`, `existence_check.py`, `verifier_repo_context.py`, `crossfile_context.py`): deterministic repo-context layer closing the diff-only blind spot — ref extraction resolves changed-file imports/classes/route registrations into a fenced `REPO KNOWLEDGE` prompt block (missing files/symbols, resolved refs, model excerpts, `CALLEE CONTEXT` depth-2, `API ROUTE CONTEXT` frontend→backend chains, `PROJECT CONTEXT` from intent docs); `existence_check` injects `[P1]` findings for high-confidence misses (missing files, imports, classes, SQL tables) pre-review and re-verifies published "undefined/missing" claims post-review; the finding verifier gets a bounded `REPO EVIDENCE` block so it can CONFIRM/REFUTE against real repo content. Repo view is cached as an index + reused shallow clones (`existence_check_index_cache_ttl_seconds`, default 6h). Per-repo scoping via `repo_context_repos`/`repo_context_exclude_repos`/`crossfile_context_repos`; all fail open.
+- **Business-Logic Second Pass** (`pr_agent/algo/business_logic_review.py`, opt-in `business_logic_pass_enabled=false`): one extra model call re-reads the same diff plus the `repo_context` block hunting workflow-level defects the line-focused pass misses (UI/API contract mismatches, batch-vs-per-item semantics, state loss across pagination, error paths that strand the UI). Findings dedupe against existing ones and merge before verification; the diff is chunked on file boundaries (`business_logic_pass_max_chunks`, `business_logic_pass_max_chunk_tokens`) with per-call timeout. Default off — free-tier models could not complete large-diff calls in benchmarks.
+- **Learnings Loop** (`pr_agent/algo/repo_learnings.py`, `learnings_enabled=true`): human replies to our published review comments are captured via the `pull_request_review_comment` webhook into `repo_memory/learnings/<owner>__<repo>.jsonl` and injected back into prompts as a bounded, explicitly-untrusted `TEAM FEEDBACK` section (`learnings_max_chars=1500`) so recurring rejected patterns temper future reviews. Capture and injection both fail open.
+- **Coalescing Scheduler + Token-Budget Shedding** (`github_app.py::_dispatch_coalesced`, `pr_reviewer.py`): N retriggers on the same PR coalesce into ≤1 rerun of the newest request with a queued-ack comment; auto-command/retrigger failures post a notice instead of failing silently. When a prompt exceeds the token budget, `repo_context` inner sections shed in a fixed priority order — `GITNEXUS SYMBOL CONTEXT` / `API ROUTE CONTEXT` / `CALLEE CONTEXT` and model excerpts first, tiny deterministic existence checks (`MISSING FILES`/`MISSING SYMBOLS`) last — so a smaller-context review still runs instead of failing.
 - **Chunked Reviews**: sequential chunk loop with an `<already_found_findings>` rolling summary (untrusted-labeled) so later chunks do not repeat earlier findings; `semantic_chunking` (default off) keeps import-linked files contiguous; Rust-native `shino_score_file` sorts files by risk.
 - **Static Triage (opt-in, not yet wired)** (`pr_agent/algo/static_triage.py`): standalone linter triage module gated by `SHINO_STATIC_TRIAGE` (default off); 15 linter integrations (ruff, bandit, flake8, pylint, mypy, eslint, tsc, semgrep, phpcs, phpstan, shellcheck, rubocop, golangci-lint, clang-tidy, clang-format). Not yet integrated into the review pipeline.
 - **CI Severity Gate** (`pr_agent/cli.py`): `SHINO_REVIEW_CI_GATE=off|findings|strict` maps review output to exit codes 0 (pass), 2 (actionable findings), 8 (hard fail / blocking severity). Default off.
@@ -35,42 +42,49 @@ Shino AI Review is a GitHub App webhook server built on FastAPI with `uvloop`/`h
 - **Two-Axis Isolated Audit**: Axis 1 checks standards/clean code (12 Fowler Code Smells, 5-Question Test Gate); Axis 2 checks spec conformance (acceptance criteria, missing requirements, scope creep).
 - **Elite Review Instructions Everywhere**: severity ladder ([BLOCKING]/[IMPORTANT]/[NIT]/[QUESTION]), 4-tier triage ([Actionable]/[Informational]/[Already-Addressed]/[False-Positive]), evidence labels ([measured]/[inferred]/[guess]), and an engine-rendered YAML output contract — injected for `vi`, `ja`, `en` on webhook, `/retrigger`, CLI, and the Rust gateway path.
 - **Generate→Verify Loop**: a second cheap-model pass verifies each finding against the diff (refute-first), assigns calibrated confidence 0–1, and drops refuted findings before publishing; sub-threshold findings are demoted or dropped.
+- **Structured Assessment Fields** (`require_risk_assessment`, `require_failure_modes`, `require_merge_recommendation`): config-gated review-output fields — overall `risk_level` (low/medium/high), up to three concrete `failure_modes` with detection/coverage notes, and a merge recommendation — merged across chunks and rendered in the published review, run store, and dashboard.
 - **Structured XML Violation Tags**: machine-parsable `<review_findings>` blocks for AI coding subagent remediation handoff.
 - **Review Loop Governance**: max 3 rounds hard stop, scoped commit review from round 2 onwards, batch review thread resolution via GitHub GraphQL aliases.
 - **Large PR Risk-Priority Chunking**: Rust-native `shino_score_file` sorts files by risk so high-risk files are reviewed first; chunked runs carry a rolling prior-findings summary.
 - **Skip-unchanged Reviews**: auto-triggered runs skip the LLM pass when the PR's own diff fingerprint is unchanged; manual runs always review.
 - **Delta Reviews**: synchronize pushes can re-review only files changed since the last-reviewed SHA (fail-open to full review).
+- **Repo-Context Verification**: deterministic repo knowledge (missing files/symbols, resolved refs, callee depth-2, API route chains, project context), pre/post-review existence checks, and a `REPO EVIDENCE` block for the verifier — catches bugs invisible from the diff alone.
+- **Business-Flow Pass + Learnings**: opt-in second pass for workflow-level defects (default off, chunked, fail-open); human review replies feed a bounded untrusted `TEAM FEEDBACK` block back into future prompts.
 - **Per-Repo Instructions**: repo-shipped instruction files (`.shino-review.md`, `AGENTS.md`, `CLAUDE.md`, …) steer reviews as untrusted context.
 - **Auto Thread Hygiene**: threads carrying findings a later run marks RESOLVED are resolved automatically (bounded per run).
+- **Addressed Detection**: on complete reviews, findings whose anchored lines were modified by commits since the last review are marked addressed in the persisted finding state (`review_finding_state.py`) — mechanically detected, distinct from the model's [Already-Addressed] triage — and stop re-posting on later pushes.
 - **One-Click Fixes**: findings whose issue body contains a well-formed ` ```suggestion ` fence keep the fence so GitHub renders its native "Commit suggestion" UI (opt-in).
 - **Prompt Secret Redaction**: credential-shaped content is `[REDACTED]` before any diff text reaches a model provider.
 - **Interactive Re-trigger Button**: SVG retrigger badge (dark/light mode) linking to `/retrigger` webhook endpoint.
+- **PR Comment Commands**: `/checks` posts a deduped-per-SHA CI check-run/commit-status failure summary for the PR head; `/labels` suggests labels deterministically from title/keywords/changed paths (zero LLM cost); `/pause` (`/ignore`) and `/resume` toggle auto-reviews per PR; `/rate` (`/rate-limit`, `/limits`, `/quota`) shows usage and circuit-breaker status; `/repo-config` (`/configuration`) shows the resolved `.shino-review.json`; `/resolve` resolves this app's open review threads; `/review full` (or `/full`) forces a full-diff review bypassing delta scoping, `/review deep|fast` picks an effort preset. State-changing commands are collaborator-gated and fail open; bot authors are ignored.
 - **CI Severity Gate**: `SHINO_REVIEW_CI_GATE` turns `pr-agent review` into a CI check with exit codes 0/2/8.
-- **Ops Dashboard**: run history, PR inbox grouped by repo+PR, review detail route (`#/reviews/<repo>/<pr>`), analytics, eval jobs, benchmarks, settings editor, ⌘K command palette, keyboard navigation, EN/VI i18n.
+- **Ops Dashboard**: run history, PR inbox grouped by repo+PR, review detail and artifact routes (`#/reviews/<repo>/<pr>`), analytics with KPI cards and SVG charts, eval jobs, benchmarks with trend charts and A/B run comparison, persisted per-repo wiki docs (`#/wiki`, `#/wiki/<repo>`), static codebase scan with severity/rule filters and finding detail, tabbed settings editor, ⌘K command palette, keyboard navigation, EN/VI i18n.
 - **Tri-lingual Review**: `vi`, `ja`, `en` only.
 - **GitHub App Auth**: RS256 token authentication via `private-key.pem`, webhook secret, app ID.
 
 ## Ops Dashboard
 
-The dashboard is a vanilla-JS SPA (`web/app.js`, `web/app.css`, `web/index.html`) served by FastAPI at `/dashboard` (`StaticFiles` mount) with JSON endpoints under `/api/dashboard/`:
+The dashboard is a vanilla-JS SPA served by FastAPI at `/dashboard` (`StaticFiles` mount) with JSON endpoints under `/api/dashboard/`. The frontend is split per feature under `web/feature/` — `core/` (router, i18n, shared chart kit), `overview/`, `reviews/`, `stats/`, `eval/`, `benchmark/`, `wiki/`, `scan/`, `settings/`, `stream/`, `palette/` — over a shared base (`web/index.html`, `web/app.css`); there is no build step.
 
 | Endpoint | Purpose |
 |---|---|
 | `GET /api/dashboard/overview` | Service vitals: uptime, log size, model chain state, recent counts |
+| `GET /api/dashboard/queue`, `GET /api/dashboard/events` (SSE) | Pending/in-flight review queue state; live queue-change stream |
+| `GET /api/dashboard/circuits`, `GET /api/dashboard/models` | Per-model circuit-breaker status; model chain + gateway health |
+| `GET /api/dashboard/paused`, `GET /api/dashboard/memory` | Pause/resume state; learned repo-memory summaries |
 | `GET /api/dashboard/activity` | Parsed review events tail from `pr-agent.log` with per-command counts |
-| `GET /api/dashboard/queue` | Pending/in-flight review queue state |
-| `GET /api/dashboard/circuits` | Per-model circuit-breaker status |
-| `GET /api/dashboard/models` | Model chain + gateway health |
-| `GET /api/dashboard/runs` | Structured run history from `repo_memory/review_runs.jsonl` |
-| `GET /api/dashboard/analytics` | Aggregate metrics over run history (success rate, severities, durations) |
+| `GET /api/dashboard/runs`, `GET /api/dashboard/pr`, `GET /api/dashboard/analytics` | Structured run history from `repo_memory/review_runs.jsonl`; per-PR detail; aggregate metrics (success rate, severities, durations, token/cost) |
 | `GET /api/dashboard/eval`, `POST /api/dashboard/eval/run`, `GET /api/dashboard/eval/jobs` | Eval status, on-demand run trigger, async job list |
-| `GET /api/dashboard/benchmarks` | Benchmark run history |
+| `GET /api/dashboard/benchmarks` | Benchmark run history with per-run token totals |
 | `GET /api/dashboard/settings`, `GET /api/dashboard/settings/schema`, `POST /api/dashboard/settings` | Settings viewer/editor; writes persist to `repo_memory/dashboard_overrides.toml` |
+| `GET/POST /api/dashboard/llm` | LLM connection settings (api_base/key) through the same overrides layer |
+| `GET /api/dashboard/scan` | Static rule-engine scan of the local repo (15 rules: secrets, injection, unsafe calls, …); severity/rule aggregates, 5-minute cache, `?fresh=1` bypass |
+| `GET /api/dashboard/wiki`, `POST /api/dashboard/wiki/generate` | Repo list with wiki status; persisted wiki docs under `repo_memory/wiki/<repo>.json`. `?repo=` returns the saved doc; generate builds an LLM doc (structural fallback) for the local repo — remote repos report `gitnexus_required` |
 | `GET /api/v1/logs/stream` (SSE) | Live service log stream (Stream view) |
 
-UI features: PR inbox grouped by repo+PR, review detail route `#/reviews/<repo>/<pr>` with findings display and PR-event timeline, ⌘K command palette, `?` shortcut sheet, `g`+letter / `1`–`6` section jumps, `/` filter focus, EN/VI i18n (~290 keys), settings editor with schema-driven forms, and a live Stream view with filtering/pause. Read responses are memoized on file `(size, mtime)` plus a TTL cache, so file-backed data is never staler than one stat call.
+UI features: PR inbox grouped by repo+PR, review detail route `#/reviews/<repo>/<pr>` with findings display, review artifact panel (verdict, score, file-scoped staleness), run selector, and JSON export; analytics/stats views with KPI cards, delta-vs-previous-period, and SVG line/bar/area charts; eval and benchmark views with trend charts, A/B run comparison, and token/cost columns; Wiki view with repo search, per-repo cards, persisted-doc reader at `#/wiki/<repo>` (page TOC with search, "On this page" rail, markdown rendering, Sync); Codebase scan view with stat cards, severity/rule filters, paged findings table, and a detail panel; settings editor with schema-driven grouped tabs and toggle switches; ⌘K command palette, `?` shortcut sheet, `g`+letter / `1`–`9` section jumps, `/` filter focus, EN/VI i18n (~290 keys). Read responses are memoized on file `(size, mtime)` plus a TTL cache, so file-backed data is never staler than one stat call.
 
-`POST /api/dashboard/settings` is the only write path: it accepts a whitelist of non-secret keys, drops secret-shaped field names, and writes `repo_memory/dashboard_overrides.toml` — a last-precedence Dynaconf layer merged by `pr_agent/config_loader.apply_dashboard_overrides` and re-applied live after each write (no restart needed).
+Write paths are limited to `POST /api/dashboard/settings` and `POST /api/dashboard/llm` — both accept a whitelist of non-secret keys, drop secret-shaped field names, and write `repo_memory/dashboard_overrides.toml`, a last-precedence Dynaconf layer merged by `pr_agent/config_loader.apply_dashboard_overrides` and re-applied live after each write (no restart needed) — plus `POST /api/dashboard/wiki/generate`, which persists generated docs under `repo_memory/wiki/`.
 
 ## Directory Structure
 
@@ -88,14 +102,19 @@ UI features: PR inbox grouped by repo+PR, review detail route `#/reviews/<repo>/
 │   ├── git_providers/     # GitHub/GitLab/Bitbucket/Azure DevOps providers
 │   └── ...
 ├── native_rust/           # Rust native core (Cargo.toml, src/lib.rs, target/release/libshino_native.so)
-├── web/                   # ops dashboard SPA (index.html, app.js, app.css) served at /dashboard
+├── web/                   # ops dashboard SPA — index.html + app.css base +
+│                          #   feature/<area>/{js,css} modules (core, overview, reviews,
+│                          #   stats, eval, benchmark, wiki, scan, settings, stream, palette)
+│                          #   served at /dashboard
 ├── rust_gateway/          # Rust webhook/retrigger gateway (spawns `pr-agent review` CLI)
 ├── skills/                # shino-review, architecture-standards, security-hardening skills
 ├── evals/                 # eval harness: runner.py, case_runner.py, judge.py, harness_eval.js,
 │                          #   baseline.json, corpus/ (review_cases.json + review_cases_hard.json), specs/, cases/
 ├── repo_memory/           # per-repo learned invariants + feedback.jsonl + .circuit_state.json +
 │                          #   review_runs.jsonl + failure_alerts.json + delta_state.json +
-│                          #   dashboard_overrides.toml + auto_approve_state.json + eval_jobs/
+│                          #   dashboard_overrides.toml + auto_approve_state.json + eval_jobs/ +
+│                          #   wiki/<repo>.json (persisted generated wiki docs) +
+│                          #   learnings/<owner>__<repo>.jsonl (team-feedback capture)
 ├── monitor.py             # Herdr TUI health dashboard
 ├── docs/                  # architecture.ja.md, skills-and-operations.ja.md, upgrade-notes(.ja).md
 ├── .secrets.toml          # runtime config (model chain, fallbacks, timeouts, GitHub app keys)
@@ -175,6 +194,8 @@ Post a review comment with `@shino-review review` on a PR, or open the `/retrigg
 
 The retrigger button in the PR review summary (dark/light SVG badge) links to this endpoint.
 
+PR comment commands (posted as issue comments, handled by `github_app.py`): `/review` (+ `full`/`deep`/`fast` variants), `/checks`, `/labels`, `/pause`/`/ignore`, `/resume`, `/rate`, `/repo-config`, `/resolve`, `/help`, plus the learning commands `/remember` and `/fp`. See `pr_agent/tools/pr_help_message.py` for the in-product help text.
+
 ## Configuration (`.secrets.toml`)
 
 Sample structure (do not store real API keys or private keys here):
@@ -199,6 +220,8 @@ custom_model_max_tokens = 28000
 num_retries = 0
 retry_same_model_on_timeout = false
 max_skills_tokens = 10000
+require_risk_assessment = true
+require_failure_modes = true
 
 [openai]
 key = "<REDACTED>"

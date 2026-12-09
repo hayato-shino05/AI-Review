@@ -20,9 +20,16 @@ Two complementary harnesses live here:
 | `--dry-run` | Same, but never creates the GitHub issue. |
 | `--no-llm` | Validates corpus diffs against the real unidiff parser only — zero LLM calls, no history write. |
 | `--case ID` | Run a subset of cases (repeatable). |
-| `--corpus PATH` | Alternate corpus JSON (default `corpus/review_cases.json`; hard corpus is `corpus/review_cases_hard.json`, 31 cases). |
+| `--corpus NAME_OR_PATH` | Corpus to run: `default` (`corpus/review_cases.json`, 4 cases), `hard` (`corpus/review_cases_hard.json`, 31 cases), `dimension` (`cases/dimension_cases.json`), `extra` (`cases/extra_cases.json`), or a path to any corpus JSON. Non-default corpora are tagged with their `corpus` key in history and are **excluded from `--check-baseline` gating** unless `--gate` is passed. |
+| `--gate` | Force baseline gating (`--check-baseline`/`--update-baseline`) for a non-default corpus. |
 | `--check-baseline` | After the run, compare summary metrics vs `baseline.json["metrics"]`; exit 1 on regression. |
 | `--update-baseline` | Rewrite `baseline.json["metrics"]` from the run just completed (intentional upgrades). |
+
+Every history file (`history/eval-<timestamp>.json`) records top-level
+`run_at`/`timestamp`, `mode`, `git_sha` (short SHA), `corpus` (canonical key),
+`config` (full snapshot incl. `git_commit`), `results`, and — for real-pipeline
+runs — `flaky_cases`: ids that FAILed in this run but PASSED in the most recent
+prior run of the same corpus.
 
 Requires the 9Router gateway reachable at `127.0.0.1:20128` (see `judge.py`)
 for real-pipeline and judge calls. Per-case timeout: `EVAL_CASE_TIMEOUT_SECONDS`

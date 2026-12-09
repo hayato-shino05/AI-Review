@@ -7,6 +7,7 @@ shino_free_str inside try/finally.
 """
 from __future__ import annotations
 
+import bisect
 import ctypes
 import os
 import re
@@ -200,6 +201,10 @@ def _py_extract_defs(patch: str) -> str:
     return "\n".join(names) + "\n"
 
 
+def _sev_rank(s: str) -> int:
+    return {"P0": 0, "P1": 1, "P2": 2, "P3": 3}.get(s, 4)
+
+
 def _py_filter_findings(
     findings: List[dict],
     diff_files: Sequence,
@@ -220,9 +225,6 @@ def _py_filter_findings(
         for pair in suppressed:
             if len(pair) >= 2:
                 supp.add((pair[0], pair[1]))
-
-    def sev_rank(s: str) -> int:
-        return {"P0": 0, "P1": 1, "P2": 2, "P3": 3}.get(s, 4)
 
     kept_idx: List[int] = []
     for f in findings:
@@ -268,6 +270,13 @@ def _py_filter_findings(
     # 4. Overlap deduplication filter.
     keep_set = set(kept_idx)
     kept_findings = [f for f in findings if int(f.get("idx", 0)) in keep_set]
+    _dedup_overlap(kept_findings, keep_set)
+
+    return sorted(i for i in kept_idx if i in keep_set)
+
+
+def _dedup_overlap_naive(kept_findings: List[dict], keep_set: set) -> None:
+    """Original O(n^2) pairwise dedup; fallback for unhashable finding fields."""
     for a in range(len(kept_findings)):
         fa = kept_findings[a]
         ia = int(fa.get("idx", 0))
@@ -284,8 +293,8 @@ def _py_filter_findings(
                 int(fb.get("start", 0)) <= int(fa.get("end", 0)) + 2
             same_header = str(fa.get("header", "")) == str(fb.get("header", ""))
             if overlap or same_header:
-                ra = sev_rank(str(fa.get("severity", "")))
-                rb = sev_rank(str(fb.get("severity", "")))
+                ra = _sev_rank(str(fa.get("severity", "")))
+                rb = _sev_rank(str(fb.get("severity", "")))
                 if ra < rb:
                     keep_set.discard(ib)
                 elif rb < ra:
@@ -293,7 +302,98 @@ def _py_filter_findings(
                 else:
                     keep_set.discard(ib)
 
-    return sorted(i for i in kept_idx if i in keep_set)
+
+def _dedup_overlap(kept_findings: List[dict], keep_set: set) -> None:
+    """Overlap/header dedup mutating ``keep_set`` in place.
+
+    Produces the same result as ``_dedup_overlap_naive`` but only evaluates
+    pairs that can actually trigger a discard: same file AND (line ranges
+    inside the +/-2 overlap window OR identical header). Evaluation order —
+    rows by position, candidates by ascending position — and the keep_set
+    timing checks are identical to the naive loop, so discards (including a
+    discarded finding still eliminating later partners within its own row)
+    happen in the same order.
+    """
+    n = len(kept_findings)
+    if n < 2:
+        return
+
+    try:
+        idxs = [int(f.get("idx", 0)) for f in kept_findings]
+        files = [f.get("file") for f in kept_findings]
+        headers = [str(f.get("header", "")) for f in kept_findings]
+        ranks = [_sev_rank(str(f.get("severity", ""))) for f in kept_findings]
+        starts: List[int | None] = []
+        ends: List[int | None] = []
+        for f in kept_findings:
+            for key, out in (("start", starts), ("end", ends)):
+                try:
+                    out.append(int(f.get(key, 0)))
+                except Exception:
+                    out.append(None)
+
+        # Group positions by file; unhashable file values fall back to naive.
+        by_file: dict = {}
+        for p, fp in enumerate(files):
+            by_file.setdefault(fp, []).append(p)
+
+        # Per file: header -> positions, line-window index, unparseable wildcards.
+        file_info = {}
+        for fp, members in by_file.items():
+            header_pos: dict = {}
+            for p in members:
+                header_pos.setdefault(headers[p], []).append(p)
+            windowed = sorted(
+                (starts[p], p) for p in members
+                if starts[p] is not None and ends[p] is not None
+            )
+            win_starts = [s for s, _ in windowed]
+            win_positions = [p for _, p in windowed]
+            wild = [p for p in members
+                    if starts[p] is None or ends[p] is None]
+            file_info[fp] = (header_pos, win_starts, win_positions, wild, members)
+    except Exception:
+        _dedup_overlap_naive(kept_findings, keep_set)
+        return
+
+    for a in range(n):
+        ia = idxs[a]
+        if ia not in keep_set:
+            continue
+        fa = kept_findings[a]
+        header_pos, win_starts, win_positions, wild, members = file_info[files[a]]
+        if starts[a] is None or ends[a] is None:
+            # Unparseable bounds: any same-file partner may raise at eval time,
+            # so every later same-file position stays a candidate.
+            candidates = sorted(p for p in members if p > a)
+        else:
+            # Overlap requires fb.start <= fa.end + 2, so only window members
+            # up to that bound can pair; same-header partners are added on top.
+            k = bisect.bisect_right(win_starts, ends[a] + 2)
+            cand_set = {p for p in win_positions[:k] if p > a}
+            cand_set.update(p for p in wild if p > a)
+            cand_set.update(p for p in header_pos.get(headers[a], ()) if p > a)
+            candidates = sorted(cand_set)
+
+        for b in candidates:
+            fb = kept_findings[b]
+            ib = idxs[b]
+            if ib not in keep_set:
+                continue
+            if files[a] != files[b]:
+                continue
+            overlap = int(fa.get("start", 0)) <= int(fb.get("end", 0)) + 2 and \
+                int(fb.get("start", 0)) <= int(fa.get("end", 0)) + 2
+            same_header = headers[a] == headers[b]
+            if overlap or same_header:
+                ra = ranks[a]
+                rb = ranks[b]
+                if ra < rb:
+                    keep_set.discard(ib)
+                elif rb < ra:
+                    keep_set.discard(ia)
+                else:
+                    keep_set.discard(ib)
 
 
 # ---------------------------------------------------------------------------

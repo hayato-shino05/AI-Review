@@ -2194,12 +2194,18 @@ if os.path.isdir(_DASHBOARD_WEB):
 
 
 def start():
-    try:
-        import uvloop  # noqa: F401
-        import httptools  # noqa: F401
-        loop, http = "uvloop", "httptools"
-    except ImportError:
-        loop, http = None, None
+    # PR_AGENT_UVICORN_LOOP / PR_AGENT_UVICORN_HTTP override the auto-detected
+    # pair; setting either one opts out of auto-detection entirely (unset values
+    # fall back to uvicorn's asyncio/h11 defaults).
+    loop = os.environ.get("PR_AGENT_UVICORN_LOOP")
+    http = os.environ.get("PR_AGENT_UVICORN_HTTP")
+    if loop is None and http is None:
+        try:
+            import uvloop  # noqa: F401
+            import httptools  # noqa: F401
+            loop, http = "uvloop", "httptools"
+        except ImportError:
+            loop, http = None, None
     uvicorn.run(app, host=os.environ.get("PR_AGENT_HOST", "0.0.0.0"), port=int(os.environ.get("PORT", "3000")), loop=loop, http=http)
 
 

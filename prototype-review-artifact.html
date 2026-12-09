@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prototype — Review artifact / report card</title>
+<style>
+  :root{
+    --bg:#000; --surface:#111; --surface2:#161616; --line:#262626; --line2:#333;
+    --text:#e8e8e8; --dim:#8a8a8a; --faint:#555;
+    --mono:ui-monospace,"Cascadia Mono","Geist Mono",Menlo,Consolas,monospace;
+    --sans:Inter,-apple-system,"Segoe UI",Roboto,sans-serif;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--text);font:14px/1.55 var(--sans);height:100vh;display:flex;overflow:hidden}
+  /* ---- rail (mirrors real dashboard) ---- */
+  .rail{width:200px;flex:none;border-right:1px solid var(--line);display:flex;flex-direction:column;padding:14px 10px;gap:2px;background:var(--surface)}
+  .rail .brand{font:600 13px var(--mono);color:var(--text);padding:4px 10px 14px;letter-spacing:.04em}
+  .rail a{display:flex;align-items:center;gap:9px;padding:7px 10px;border-radius:6px;color:var(--dim);text-decoration:none;font-size:13px}
+  .rail a:hover{color:var(--text);background:var(--surface2)}
+  .rail a.on{color:var(--text);background:var(--surface2);box-shadow:inset 2px 0 0 var(--text)}
+  .rail .foot{margin-top:auto;padding:10px;border-top:1px solid var(--line);font:11px var(--mono);color:var(--faint)}
+  /* ---- main ---- */
+  main{flex:1;overflow-y:auto;padding:28px 32px 80px}
+  .wrap{max-width:980px;margin:0 auto}
+  .crumb{font:12px var(--mono);color:var(--faint);margin-bottom:6px}
+  .crumb a{color:var(--dim);text-decoration:none}
+  h1{font-size:20px;font-weight:600;letter-spacing:-.01em}
+  .sub{color:var(--dim);font-size:13px;margin-top:3px}
+  .panel{border:1px solid var(--line);border-radius:10px;background:var(--surface);margin-top:18px;overflow:hidden}
+  .panel>h2{font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;color:var(--dim);padding:12px 16px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px}
+  .panel>h2 .hint{font-weight:400;text-transform:none;letter-spacing:0;color:var(--faint)}
+  .pad{padding:16px}
+  /* ---- state switcher (prototype chrome) ---- */
+  .states{position:fixed;top:10px;right:12px;display:flex;gap:6px;z-index:50;background:#000d;border:1px solid var(--line2);border-radius:8px;padding:6px}
+  .states button{background:transparent;border:1px solid var(--line2);color:var(--dim);font:11px var(--mono);padding:4px 10px;border-radius:5px;cursor:pointer}
+  .states button.on{color:var(--text);border-color:var(--text)}
+  .tag{position:fixed;top:10px;left:212px;font:10px var(--mono);color:var(--faint);z-index:50}
+  /* ---- report card ---- */
+  .rc-head{display:flex;align-items:center;gap:22px;padding:18px 16px;flex-wrap:wrap}
+  .score{position:relative;width:92px;height:92px;flex:none}
+  .score svg{transform:rotate(-90deg)}
+  .score .num{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}
+  .score .num b{font:700 24px var(--mono);letter-spacing:-.02em}
+  .score .num span{font:10px var(--mono);color:var(--faint);text-transform:uppercase;letter-spacing:.1em}
+  .verdict{flex:1;min-width:200px}
+  .verdict .v{font-size:17px;font-weight:600}
+  .verdict .d{color:var(--dim);font-size:13px;margin-top:2px;max-width:52ch}
+  .verdict .meta{margin-top:8px;display:flex;gap:14px;flex-wrap:wrap;font:11px var(--mono);color:var(--faint)}
+  .verdict .meta b{color:var(--dim);font-weight:500}
+  .sevline{display:flex;gap:18px;padding:0 16px 14px;font:12px var(--mono);color:var(--dim);flex-wrap:wrap}
+  .sevline .s{display:flex;align-items:center;gap:6px;cursor:pointer;user-select:none}
+  .sevline .s:hover{color:var(--text)}
+  .sevline .s.off{opacity:.35}
+  .sevline i{width:8px;height:8px;border-radius:50%;background:var(--dim);font-style:normal}
+  .sevline .p0 i{background:#fff}.sevline .p1 i{background:#bbb}.sevline .p2 i{background:#888}.sevline .p3 i{background:#666}
+  .rc-body{border-top:1px solid var(--line)}
+  /* ---- findings grouped by file ---- */
+  .filegrp{border-bottom:1px solid var(--line)}
+  .filegrp:last-child{border-bottom:0}
+  .filehead{display:flex;align-items:center;gap:10px;padding:11px 16px;cursor:pointer;user-select:none}
+  .filehead:hover{background:var(--surface2)}
+  .filehead .chev{color:var(--faint);font:11px var(--mono);transition:transform .12s}
+  .filegrp.open .filehead .chev{transform:rotate(90deg)}
+  .filehead .fn{font:12px var(--mono);color:var(--text)}
+  .filehead .fn .dir{color:var(--faint)}
+  .filehead .cnt{margin-left:auto;font:11px var(--mono);color:var(--faint)}
+  .filehead .worst{font:600 11px var(--mono)}
+  .p0{color:#fff}.p1{color:#ccc}.p2{color:#999}.p3{color:#777}
+  .findings{display:none}
+  .filegrp.open .findings{display:block}
+  .fnd{padding:12px 16px 12px 34px;border-top:1px solid var(--line);display:grid;grid-template-columns:1fr;gap:8px}
+  .fnd.dim{display:none}
+  .fnd .top{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+  .fnd .sev{font:600 11px var(--mono);text-transform:uppercase;letter-spacing:.06em}
+  .fnd .title{font-weight:550;font-size:13.5px}
+  .fnd .loc{font:11px var(--mono);color:var(--faint);margin-left:auto}
+  .fnd .conf{font:10px var(--mono);color:var(--faint);border:1px solid var(--line2);border-radius:4px;padding:1px 6px}
+  .fnd .conf.hi{color:var(--text);border-color:#555}
+  .ev{border-left:2px solid var(--line2);background:var(--surface2);padding:6px 0;font:12px/1.6 var(--mono);color:#cfcfcf;border-radius:0 6px 6px 0}
+  .ev .drow{display:flex;white-space:pre-wrap;word-break:break-word}
+  .ev .sign{flex:none;width:18px;text-align:center;user-select:none}
+  .ev .ln{flex:none;width:3.4em;text-align:right;padding-right:10px;color:var(--faint);user-select:none}
+  .ev .tx{flex:1;padding-right:12px}
+  .ev .add .sign,.ev .add .tx{color:#8fe3b0}
+  .ev .add{background:rgba(46,160,80,.10)}
+  .ev .del .sign,.ev .del .tx{color:#f0a8a8}
+  .ev .del{background:rgba(248,81,73,.10)}
+  .ev .ctx .sign{color:var(--faint)}
+  .ev .hunk{color:#7aa2f7;background:transparent;padding:2px 12px 2px 0;font-size:11px}
+  .fnd .why{font-size:12.5px;color:var(--dim)}
+  .fnd .sug{font-size:12.5px;color:var(--dim)}
+  .fnd .sug b{color:var(--text);font-weight:600}
+  .fnd .acts{display:flex;gap:8px;flex-wrap:wrap}
+  .fnd .acts button,.acts-top button{background:transparent;border:1px solid var(--line2);color:var(--dim);font:11px var(--mono);padding:4px 10px;border-radius:6px;cursor:pointer}
+  .fnd .acts button:hover,.acts-top button:hover{color:var(--text);border-color:#555}
+  .unver{margin:0 16px 16px;border:1px dashed var(--line2);border-radius:8px;padding:12px 14px}
+  .unver h3{font:11px var(--mono);text-transform:uppercase;letter-spacing:.08em;color:var(--faint);margin-bottom:6px}
+  .unver .it{font-size:12.5px;color:var(--dim);padding:3px 0}
+  .unver .it b{color:var(--text);font-weight:550}
+  /* ---- below: existing PR-detail sections (stub) ---- */
+  .stub{color:var(--faint);font-size:12.5px;padding:14px 16px}
+  .files{display:grid;grid-template-columns:1fr;gap:0}
+  .frow{display:flex;align-items:center;gap:10px;padding:9px 16px;border-top:1px solid var(--line);font:12px var(--mono)}
+  .frow .st{width:14px;color:var(--dim)}
+  .frow .adds{color:#9a9}.frow .dels{color:#c66}
+  .toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--surface2);border:1px solid var(--line2);border-radius:8px;padding:8px 16px;font:12px var(--mono);color:var(--text);opacity:0;transition:opacity .2s;pointer-events:none;z-index:99}
+  .toast.show{opacity:1}
+  .stale-note{display:none;align-items:center;gap:8px;margin-top:14px;padding:9px 13px;border:1px solid var(--line2);border-radius:8px;font:11.5px var(--mono);color:var(--dim)}
+  body.is-stale .stale-note{display:flex}
+  body.is-stale .panel,body.is-stale h1,body.is-stale .sub,body.is-stale .crumb{opacity:.55}
+  .empty-art{padding:34px 16px;text-align:center;color:var(--dim)}
+  .empty-art b{color:var(--text);display:block;margin-bottom:4px;font-weight:600}
+  .hidden{display:none!important}
+  @media (max-width:900px){.rail{display:none}.states{left:10px}}
+</style>
+</head>
+<body>
+<nav class="rail">
+  <div class="brand">SHINO REVIEW</div>
+  <a href="#">Now</a><a href="#">Reviews</a><a href="#">Stats</a><a href="#">Eval</a>
+  <a href="#">Benchmark</a><a href="#">Stream</a><a href="#">Settings</a>
+  <div class="foot">EN ▾ &nbsp;·&nbsp; ● ok</div>
+</nav>
+<div class="tag">prototype — review artifact · not production</div>
+<div class="states" id="stateSwitch">
+  <button data-s="healthy" class="on">healthy</button>
+  <button data-s="partial">partial</button>
+  <button data-s="failed">failed</button>
+  <button data-s="empty">clean</button>
+  <button data-s="stale">stale</button>
+</div>
+
+<main><div class="wrap">
+  <div class="crumb"><a href="#/reviews">Reviews</a> / hayato-shino05/AI-Review / #128</div>
+  <h1>Add dashboard settings labels and raw-key display</h1>
+  <div class="sub">by devin-ai · head <span class="mono" style="font-family:var(--mono)">5b201ad</span> · +412 −38 · 6 files</div>
+  <div class="stale-note">⚠ Stale — last updated 42 s ago. Showing last known artifact.</div>
+
+  <!-- ============ THE NEW THING: REVIEW ARTIFACT ============ -->
+  <section class="panel" id="artifact">
+    <h2>Review artifact <span class="hint">deterministic report · generated by run r-2026-118</span></h2>
+    <div id="art-body"></div>
+  </section>
+  <!-- ============ END NEW THING ============ -->
+
+  <!-- existing PR-detail sections, stubbed for context -->
+  <section class="panel">
+    <h2>Files changed <span class="hint">6 files · expand for diff</span></h2>
+    <div class="files">
+      <div class="frow"><span class="st">M</span><span>web/app.js</span><span style="margin-left:auto"><span class="adds">+186</span> <span class="dels">−24</span></span></div>
+      <div class="frow"><span class="st">M</span><span>pr_agent/servers/dashboard.py</span><span style="margin-left:auto"><span class="adds">+96</span> <span class="dels">−6</span></span></div>
+      <div class="frow"><span class="st">M</span><span>web/app.css</span><span style="margin-left:auto"><span class="adds">+44</span> <span class="dels">−0</span></span></div>
+      <div class="frow"><span class="st">M</span><span>tests/dashboard_test.py</span><span style="margin-left:auto"><span class="adds">+52</span> <span class="dels">−4</span></span></div>
+      <div class="frow"><span class="st">A</span><span>docs/decisions/0007-settings-labels.md</span><span style="margin-left:auto"><span class="adds">+34</span> <span class="dels">−0</span></span></div>
+      <div class="frow"><span class="st">M</span><span>PRODUCT.md</span><span style="margin-left:auto"><span class="adds">+14</span> <span class="dels">−9</span></span></div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>History <span class="hint">run history · event timeline</span></h2>
+    <div class="stub">Existing sections unchanged: run history, event timeline, triage items. The artifact sits above them as the summary layer.</div>
+  </section>
+</div></main>
+
+<div class="toast" id="toast"></div>
+
+<script>
+/* ================= mock artifact data ================= */
+const RUN = { id:"r-2026-118", model:"claude-sonnet-4.5", weak:"gpt-4o-mini", dur:"38s", when:"12 min ago", head:"5b201ad", verdict:{score:64,label:"Changes suggested",tone:"warn"} };
+const FINDINGS = [
+ {sev:"P1",file:"web/app.js",line:3171,title:"Watchdog can false-err on non-polling views",conf:.91,
+  ev:[{hunk:"@@ -3168,7 +3168,7 @@ connection watchdog"},
+      {sign:" ",ln:3168,text:"  sse.onopen = () => setConn(\"ok\");"},
+      {sign:" ",ln:3169,text:"  sse.onerror = () => setConn(\"err\");"},
+      {sign:" ",ln:3170,text:""},
+      {sign:"-",ln:3171,text:"  setInterval(() => { if (!sseAlive) setConn(\"err\"); }, 30000);"},
+      {sign:"+",ln:3171,text:"  setInterval(() => { if (!sseAlive && !pollTimer) setConn(\"err\"); }, 30000);"}],
+  why:"The 30 s connection watchdog treats 'no poll timer armed' as 'service unreachable'. On views that legitimately have no poll loop (Settings, Eval, Benchmark) the pill flips to err ~30 s after arrival even when the last fetch succeeded.",
+  sug:"Scope the watchdog to views that own a data channel, or arm a lightweight heartbeat on non-polling views. <b>Not verifiable from diff alone</b> — depends on intended watchdog semantics.",
+  unver:true},
+ {sev:"P2",file:"web/app.js",line:3070,title:"Help text says '1 – 6' but seven sections exist",conf:.99,
+  ev:[{hunk:"@@ -3066,9 +3066,9 @@ keyboard help overlay"},
+      {sign:" ",ln:3068,text:"const kbdRows = ["},
+      {sign:" ",ln:3069,text:"  [\"⌘K / Ctrl K\", t(\"kbd.palette\")],"},
+      {sign:"-",ln:3070,text:"  [\"1 – 6\", t(\"kbd.tabs\")],"},
+      {sign:"+",ln:3070,text:"  [\"1 – 7\", t(\"kbd.tabs\")],   // SECTION_KEYS has 7 entries"},
+      {sign:" ",ln:3071,text:"];"}],
+  why:"Literal shortcut hint '1 – 6' disagrees with SECTION_KEYS (1–7) and its own label 'Jump to a section (1–7)'.",
+  sug:"Change the literal to '1 – 7'. Trivial copy fix."},
+ {sev:"P2",file:"pr_agent/servers/dashboard.py",line:1109,title:"findings_by_severity omits p0",conf:.87,
+  ev:[{hunk:"@@ -1106,8 +1106,8 @@ def analytics_payload"},
+      {sign:" ",ln:1108,text:"    successes = sum(1 for r in runs if _run_is_success(r))"},
+      {sign:"-",ln:1109,text:"    severity = {\"p1\": 0, \"p2\": 0, \"p3\": 0}"},
+      {sign:"+",ln:1109,text:"    severity = {\"p0\": 0, \"p1\": 0, \"p2\": 0, \"p3\": 0}"},
+      {sign:" ",ln:1110,text:"    for r in runs:"}],
+  why:"The aggregation dict has no 'p0' key, so the Stats headline and severity summary silently exclude P0 findings while every other panel (per-repo tables, trend, All-findings filter) includes them via p0_count.",
+  sug:"Add \"p0\": 0 to the dict. One-line fix; add a regression test asserting p0 flows into findings_total."},
+ {sev:"P3",file:"web/app.js",line:2875,title:"Clear key fires without confirmation",conf:.74,
+  ev:[{hunk:"@@ -2871,6 +2871,6 @@ settings click dispatch"},
+      {sign:" ",ln:2873,text:"  if (llmClear) { clearLlmKey(); return; }"},
+      {sign:"-",ln:2874,text:"}"}],
+  why:"Credential deletion is one click with no confirm step — the only destructive action in the SPA without a guard. May be intentional for a single-operator tool.",
+  sug:"Consider a two-click confirm ('Clear key' → 'Confirm clear') consistent with retrigger-all's per-item toasts. Product call, not a defect."},
+ {sev:"P3",file:"tests/dashboard_test.py",line:1,title:"No test pins the 1–7 section count",conf:.62,
+  ev:[{sign:" ",ln:1,text:"# tests cover schema labels but not the keyboard map literals —"},
+      {sign:"+",ln:1,text:"# a cheap invariant test (len(SECTION_KEYS) vs help range) would catch B-19."}],
+  why:"The '1 – 6' copy bug shipped because nothing asserts SECTION_KEYS length vs help text. Weak finding — suggests a cheap invariant test.",
+  sug:"Optional: assert len(SECTION_KEYS) matches the help overlay's section range."}
+];
+const UNVERIFIABLE = [
+ {t:"Watchdog intent on non-polling views",d:"Whether Settings/Eval/Benchmark 'should' show err when idle is a product decision — the code can't tell us."},
+ {t:"Degraded-window semantics",d:"error_buckets.slice(-15) counts non-empty minutes, not wall-clock minutes; intent undocumented."},
+ {t:"Clear-key confirmation policy",d:"Single-operator console may deliberately skip confirmations; needs a product call."}
+];
+
+/* ================= render ================= */
+const SEV_ORDER=["P0","P1","P2","P3"];
+let activeSev=new Set(SEV_ORDER);
+const esc=s=>s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+const byFile=()=>{const m=new Map();for(const f of FINDINGS){(m.get(f.file)||m.set(f.file,[]).get(f.file)).push(f)}return [...m.entries()].sort((a,b)=>{const w=s=>Math.min(...s.map(f=>SEV_ORDER.indexOf(f.sev)));return w(a[1])-w(b[1])||b[1].length-a[1].length})};
+
+function scoreSVG(score){
+  const r=40,C=2*Math.PI*r,off=C*(1-score/100);
+  const col=score>=80?"#e8e8e8":score>=60?"#999":score>=40?"#666":"#444";
+  return `<svg width="92" height="92" viewBox="0 0 92 92"><circle cx="46" cy="46" r="${r}" fill="none" stroke="#262626" stroke-width="7"/><circle cx="46" cy="46" r="${r}" fill="none" stroke="${col}" stroke-width="7" stroke-linecap="round" stroke-dasharray="${C}" stroke-dashoffset="${off}"/></svg>`;
+}
+function findingHTML(f,i){
+  const confCls=f.conf>=.85?"conf hi":"conf";
+  const evHTML=f.ev.map(r=>{
+    if(r.hunk)return `<div class="drow hunk">${esc(r.hunk)}</div>`;
+    const cls=r.sign==="+"?"add":r.sign==="-"?"del":"ctx";
+    const sign=r.sign===" "?" ":r.sign;
+    return `<div class="drow ${cls}"><span class="sign">${sign}</span><span class="ln">${r.ln}</span><span class="tx">${esc(r.text)}</span></div>`;
+  }).join("");
+  return `<div class="fnd${activeSev.has(f.sev)?"":" dim"}" data-sev="${f.sev}">
+    <div class="top"><span class="sev ${f.sev.toLowerCase()}">${f.sev}</span>
+      <span class="title">${esc(f.title)}</span>
+      <span class="conf ${confCls}" title="model confidence">${Math.round(f.conf*100)}%</span>
+      <span class="loc">${f.file}:${f.line}</span></div>
+    <div class="ev">${evHTML}</div>
+    <div class="why">${esc(f.why)}</div>
+    <div class="sug"><b>Suggested:</b> ${f.sug}</div>
+    <div class="acts">
+      <button data-act="copy" data-i="${i}">Copy fix prompt</button>
+      <button data-act="gh" data-i="${i}">Open on GitHub</button>
+      ${f.unver?'<button data-act="unver" data-i="'+i+'" class="u">Why unverifiable?</button>':""}
+    </div></div>`;
+}
+function renderHealthy(){
+  const counts={};FINDINGS.forEach(f=>counts[f.sev]=(counts[f.sev]||0)+1);
+  const sevline=SEV_ORDER.filter(s=>counts[s]).map(s=>
+    `<span class="s p${s[1].toLowerCase()}${activeSev.has(s)?"":" off"}" data-sev="${s}" role="button" tabindex="0" aria-pressed="${activeSev.has(s)}"><i></i>${s} · ${counts[s]}</span>`).join("");
+  const files=byFile().map(([file,fs])=>{
+    const cnt={};fs.forEach(f=>cnt[f.sev]=(cnt[f.sev]||0)+1);
+    const cntTxt=SEV_ORDER.filter(s=>cnt[s]).map(s=>`${s}×${cnt[s]}`).join(" ");
+    const dir=file.includes("/")?file.slice(0,file.lastIndexOf("/")+1):"";
+    const base=file.split("/").pop();
+    return `<div class="filegrp open">
+      <div class="filehead" role="button" tabindex="0" aria-expanded="true"><span class="chev">▸</span>
+        <span class="fn"><span class="dir">${esc(dir)}</span>${esc(base)}</span>
+        <span class="cnt" style="margin-left:auto">${cntTxt} · ${fs.length} finding${fs.length>1?"s":""}</span></div>
+      <div class="findings">${fs.map(f=>findingHTML(f,FINDINGS.indexOf(f))).join("")}</div></div>`;
+  }).join("");
+  document.getElementById("art-body").innerHTML=`
+    <div class="rc-head">
+      <div class="score">${scoreSVG(RUN.verdict.score)}<div class="num"><b>${RUN.verdict.score}</b><span>/100</span></div></div>
+      <div class="verdict">
+        <div class="v">${esc(RUN.verdict.label)}</div>
+        <div class="d">Review completed on head ${RUN.head}. ${FINDINGS.length} findings across ${byFile().length} files; 1 needs attention before merge (P1), rest are advisory.</div>
+        <div class="meta"><span>run <b>${RUN.id}</b></span><span>model <b>${RUN.model}</b></span>
+          <span>weak pass <b>${RUN.weak}</b></span><span>duration <b>${RUN.dur}</b></span><span>${RUN.when}</span></div>
+      </div>
+      <div class="acts-top" style="align-self:flex-start">
+        <button id="copyAll">Copy review summary</button>
+        <button id="jsonBtn" title="the artifact is a JSON document — this is what evals and sharing consume">View JSON</button>
+      </div>
+    </div>
+    <div class="sevline">${sevline}<span style="margin-left:auto;color:var(--faint)">click a severity to toggle</span></div>
+    <div class="rc-body">${files}
+      <div class="unver"><h3>Not verifiable from diff (${UNVERIFIABLE.length})</h3>
+        ${UNVERIFIABLE.map(u=>`<div class="it"><b>${esc(u.t)}</b> — ${esc(u.d)}</div>`).join("")}</div>
+    </div>`;
+  bindArtifact();
+}
+function renderPartial(){
+  document.getElementById("art-body").innerHTML=`
+    <div class="rc-head">
+      <div class="score">${scoreSVG(41)}<div class="num"><b>—</b><span>partial</span></div></div>
+      <div class="verdict">
+        <div class="v">Review incomplete — verifier pass failed</div>
+        <div class="d">Primary model produced findings; the weak-model verification pass errored (timeout). Findings below are <b>unverified</b> — treat confidence as lower than shown. Score withheld: partial artifacts don't get a verdict.</div>
+        <div class="meta"><span>run <b>r-2026-119</b></span><span>model <b>${RUN.model}</b></span><span>verifier <b style="color:#c66">failed: timeout</b></span><span>${RUN.when}</span></div>
+      </div>
+      <div class="acts-top" style="align-self:flex-start"><button id="retryBtn">Retry verification</button></div>
+    </div>
+    <div class="rc-body"><div class="stub" style="padding:16px">Unverified findings render here with a distinct marker (dashed severity, "unverified" chip) — same grouping, lower trust styling. Deliberately not shown in this mock.</div></div>`;
+  document.getElementById("retryBtn").onclick=()=>toast("Queued re-verification for r-2026-119");
+}
+function renderFailed(){
+  document.getElementById("art-body").innerHTML=`
+    <div class="empty-art"><b>Run failed before producing an artifact</b>
+      Model call timed out after 3 attempts (breaker open on ${RUN.model}).
+      No partial findings were emitted — nothing to score.<br><br>
+      <button id="reBtn" style="background:transparent;border:1px solid var(--line2);color:var(--dim);font:11px var(--mono);padding:5px 12px;border-radius:6px;cursor:pointer">Retrigger review</button>
+      <button style="background:transparent;border:1px solid var(--line2);color:var(--dim);font:11px var(--mono);padding:5px 12px;border-radius:6px;cursor:pointer;margin-left:8px">View run log →</button>
+    </div>`;
+  document.getElementById("reBtn").onclick=()=>toast("Retrigger sent for #128");
+}
+function renderClean(){
+  document.getElementById("art-body").innerHTML=`
+    <div class="rc-head">
+      <div class="score">${scoreSVG(96)}<div class="num"><b>96</b><span>/100</span></div></div>
+      <div class="verdict">
+        <div class="v">Approve — no findings</div>
+        <div class="d">Review completed on head ${RUN.head}. Zero findings at any severity; verifier pass clean. Two informational notes below are not counted as findings.</div>
+        <div class="meta"><span>run <b>r-2026-120</b></span><span>model <b>${RUN.model}</b></span><span>duration <b>31s</b></span><span>just now</span></div>
+      </div>
+    </div>
+    <div class="rc-body"><div class="unver"><h3>Notes (not findings)</h3>
+      <div class="it"><b>Large diff</b> — 6 files, +412/−38; review covered all hunks within budget.</div>
+      <div class="it"><b>Docs-only decision record</b> — decisions/0007 reviewed for consistency with PRODUCT.md; consistent.</div></div></div>`;
+}
+function bindArtifact(){
+  document.querySelectorAll(".filehead").forEach(h=>{
+    const t=()=>{h.parentElement.classList.toggle("open");h.setAttribute("aria-expanded",h.parentElement.classList.contains("open"))};
+    h.onclick=t;
+    h.onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();t()}};
+  });
+  document.querySelectorAll(".sevline .s").forEach(s=>{
+    const t=()=>{const v=s.dataset.sev;activeSev.has(v)?activeSev.delete(v):activeSev.add(v);renderHealthy()};
+    s.onclick=t;
+    s.onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();t()}};
+  });
+  document.querySelectorAll(".fnd .acts button").forEach(b=>b.onclick=()=>{
+    const i=+b.dataset.i,f=FINDINGS[i];
+    if(b.dataset.act==="copy")toast("Fix prompt copied for "+f.file+":"+f.line);
+    if(b.dataset.act==="gh")toast("Would open github.com/…/pull/128#discussion_r"+i);
+    if(b.dataset.act==="unver")toast("Verifier skipped this: "+f.title);
+  });
+  const ca=document.getElementById("copyAll");if(ca)ca.onclick=()=>toast("Review summary (markdown) copied to clipboard");
+  const jb=document.getElementById("jsonBtn");if(jb)jb.onclick=()=>toast("Artifact JSON: {verdict:{score:64,…}, findings:[…]} — the shareable/eval-able object");
+}
+/* state switcher */
+document.getElementById("stateSwitch").addEventListener("click",e=>{
+  const b=e.target.closest("button");if(!b)return;
+  document.querySelectorAll("#stateSwitch button").forEach(x=>x.classList.toggle("on",x===b));
+  const s=b.dataset.s;document.body.classList.toggle("is-stale",s==="stale");
+  ({healthy:renderHealthy,partial:renderPartial,failed:renderFailed,empty:renderClean,stale:renderHealthy})[s]();
+});
+function toast(msg){const t=document.getElementById("toast");t.textContent=msg;t.classList.add("show");clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove("show"),2200)}
+renderHealthy();
+</script>
+</body>
+</html>

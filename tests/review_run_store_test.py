@@ -361,6 +361,19 @@ def test_compute_review_score_clamps_at_zero():
     assert rrs.compute_review_score(p3) == round(5 - 0.1 * 0.875, 1) == 4.9
 
 
+def test_score_verdict_bands():
+    assert rrs.score_verdict(None) is None
+    assert rrs.score_verdict("x") is None
+    assert rrs.score_verdict(6.0) is None
+    assert rrs.score_verdict(0.0) == "request_changes"
+    assert rrs.score_verdict(1.4) == "request_changes"
+    assert rrs.score_verdict(4.9, p0_count=1) == "request_changes"
+    assert rrs.score_verdict(2.9) == "changes_suggested"
+    assert rrs.score_verdict(3.0) == "approve_comments"
+    assert rrs.score_verdict(4.2) == "approve_comments"
+    assert rrs.score_verdict(4.3) == "approve"
+
+
 def test_record_stores_score_author_and_triage(memory_dir):
     triage = {"count": 2, "items": [
         {"severity": "warning", "file": "a.py", "title": "unused import"},
@@ -389,6 +402,76 @@ def test_record_omits_empty_enrichment(memory_dir):
     assert "triage" not in record
     run = _records(memory_dir)[0]
     assert "score" not in run and "author" not in run and "triage" not in run
+
+
+def test_record_stores_outdated_metric(memory_dir):
+    outdated = {"rate": 0.5, "resolved": 2, "total": 4}
+    record = rrs.record_review_run(
+        "o/r", 1, command="review", outcome="success", outdated=outdated,
+    )
+    assert record["outdated"] == outdated
+    run = _records(memory_dir)[0]
+    assert run["outdated"]["rate"] == 0.5
+    assert run["outdated"]["resolved"] == 2
+    assert run["outdated"]["total"] == 4
+
+
+def test_record_omits_outdated_when_absent(memory_dir):
+    record = rrs.record_review_run(
+        "o/r", 1, command="review", outcome="success",
+    )
+    assert "outdated" not in record
+    run = _records(memory_dir)[0]
+    assert "outdated" not in run
+
+
+def test_record_stores_token_usage(memory_dir):
+    token_usage = {
+        "prompt_tokens": 1200, "completion_tokens": 300,
+        "cache_read_tokens": 800, "cache_creation_tokens": 50,
+        "total_tokens": 1500, "cost_usd": 0.0123456,
+    }
+    record = rrs.record_review_run(
+        "o/r", 1, command="review", outcome="success",
+        token_usage=token_usage,
+    )
+    assert record["prompt_tokens"] == 1200
+    assert record["completion_tokens"] == 300
+    assert record["cache_read_tokens"] == 800
+    assert record["cache_creation_tokens"] == 50
+    assert record["total_tokens"] == 1500
+    assert record["cost_usd"] == 0.012346
+    run = _records(memory_dir)[0]
+    assert run["total_tokens"] == 1500
+    assert run["cost_usd"] == 0.012346
+
+
+def test_record_omits_token_usage_when_absent(memory_dir):
+    record = rrs.record_review_run(
+        "o/r", 1, command="review", outcome="success",
+    )
+    for key in rrs.TOKEN_USAGE_INT_FIELDS + ("cost_usd",):
+        assert key not in record
+    run = _records(memory_dir)[0]
+    for key in rrs.TOKEN_USAGE_INT_FIELDS + ("cost_usd",):
+        assert key not in run
+    # An empty dict records nothing either.
+    record = rrs.record_review_run(
+        "o/r", 2, command="review", outcome="success", token_usage={},
+    )
+    assert "prompt_tokens" not in record
+
+
+def test_record_token_usage_skips_uncoercible_values(memory_dir):
+    record = rrs.record_review_run(
+        "o/r", 1, command="review", outcome="success",
+        token_usage={"prompt_tokens": "oops", "total_tokens": "42",
+                     "cache_read_tokens": True, "cost_usd": "bad"},
+    )
+    assert "prompt_tokens" not in record
+    assert record["total_tokens"] == 42
+    assert "cache_read_tokens" not in record
+    assert "cost_usd" not in record
 
 
 def test_record_score_clamped_on_store(memory_dir):

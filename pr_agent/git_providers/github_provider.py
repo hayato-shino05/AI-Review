@@ -39,6 +39,7 @@ from ..algo.inline_comment_dedup import (
     has_marker,
 )
 from ..algo.language_handler import is_valid_file
+from ..algo.review_fingerprint import parse_patch_new_line_ranges
 from ..algo.token_budget import clip_tokens
 from ..algo.types import EDIT_TYPE
 from ..algo.utils import (
@@ -709,6 +710,38 @@ class GithubProvider(GitProvider):
             if previous:
                 names.add(previous)
         return names
+
+    def get_changed_lines_since(self, since_sha: str) -> dict:
+        """Return ``{path: [(start, end), ...]}`` of head-side lines changed
+        between ``since_sha`` and the PR head, for addressed-finding detection.
+
+        Each range is an inclusive ``(start, end)`` span parsed from the
+        compare file's unified-diff patch (hunk ``+start,count`` headers).
+        A file whose patch is missing or carries no hunks maps to an empty
+        list — callers treat that as a file-level touch, not "no change".
+        Renames contribute both the new and previous filename. Any API
+        failure propagates; callers must treat it as "no line data" and
+        resolve findings exactly as before (fail-open).
+        """
+        head_sha = self.get_pr_head_sha()
+        if not since_sha or not head_sha or since_sha == head_sha:
+            return {}
+        compare = self._get_repo().compare(since_sha, head_sha)
+        # Same truncation guard as get_files_changed_since: GitHub caps the
+        # compare files array at 300 with no pagination, so a full page means
+        # the delta is inconclusive and callers must not trust partial data.
+        if len(compare.files) >= 300:
+            raise RuntimeError(
+                f"delta compare returned {len(compare.files)} files; GitHub caps compare at 300, scope inconclusive")
+        lines: dict[str, list] = {}
+        for changed_file in compare.files:
+            patch = getattr(changed_file, "patch", None)
+            ranges = parse_patch_new_line_ranges(patch if isinstance(patch, str) else "")
+            for name in (getattr(changed_file, "filename", None),
+                         getattr(changed_file, "previous_filename", None)):
+                if name:
+                    lines[name] = ranges
+        return lines
 
     def get_comment_url(self, comment) -> str:
         return comment.html_url
