@@ -72,9 +72,24 @@ def decode_user_text_args(args: list[str] | None) -> str:
     )
 
 
+_MODEL_WEAK_WARNED = False
+
+
 def get_model(model_type: str = "model_weak") -> str:
+    global _MODEL_WEAK_WARNED
     if model_type == "model_weak" and get_settings().get("config.model_weak"):
-        return get_settings().config.model_weak
+        weak = get_settings().config.model_weak
+        if not _MODEL_WEAK_WARNED:
+            _MODEL_WEAK_WARNED = True
+            config = get_settings().config
+            fallbacks = config.get("fallback_models") or []
+            if not isinstance(fallbacks, list):
+                fallbacks = [fallbacks]
+            if weak == config.get("model") or weak in fallbacks:
+                get_logger().warning(
+                    f"config.model_weak '{weak}' duplicates config.model or a "
+                    "fallback model; weak stages will not use a distinct model")
+        return weak
     elif model_type == "model_reasoning" and get_settings().get("config.model_reasoning"):
         return get_settings().config.model_reasoning
     return get_settings().config.model
