@@ -154,3 +154,27 @@ Evidence: Cubic tìm 4 repo-context P0/P1 mà reviewer miss (missing `Reservatio
 - [ ] **`?patches=summary` frontend wiring** — param đã có, chưa có caller (detail view cần patch text).
 - [x] **`evals/.judge_cache.json` gitignore** — đã thêm.
 - [ ] **Merge/deploy decision** — sau eval smoke pass.
+
+---
+
+## Phase 3 backlog (research round 2 — pending approval to execute)
+
+- [ ] **A1** `model_weak` = nemotron-3.5-lightning:free for weak stages + verifier
+- [ ] **A2** `model_routing.enable=true` small-PR rule (<=5 hunks, <=3 files)
+- [ ] **A3** fallback_models trim 7->4
+- [ ] **A4** async file I/O: review_run_store + output_sinks
+- [ ] **A5** parallel repo-context file fetches (repo_context.py:416-512)
+- [ ] **B1** tiny-PR fast path (skip verifier/repo_context <5 hunks) — A/B eval first
+- [ ] **B2** reviewer Field() description compression — A/B eval first
+- [ ] **B3** repo_context_max_lines 500->300, skills tokens 8000->4000 — A/B eval first
+- [ ] **B4** include_line_numbers per-tool opt-out — A/B or config-only
+- [ ] **B5** pr_diagram off + auto-describe off — low risk
+- [ ] **C1** judge_usage telemetry fix (gateway not returning usage)
+- [ ] **C2** per-stage token breakdown in run store
+- [ ] **C3** compare.py token-delta % column (A/B instrument)
+
+### Phase 2 leftovers — RESOLVED
+
+- [x] Console font sweep — done (floor 11px data / 12px prose, zero <11px remains)
+- [x] `?patches=summary` wiring — done (diff.js lazy-loads full patch on expand)
+- [x] Merge/deploy — done (main @ 5f8672f, VPS live, 1058 tests green on VPS)

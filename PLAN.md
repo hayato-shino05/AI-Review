@@ -266,3 +266,56 @@ Branch: `feat/token-perf-opt` — multi-agent program (6 research + 6 implementa
 - Local: **1052 tests passed** (+80 so với 972 baseline).
 - Eval smoke `--tier smoke` trên VPS worktree (settings_prod/cliproxy:8317): **4/4 PASS — recall 1.0, FP=0, judge avg 5.0, ~45k tokens** [measured eval-20261209-113847]. CLEAN-CODE-01 dùng `skipped_clean` bypass (judge tiết kiệm 1 call). Lưu ý infra: judge chỉ đọc root `.secrets.toml` `[openai]` — trên VPS phải trỏ 8317 thay vì 20128 (pre-existing gap, không liên quan changes).
 - Design audit: fonts/side-tab/undersized-text findings đã fix; còn ~90 chỗ microtext 9.5–11.9px trong console là dense ops aesthetic cố ý — chưa đụng tới.
+
+---
+
+## Phase 3 — Research round 2 (5-agent sweep, post token-perf merge)
+
+Scope: everything NOT already shipped in Phase 2 (chunk dedup, verifier diff scoping,
+parallel attaches, eval judge bypass/cache/retry, repo+file caches, GH API caches,
+dashboard trims/poll backoff/defer, eval --workers, lazy patches, alert dedup+infra guard,
+judge secrets chain, systemd nightly eval timer).
+
+### A — Safe now (no eval needed)
+
+- **A1 `model_weak` for weak stages** — `/describe`, `/ask`, `/line_questions`,
+  `/update_changelog`, finding verifier all run primary model. Set
+  `model_weak = openai/openrouter/nvidia/nemotron-3.5-lightning:free`
+  (already fallback #4 → proven). Evidence: `configuration.toml:11`, `algo/utils.py:75-80`,
+  `.secrets.toml:15`. Risk: low (classification/formatting tasks).
+- **A2 `model_routing` small-PR rule** — built but `enable=false` (`configuration.toml:872`,
+  `algo/model_routing.py`). Rule: `max_hunks<=5, max_files<=3 -> lightning`. Large PRs unchanged.
+- **A3 Trim fallback chain 7->4** — tail gemma/ernie almost never reached; circuit breaker
+  covers transient. `.secrets.toml:5-12`.
+- **A4 Async file I/O hot path** — `review_run_store._append_run_line` (L410) +
+  `output_sinks.FileSink` (L58) block event loop per review.
+- **A5 Parallel repo-context file fetches** — `_iter_repo_context_files`
+  (`repo_context.py:416-512`) fetches sequentially; 10 files = 10 serial API calls.
+
+### B — Needs eval A/B (no quality regression allowed)
+
+- **B1 Tiny-PR fast path** — no `is_small_pr` gate exists; verifier + repo_context run even
+  for <5-hunk diffs (`pr_reviewer.py:3787`). A/B: gate vs baseline on `--tier smoke`.
+- **B2 Shorten reviewer Field() descriptions** — ~40 verbose descriptions
+  (`pr_reviewer_prompts.toml:70-104`), est. 1-1.5k tok/prompt.
+- **B3 `repo_context_max_lines` 500->300 + `skills.max_skills_tokens` 8000->4000**
+  (`configuration.toml:47,927`).
+- **B4 `include_line_numbers` per-tool opt-out** — +~15% diff size in non-review tools
+  (`pr_reviewer.py:1027`).
+- **B5 `enable_pr_diagram=false`, auto `/describe` off** (`configuration.toml:446,450`).
+
+### C — Instrumentation (measure before optimizing)
+
+- **C1 judge_usage blind spot** — 67+ history files all `judge_usage:null`; gateway does
+  not return usage (`evals/judge.py:228`). Fix gateway or parse alternative.
+- **C2 Per-stage token breakdown** — run store only has totals; tag each LLM call with
+  stage to see verifier/ensemble/weak shares. Measured baseline: ~16-21k prompt tok/case
+  (eval-20261207-030438).
+- **C3 `evals/compare.py` token-delta column** — exists partially; formalize % diff vs
+  baseline run as the A/B proof instrument for all B items.
+
+### Ops fixes landed during research
+
+- Cliproxy management IP-ban (brute-force lockout, in-memory) cleared via
+  `systemctl restart cliproxyapi`; management endpoints healthy (401 key-required, not 403).
+- `ai-review-eval.timer` live: daily 03:00 UTC `runner.py --check-baseline`.
