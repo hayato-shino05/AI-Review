@@ -26,12 +26,12 @@ contract derived from objective. Prior program: `docs/plans/completed/atoz-round
 
 | Round | Focus | Status |
 |---|---|---|
-| 0 | Research: Augment Code + competitor delta + internal gap inventory + eval/benchmark + UX audit | in progress |
-| 1 | Feature batch A — highest-value review-pipeline features | pending |
-| 2 | Feature batch B + dashboard UI/UX | pending |
-| 3 | Eval / benchmark / analytics upgrades | pending |
-| 4 | Fix pass + test hardening + performance | pending |
-| 5 | Final optimize + docs sync + full verification | pending |
+| 0 | Research: Augment Code + competitor delta + internal gap inventory + eval/benchmark + UX audit | done |
+| 1 | Feature batch A — dir-instructions cascade + widened context files | done (`c10285a`) |
+| 2 | Dashboard per-stage token panel + runs API exposure | done (`d8052ae`) |
+| 3 | Token-cost gate metric + stage aggregates + compare.py | done (`67e4d92`, `f035763`) |
+| 4 | Fix pass — name collision, sanitize passthrough, test hardening | done |
+| 5 | Docs sync (README + evals/README) + full suite 1132 green | done |
 
 ## Research tracks (Round 0)
 
@@ -55,3 +55,11 @@ contract derived from objective. Prior program: `docs/plans/completed/atoz-round
 Verification: `pytest tests/ -q` → 1130 passed; `node --check` clean on
 edited JS. Baseline note: new gate metric is skipped until
 `baseline.json` is regenerated via `--update-baseline` on next real run.
+
+## Remaining backlog (post-v3 candidates)
+
+- Dual-model content-based triage (Todo.md:113) — needs A/B eval proof
+- Production flywheel: mine review_runs resolved/outdated signals -> corpus
+- Eval localization metric; review-trigger modes per repo
+- VPS: regenerate baseline.json (--update-baseline) so avg_tokens_per_case gate arms
+- Merge + deploy + eval smoke A/B — pending user approval
