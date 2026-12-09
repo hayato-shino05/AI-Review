@@ -643,3 +643,43 @@ class TestRunCaseStageTokens:
         result = runner._run_case(case, tmp_path)
         assert result["stage_tokens"] == {}
         assert result["run_details"] == {}
+
+
+class TestAggregateStageTokens:
+    def test_sums_per_stage_buckets(self):
+        results = [
+            {"stage_tokens": {
+                "review": {"calls": 2, "prompt_tokens": 100,
+                           "completion_tokens": 20, "total_tokens": 120,
+                           "cache_read_tokens": 30},
+                "verify": {"calls": 1, "prompt_tokens": 40,
+                           "completion_tokens": 10, "total_tokens": 50},
+            }},
+            {"stage_tokens": {
+                "review": {"calls": 1, "prompt_tokens": 10,
+                           "completion_tokens": 5, "total_tokens": 15},
+            }},
+            {},  # no stage_tokens
+            {"stage_tokens": "bad"},
+            {"stage_tokens": {"x": "nope", "ok": {"calls": 1,
+                                                "total_tokens": 7}}},
+        ]
+        agg = runner._aggregate_stage_tokens(results)
+        assert agg["review"]["calls"] == 3
+        assert agg["review"]["prompt_tokens"] == 110
+        assert agg["review"]["total_tokens"] == 135
+        assert agg["review"]["cache_read_tokens"] == 30
+        assert agg["verify"]["total_tokens"] == 50
+        assert agg["ok"]["total_tokens"] == 7
+        assert "x" not in agg
+
+    def test_empty(self):
+        assert runner._aggregate_stage_tokens([]) == {}
+        assert runner._aggregate_stage_tokens([{}]) == {}
+
+
+class TestTokenGateMetric:
+    def test_avg_tokens_per_case_in_gate(self):
+        assert "avg_tokens_per_case" in runner.GATE_METRICS
+        direction, tol = runner.GATE_METRICS["avg_tokens_per_case"]
+        assert direction == "max" and tol > 0
