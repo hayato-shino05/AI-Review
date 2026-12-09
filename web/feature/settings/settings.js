@@ -329,6 +329,7 @@ async function saveLlmConfig() {
 }
 
 async function clearLlmKey() {
+  if (!confirm(t("llm.clear_confirm"))) return;
   const msg = $("#llm-msg");
   try {
     const { ok, data: d } = await postLlm({ clear_api_key: true });

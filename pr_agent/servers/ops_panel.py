@@ -18,6 +18,10 @@ _LOG_CANDIDATES = [
     "/opt/AI-Review/pr-agent.log",
 ]
 
+# Bound each drain cycle so a log flood cannot buffer unbounded lines in the
+# SSE stream between event-loop yields.
+_LOG_STREAM_MAX_LINES_PER_CYCLE = 500
+
 
 def _log_path() -> str:
     env = os.environ.get("AI_REVIEW_LOG_PATH", "").strip()
@@ -239,11 +243,18 @@ async def handle_logs_stream():
             except OSError:
                 pos = 0
             while True:
-                line = f.readline()
-                if line:
+                lines_read = 0
+                while lines_read < _LOG_STREAM_MAX_LINES_PER_CYCLE:
+                    line = f.readline()
+                    if not line:
+                        break
+                    lines_read += 1
                     yield f"data: {line.rstrip()}\n\n"
-                else:
+                if lines_read == 0:
                     await asyncio.sleep(0.3)
+                elif lines_read >= _LOG_STREAM_MAX_LINES_PER_CYCLE:
+                    # Hit the cap mid-flood: yield briefly, then keep draining.
+                    await asyncio.sleep(0.05)
 
     return StreamingResponse(gen(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache",

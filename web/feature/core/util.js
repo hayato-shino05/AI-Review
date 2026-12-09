@@ -25,6 +25,11 @@ const fmtVal = (v) => {
   return esc(String(v));
 };
 
+const debounce = (fn, ms) => {
+  let timer = null;
+  return (...args) => { clearTimeout(timer); timer = setTimeout(() => fn(...args), ms); };
+};
+
 async function api(path) {
   const r = await fetch(API + path, { headers: { Accept: "application/json" } });
   if (r.status === 401) {

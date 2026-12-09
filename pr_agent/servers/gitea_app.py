@@ -2,7 +2,7 @@ import copy
 import os
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from starlette.background import BackgroundTasks
 from starlette.middleware import Middleware
 from starlette_context import context
@@ -21,6 +21,7 @@ from pr_agent.servers.utils import (
     push_trigger_slot,
     shared_should_process_pr_logic,
     verify_signature,
+    webhook_rate_limit,
 )
 from pr_agent.telemetry.prometheus import attach_metrics_endpoint, prometheus_metrics_enabled
 
@@ -28,7 +29,7 @@ from pr_agent.telemetry.prometheus import attach_metrics_endpoint, prometheus_me
 setup_logger(fmt=LoggingFormat.JSON, level=get_settings().get("CONFIG.LOG_LEVEL", "DEBUG"))
 router = APIRouter()
 
-@router.post("/api/v1/gitea_webhooks")
+@router.post("/api/v1/gitea_webhooks", dependencies=[Depends(webhook_rate_limit)])
 async def handle_gitea_webhooks(background_tasks: BackgroundTasks, request: Request, response: Response):
     """Handle incoming Gitea webhook requests"""
     get_logger().debug("Received a Gitea webhook")

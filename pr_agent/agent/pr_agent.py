@@ -654,8 +654,9 @@ class PRAgent:
         # block is stripped unconditionally first: an English PR following a
         # Vietnamese/Japanese one must not inherit the stale locale directive.
         response_language = get_settings().config.get('response_language', 'en-us')
-        for key in get_settings():
-            setting = get_settings().get(key)
+        settings = get_settings()
+        for key in settings:
+            setting = settings.get(key)
             if isinstance(setting, dynaconf.DataDict):
                 if hasattr(setting, 'extra_instructions'):
                     current_extra_instructions = _strip_lang_instruction_block(

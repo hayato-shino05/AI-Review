@@ -6,6 +6,7 @@ import traceback
 from collections import deque
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from urllib.parse import urlsplit
 
 import aiohttp
 from starlette_context import request_cycle_context
@@ -102,6 +103,37 @@ def _is_polling_repository_allowed(notification) -> bool:
     return _normalize_repository_name(repository.get("full_name")) in _get_polling_repositories()
 
 
+def _allowed_api_hosts() -> frozenset:
+    """Hosts polling may fetch: api.github.com plus the configured API base host."""
+    hosts = {"api.github.com"}
+    base_url = get_settings().get("github.base_url", "")
+    try:
+        host = urlsplit(str(base_url)).hostname
+    except ValueError:
+        host = None
+    if host:
+        hosts.add(host.lower())
+    return frozenset(hosts)
+
+
+def _is_allowed_api_url(url) -> bool:
+    """Fail closed: only https/http URLs on the configured GitHub API host(s).
+
+    Notification payloads carry attacker-influenceable URLs
+    (``latest_comment_url``, ``subject.url``); fetching them unchecked is an
+    SSRF vector, so anything off the API host is rejected before the request.
+    """
+    if not isinstance(url, str):
+        return False
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return False
+    if parts.scheme not in ("http", "https"):
+        return False
+    return (parts.hostname or "").lower() in _allowed_api_hosts()
+
+
 def _remaining_polling_timeout(deadline: float) -> float:
     remaining = deadline - asyncio.get_running_loop().time()
     if remaining <= 0:
@@ -124,6 +156,8 @@ def _comment_page_number(response, relation: str) -> int | None:
 
 async def _fetch_comment_page(session, url, headers, deadline: float, page=None) -> tuple[list, int | None, int | None]:
     """Read page numbers from Link while requesting only the original endpoint."""
+    if not _is_allowed_api_url(url):
+        raise _InvalidPaginationMetadata("Refusing to fetch comment history from a non-API URL")
     params = {"per_page": 100}
     if page is not None:
         params["page"] = page
@@ -301,6 +335,10 @@ async def is_valid_notification(
                 if not latest_comment or not isinstance(latest_comment, str):
                     get_logger().debug("no latest_comment")
                     return False, handled_ids
+                if not _is_allowed_api_url(latest_comment):
+                    get_logger().warning(
+                        "Ignoring polling notification with latest_comment_url off the GitHub API host")
+                    return False, handled_ids
                 async with session.get(latest_comment, headers=headers) as comment_response:
                     check_prev_comments = False
                     user_tag = "@" + user_id
@@ -336,6 +374,11 @@ async def is_valid_notification(
                         else: # we could not find the user tag in the latest comment. Check previous comments
                             # get all comments in the PR
                             requests_url = _pr_comments_url(pr_url)
+                            if not _is_allowed_api_url(requests_url):
+                                get_logger().warning(
+                                    "Ignoring polling notification with pull request URL off the GitHub API host",
+                                    artifact={"pr_url": pr_url})
+                                return False, handled_ids
                             try:
                                 comments = (await _fetch_comment_history(session, requests_url, headers))[::-1]
                             except _CommentPaginationDrift:

@@ -3,7 +3,7 @@ import copy
 import os
 
 import uvicorn
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import RedirectResponse
 from starlette import status
@@ -28,6 +28,7 @@ from pr_agent.servers.utils import (
     push_trigger_slot,
     shared_should_process_pr_logic,
     verify_signature,
+    webhook_rate_limit,
 )
 
 setup_logger(fmt=LoggingFormat.JSON, level=get_settings().get("CONFIG.LOG_LEVEL", "DEBUG"))
@@ -100,7 +101,7 @@ def should_process_pr_logic(data) -> bool:
 async def redirect_to_webhook():
     return RedirectResponse(url="/webhook")
 
-@router.post("/webhook")
+@router.post("/webhook", dependencies=[Depends(webhook_rate_limit)])
 async def handle_webhook(background_tasks: BackgroundTasks, request: Request):
     log_context = {"server_type": "bitbucket_server"}
     webhook_secret = get_settings().get("BITBUCKET_SERVER.WEBHOOK_SECRET", None)

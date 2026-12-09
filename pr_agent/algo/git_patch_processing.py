@@ -205,9 +205,20 @@ def process_patch_lines(patch_str, original_file_str, patch_extra_lines_before, 
                         if file_new_lines:
                             delta_lines_new = [f' {line}' for line in file_new_lines[extended_start2 - 1:start2 - 1]]
                             if delta_lines_original != delta_lines_new:
+                                # Find the smallest i where the suffixes match. Equal-length
+                                # suffixes a[i:] == b[i:] hold exactly when i is past the last
+                                # differing index; suffixes of different total length can never
+                                # be equal, and i must stay < len(a) (the original loop bound),
+                                # so a trailing-only difference is NOT a match.
                                 found_mini_match = False
-                                for i in range(len(delta_lines_original)):
-                                    if delta_lines_original[i:] == delta_lines_new[i:]:
+                                if len(delta_lines_original) == len(delta_lines_new):
+                                    n = len(delta_lines_original)
+                                    last_diff = -1
+                                    for idx in range(n):
+                                        if delta_lines_original[idx] != delta_lines_new[idx]:
+                                            last_diff = idx
+                                    i = last_diff + 1
+                                    if i < n:
                                         delta_lines_original = delta_lines_original[i:]
                                         delta_lines_new = delta_lines_new[i:]
                                         extended_start1 += i
@@ -215,7 +226,6 @@ def process_patch_lines(patch_str, original_file_str, patch_extra_lines_before, 
                                         extended_start2 += i
                                         extended_size2 -= i
                                         found_mini_match = True
-                                        break
                                 if not found_mini_match:
                                     extended_start1 = start1
                                     extended_size1 = size1

@@ -36,7 +36,7 @@ Nguyên tắc: không promote lên PLAN.md cho tới khi có A/B proof trên cor
 - [x] **Pre-existing tier PROVEN (directional)**: origin classification introduced/pre_existing/uncertain → `[Pre-existing]` header + P3 cap + loại khỏi blocking; opt-in `SHINO_PREEXISTING_TIER`/`preexisting_tier_enabled`, default off. 2 case mới PY-PREEXISTING-01/02.
 - [x] Rubric-anchored verifier confidence **REFUTED**: anchors collapse mọi verdict về đúng 0.90 — tệ hơn prompt cũ (spread 0.30-1.0). Khuyến nghị: giữ origin tier, KHÔNG dùng rubric anchors.
 - [ ] Confidence/severity calibration per-category (Uber uReview) — **UNBLOCKED**: corpus 24-case + `algo/severity.py` P0-P3 + verifier kept-set sẵn (AtoZ next-up, xem PLAN.md P6).
-- [ ] `num_max_findings` thực tế = 3 (README.md:223 vẫn ghi 6 — README ngoài scope file này, cần sync).
+- [x] `num_max_findings` thực tế = 3 — README.md đã sync (README.md:252 ghi `num_max_findings = 3`).
 
 ## T7 — Model sensitivity (feat/models)
 - [x] model_weak unset → verifier dùng primary deepseek + fallback chain (theo yêu cầu user: không hardcode model thứ hai). Trade-off: verifier cùng family với generator → blind spot tương quan; muốn verifier độc lập thì set model_weak về model khác family (opt-in).
@@ -142,7 +142,7 @@ Evidence: Cubic tìm 4 repo-context P0/P1 mà reviewer miss (missing `Reservatio
   - [ ] **Learnings acceptance-rate** trên prod (`learnings_enabled=true` đang live).
   - [ ] **Flag pilots**: `delta_review_enabled`, `auto_approve_enabled`, `review_status_check_enabled`, `outdated_rate_footer_enabled`, `fix_commit_enabled` — bật per-repo sau smoke; `static_triage_enabled` vẫn chờ bandit/ruff systemd smoke (T8).
   - [ ] **P1-9 VI polish**: verify `response_language=vi` end-to-end + VI judge calibration.
-  - [ ] **README sync**: `num_max_findings` thực tế = 3, README.md:223 vẫn ghi 6 (file ngoài scope Todo này — cần owner khác sửa).
+  - [x] **README sync**: `num_max_findings` thực tế = 3, README.md:252 đã ghi đúng (stale note "README.md:223 vẫn ghi 6" đã hết hiệu lực).
 - [ ] **P2 backlog** (chi tiết `research/atoz-feature-backlog.md`): P2-1 business pass re-enable (cần paid model), P2-2 agentic pull-context verifier, P2-5 marketplace listing, P2-6 global concurrency cap, P2-7 restart-resume, P2-10 ticket-aware validation; deferred: P2-3 TREX, P2-4 multi-role, P2-8 pre-PR tier, P2-9 cross-repo.
 
 ---

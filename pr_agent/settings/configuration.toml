@@ -4,6 +4,7 @@
 
 [config]
 max_webhook_request_body_bytes = 5242880 # maximum request body accepted by webhook servers (5 MiB)
+webhook_rate_limit_per_minute = 120 # per-client-IP sliding-window limit shared by all provider webhook intake endpoints; 0 disables. In-memory per worker process
 # models
 model="gpt-6.1-sol"
 fallback_models=["gpt-6-luna"]
@@ -19,7 +20,7 @@ progress_gif_width=48 # optional, width (in px) of the progress loading gif.
 verbosity_level=0 # 0,1,2
 use_extra_bad_extensions=false
 # Log
-log_level="DEBUG"
+log_level="INFO"
 # Configurations
 use_repo_settings_file=true
 use_global_settings_file=true

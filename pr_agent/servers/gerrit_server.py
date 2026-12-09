@@ -1,6 +1,5 @@
 import copy
 from enum import StrEnum
-from json import JSONDecodeError
 
 import uvicorn
 from fastapi import APIRouter, Depends, HTTPException
@@ -15,7 +14,7 @@ from pr_agent.config_loader import get_settings, global_settings
 from pr_agent.git_providers.gerrit_provider import GerritProvider
 from pr_agent.log import get_logger, setup_logger
 from pr_agent.servers.request_body_limit import create_server_app
-from pr_agent.servers.utils import basic_auth_matches
+from pr_agent.servers.utils import basic_auth_matches, webhook_rate_limit
 
 setup_logger()
 router = APIRouter()
@@ -61,7 +60,7 @@ class Item(BaseModel):
     msg: str = ""
 
 
-@router.post("/api/v1/gerrit/{action}", dependencies=[Depends(authorize)])
+@router.post("/api/v1/gerrit/{action}", dependencies=[Depends(authorize), Depends(webhook_rate_limit)])
 async def handle_gerrit_request(action: Action, item: Item):
     get_logger().debug("Received a Gerrit request")
     context["settings"] = copy.deepcopy(global_settings)
@@ -106,15 +105,6 @@ async def handle_gerrit_request(action: Action, item: Item):
                 "Could not retrieve GerritProvider for cleanup; "
                 "temp directory will be cleaned up by __del__"
             )
-
-
-async def get_body(request):
-    try:
-        body = await request.json()
-    except JSONDecodeError as e:
-        get_logger().error("Error parsing request body", e)
-        return {}
-    return body
 
 
 @router.get("/")

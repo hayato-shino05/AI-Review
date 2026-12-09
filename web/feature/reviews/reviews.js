@@ -327,11 +327,11 @@ async function renderReviews(params) {
       <span class="panel-note" id="rv-raw-note"></span>
     </summary><div id="rv-table">${skel(4)}</div></details>`;
   $("#rv-refresh").onclick = loadReviews;
-  $("#rv-filter").oninput = () => {
+  $("#rv-filter").oninput = debounce(() => {
     rvSyncHash();
     applyRvFilter();
     renderInbox(buildInbox($("#rv-filter").value));
-  };
+  }, 300);
   $("#rv-outcome").onchange = () => {
     rvSyncHash();
     renderInbox(buildInbox($("#rv-filter").value));
