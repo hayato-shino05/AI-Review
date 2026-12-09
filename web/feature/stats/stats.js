@@ -299,7 +299,9 @@ function renderStatsData(d) {
         delta: winDelta(dayVals), spark: sparkline(dayVals) })}
       ${kpiCard({ label: t("an.success"), value: fmtPct(d.success_rate),
         sub: `${fmtNum(d.failures)} ${t("stats.failed")}` })}
-      ${kpiCard({ label: t("an.avg_dur"), value: fmtDur(d.avg_duration_s) })}
+      ${kpiCard({ label: t("an.avg_dur"), value: fmtDur(d.avg_duration_s),
+        sub: d.latency && d.latency.p50 != null
+          ? `p50 ${fmtDur(d.latency.p50)} · p95 ${fmtDur(d.latency.p95)}` : "" })}
       ${kpiCard({ label: t("stats.findings"), value: fmtNum(d.findings_total),
         delta: winDelta(fVals), spark: sparkline(fVals) })}
       ${tk ? kpiCard({ label: t("tk.total"), value: fmtCompact(tkTotal),

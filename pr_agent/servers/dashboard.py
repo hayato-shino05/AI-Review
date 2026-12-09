@@ -1182,6 +1182,19 @@ async def analytics():
                  if isinstance(r.get("duration_s"), (int, float))
                  and not isinstance(r.get("duration_s"), bool)]
     avg_duration = round(sum(durations) / len(durations), 2) if durations else None
+    # Latency percentiles (nearest-rank) — avg alone hides the tail that
+    # matters for webhook UX on large PRs.
+    dur_sorted = sorted(durations)
+
+    def _pctile(p: int):
+        if not dur_sorted:
+            return None
+        idx = max(0, min(len(dur_sorted) - 1,
+                         (p * len(dur_sorted) + 99) // 100 - 1))
+        return round(dur_sorted[idx], 2)
+
+    latency = {"runs": len(durations),
+               "p50": _pctile(50), "p90": _pctile(90), "p95": _pctile(95)}
 
     today = datetime.now(timezone.utc).date()
     per_day = { (today - timedelta(days=i)).isoformat(): 0
@@ -1587,6 +1600,24 @@ async def analytics():
         if prompt_total > 0:
             tokens["cache_hit_rate"] = round(
                 totals["cache_read_tokens"] / prompt_total, 4)
+        # Cost/volume per PR — Graphite-style unit economics. Denominator is
+        # distinct reviewed PRs (repo+pr pairs), not runs, so retriggers on
+        # the same PR don't inflate the per-PR cost.
+        unique_prs = {
+            (str(r.get("repo") or "").strip().lower(),
+             str(r.get("pr") or "").strip())
+            for r in runs
+            if str(r.get("repo") or "").strip() and str(r.get("pr") or "").strip()
+        }
+        n_prs = len(unique_prs)
+        tokens["per_pr"] = {
+            "prs": n_prs,
+            "total_tokens": totals.get("total_tokens"),
+            "tokens_per_pr": (round(totals["total_tokens"] / n_prs)
+                              if n_prs and totals.get("total_tokens") else None),
+            "cost_per_pr": (round(totals_out["cost_usd"] / n_prs, 6)
+                            if n_prs and has_cost else None),
+        }
 
     payload = {
         "reviews_total": total,
@@ -1596,6 +1627,7 @@ async def analytics():
         "findings_by_severity": severity,
         "findings_total": sum(severity.values()),
         "avg_duration_s": avg_duration,
+        "latency": latency,
         "reviews_per_day": reviews_per_day,
         "top_repos": [{"repo": k, "count": v}
                       for k, v in repo_counts.most_common(10)],

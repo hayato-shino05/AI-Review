@@ -267,8 +267,9 @@ function tokenUsagePanel(tokens) {
   const cacheRead = g("cache_read_tokens"), cacheWrite = g("cache_creation_tokens");
   const total = g("total_tokens") || prompt + completion;
   const cost = _num(totals.cost_usd);
-  const tkStat = (label, val) =>
-    `<div class="stat"><span class="s-label">${label}</span><span class="s-num" style="font-size:20px">${val}</span><span class="s-sub"></span></div>`;
+  const tkStat = (label, val, sub = "") =>
+    `<div class="stat"><span class="s-label">${label}</span><span class="s-num" style="font-size:20px">${val}</span><span class="s-sub">${sub}</span></div>`;
+  const perPr = tokens.per_pr || null;
   const mini = `<div class="stats" style="border-bottom:1px solid var(--line)">
     ${tkStat(t("tk.prompt"), fmtCompact(prompt))}
     ${tkStat(t("tk.completion"), fmtCompact(completion))}
@@ -277,6 +278,10 @@ function tokenUsagePanel(tokens) {
     ${cost != null ? tkStat(t("tk.cost"), fmtCost(cost)) : ""}
     ${tokens.cache_hit_rate != null ? tkStat(t("tk.cache_hit"), fmtPct(tokens.cache_hit_rate)) : ""}
     ${tkStat(t("tk.total"), fmtCompact(total))}
+    ${perPr && perPr.prs ? tkStat(t("tk.per_pr"),
+      perPr.tokens_per_pr != null ? fmtCompact(perPr.tokens_per_pr) : "—",
+      `${fmtNum(perPr.prs)} PR${perPr.prs === 1 ? "" : "s"}`) : ""}
+    ${perPr && perPr.cost_per_pr != null ? tkStat(t("tk.cost_per_pr"), fmtCost(perPr.cost_per_pr)) : ""}
   </div>`;
 
   const pd = Array.isArray(tokens.per_day) ? tokens.per_day : [];

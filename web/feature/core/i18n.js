@@ -274,6 +274,7 @@ const I18N = {
     "tk.cost": "Cost", "tk.cache_hit": "Cache hit rate",
     "tk.per_day": "Tokens per day", "tk.per_model": "Tokens by model",
     "tk.mix": "Token mix", "tk.runs": "{n} runs",
+    "tk.per_pr": "Tokens / PR", "tk.cost_per_pr": "Cost / PR",
     "tk.delta_tip": "vs previous 7 days",
 
     "ev.run": "Run evals", "ev.running": "Running…",
@@ -640,6 +641,7 @@ const I18N = {
     "tk.cost": "Chi phí", "tk.cache_hit": "Tỷ lệ cache hit",
     "tk.per_day": "Token mỗi ngày", "tk.per_model": "Token theo model",
     "tk.mix": "Cơ cấu token", "tk.runs": "{n} lần chạy",
+    "tk.per_pr": "Token / PR", "tk.cost_per_pr": "Chi phí / PR",
     "tk.delta_tip": "so với 7 ngày trước",
 
     "ev.run": "Chạy eval", "ev.running": "Đang chạy…",
