@@ -27,6 +27,10 @@ const fmtVal = (v) => {
 
 async function api(path) {
   const r = await fetch(API + path, { headers: { Accept: "application/json" } });
+  if (r.status === 401) {
+    location.href = ROOT + "dashboard/login.html";
+    throw new Error(path + " → HTTP 401");
+  }
   if (!r.ok) throw new Error(path + " → HTTP " + r.status);
   return r.json();
 }

@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Shino Review — Sign in</title>
+<style>
+  :root {
+    --bg: #000; --bg-raise: #111; --bg-sunken: #0a0a0a; --bg-hover: #161616;
+    --line: #222; --line-strong: #333;
+    --text: #fff; --text-1: #c9c9c9; --text-2: #8c8c8c; --text-3: #808080;
+    --accent: #fff; --accent-ink: #000; --err: #fff;
+    --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --mono: "Geist Mono", ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: grid; place-items: center;
+    background: var(--bg); color: var(--text);
+    font-family: var(--sans); font-size: 14px; line-height: 1.5;
+    padding: 24px;
+  }
+  .card {
+    width: 100%; max-width: 340px;
+    background: var(--bg-raise); border: 1px solid var(--line);
+    border-radius: 10px; padding: 28px 26px 24px;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 22px; }
+  .brand svg { width: 22px; height: 22px; color: var(--text); }
+  .brand-name { font-weight: 600; font-size: 15px; letter-spacing: .2px; }
+  .brand-sub { font-family: var(--mono); font-size: 10px; color: var(--text-3); margin-left: auto; text-transform: uppercase; letter-spacing: .08em; }
+  h1 { font-size: 16px; font-weight: 600; margin: 0 0 4px; }
+  .note { color: var(--text-2); font-size: 12.5px; margin: 0 0 18px; }
+  label { display: block; font-size: 12px; color: var(--text-2); margin-bottom: 6px; }
+  input[type=password] {
+    width: 100%; padding: 9px 11px; font: inherit; font-family: var(--mono); font-size: 13px;
+    background: var(--bg-sunken); color: var(--text);
+    border: 1px solid var(--line-strong); border-radius: 6px; outline: none;
+    transition: border-color .15s;
+  }
+  input[type=password]:focus { border-color: var(--text-3); }
+  button {
+    width: 100%; margin-top: 14px; padding: 9px 0; font: inherit; font-weight: 600; font-size: 13px;
+    background: var(--accent); color: var(--accent-ink); border: 0; border-radius: 6px;
+    cursor: pointer; transition: opacity .15s;
+  }
+  button:hover { opacity: .88; }
+  button:disabled { opacity: .5; cursor: default; }
+  .err { color: var(--text); font-size: 12px; margin-top: 12px; min-height: 16px; font-family: var(--mono); }
+  .err::before { content: "! "; }
+  .foot { margin-top: 18px; font-family: var(--mono); font-size: 10px; color: var(--text-3); text-align: center; }
+</style>
+</head>
+<body>
+  <form class="card" id="login-form" autocomplete="off">
+    <div class="brand">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+      <span class="brand-name">Shino Review</span>
+      <span class="brand-sub">ops</span>
+    </div>
+    <h1>Sign in</h1>
+    <p class="note">Ops dashboard is protected. Enter the dashboard password to continue.</p>
+    <label for="pw">Password</label>
+    <input id="pw" name="password" type="password" required autofocus>
+    <button id="btn" type="submit">Sign in</button>
+    <div class="err" id="err" role="alert"></div>
+    <div class="foot">session · 7 days · httponly</div>
+  </form>
+<script>
+(function () {
+  // Deploy-prefix aware, same trick as boot.js but on pathname.
+  var path = location.pathname;
+  var i = path.indexOf("/dashboard/");
+  var ROOT = i >= 0 ? path.slice(0, i + 1) : "/";
+  var API = ROOT + "api/dashboard";
+  var form = document.getElementById("login-form");
+  var btn = document.getElementById("btn");
+  var err = document.getElementById("err");
+  var pw = document.getElementById("pw");
+  form.addEventListener("submit", function (e) {
+    e.preventDefault();
+    err.textContent = "";
+    btn.disabled = true;
+    fetch(API + "/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ password: pw.value })
+    }).then(function (r) {
+      if (r.status === 401) { err.textContent = "wrong password"; btn.disabled = false; pw.select(); return null; }
+      if (!r.ok) { err.textContent = "login failed (" + r.status + ")"; btn.disabled = false; return null; }
+      location.href = ROOT + "dashboard/";
+      return null;
+    }).catch(function () {
+      err.textContent = "network error";
+      btn.disabled = false;
+    });
+  });
+})();
+</script>
+</body>
+</html>

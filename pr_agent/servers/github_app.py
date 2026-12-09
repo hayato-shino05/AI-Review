@@ -2221,6 +2221,10 @@ if prometheus_metrics_enabled():
 app = create_server_app(middleware=middleware)
 app.include_router(router)
 
+from pr_agent.servers import dashboard_auth  # noqa: E402
+app.add_middleware(dashboard_auth.DashboardAuthMiddleware)
+app.include_router(dashboard_auth.router)
+
 from pr_agent.servers import ops_panel  # noqa: E402
 app.include_router(ops_panel.router)
 
