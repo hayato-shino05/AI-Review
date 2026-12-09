@@ -994,17 +994,6 @@ class PRReviewer:
     The PRReviewer class is responsible for reviewing a pull request and generating feedback using an AI model.
     """
 
-    # State of the chunked flow, rebound by _prepare_chunked_prediction. Class-level immutable
-    # defaults, so the single-call flow carries no bookkeeping.
-    prediction_data = None  # merged review dict; None means "parse self.prediction instead"
-    review_chunk_count = 1
-    review_failed_chunk_count = 0
-    # chunked reviews only: every finding the chunks reported (before the merge cut it to
-    # num_max_findings), and whether a chunk reached that limit on its own
-    review_all_issues = None
-    review_chunk_hit_limit = None
-    partial_files_list = ()
-
     def __init__(self, pr_url: str, is_answer: bool = False, is_auto: bool = False, args: list = None,
                  ai_handler: partial[BaseAiHandler,] = LiteLLMAIHandler):
         """
@@ -1053,7 +1042,19 @@ class PRReviewer:
         self._repo_review_cfg_cache = None
         self._dismissed_key_issues_cache = None
         self._prior_runs_cache = None
+        # Cached pr_reviewer settings section; request scope is fixed for the
+        # lifetime of this instance, so lookups go through this instead of
+        # re-resolving get_settings() at every call site.
+        self._pr_cfg = get_settings().pr_reviewer
         self.remaining_files_list = []
+        # State of the chunked flow, rebound by _prepare_chunked_prediction.
+        self.prediction_data = None  # merged review dict; None means "parse self.prediction instead"
+        self.review_chunk_count = 1
+        self.review_failed_chunk_count = 0
+        # chunked reviews only: every finding the chunks reported (before the merge cut it to
+        # num_max_findings), and whether a chunk reached that limit on its own
+        self.review_all_issues = None
+        self.review_chunk_hit_limit = None
         self.partial_files_list = []
         self.prediction = None
         self._review_state_result = None
@@ -1064,7 +1065,7 @@ class PRReviewer:
         self._review_fingerprint = None
         self._review_status_findings = None
         self._pending_sink_output = None
-        self._shino_review_profile = get_settings().pr_reviewer.get("review_profile", "balanced")
+        self._shino_review_profile = self._pr_cfg.get("review_profile", "balanced")
         self._shino_suppressions = None
         # Structured AC items for the P2-10 traceability footer; populated by
         # _attach_shino_context when pr_reviewer.ac_traceability_enabled is on.
@@ -1093,16 +1094,16 @@ class PRReviewer:
             "require_score": get_settings().pr_reviewer.require_score_review,
             "require_tests": get_settings().pr_reviewer.require_tests_review,
             "require_estimate_effort_to_review": get_settings().pr_reviewer.require_estimate_effort_to_review,
-            "require_risk_assessment": get_settings().pr_reviewer.get("require_risk_assessment", False),
-            "require_merge_recommendation": get_settings().pr_reviewer.get("require_merge_recommendation", False),
-            "require_failure_modes": get_settings().pr_reviewer.get("require_failure_modes", False),
-            "require_priority_files": get_settings().pr_reviewer.get("require_priority_files", False),
+            "require_risk_assessment": self._pr_cfg.get("require_risk_assessment", False),
+            "require_merge_recommendation": self._pr_cfg.get("require_merge_recommendation", False),
+            "require_failure_modes": self._pr_cfg.get("require_failure_modes", False),
+            "require_priority_files": self._pr_cfg.get("require_priority_files", False),
             "require_estimate_contribution_time_cost": (
                 get_settings().pr_reviewer.require_estimate_contribution_time_cost
             ),
             'require_can_be_split_review': get_settings().pr_reviewer.require_can_be_split_review,
             'require_security_review': get_settings().pr_reviewer.require_security_review,
-            'require_todo_scan': get_settings().pr_reviewer.get("require_todo_scan", False),
+            'require_todo_scan': self._pr_cfg.get("require_todo_scan", False),
             'question_str': _redact_prompt_text(question_str),
             'answer_str': _redact_prompt_text(answer_str),
             "extra_instructions": get_settings().pr_reviewer.extra_instructions,
@@ -1137,6 +1138,13 @@ class PRReviewer:
             get_settings().pr_review_prompt.system,
             get_settings().pr_review_prompt.user
         )
+
+    def __getattr__(self, name):
+        # Instances built via __new__ (tests) skip __init__ and its cached
+        # _pr_cfg; resolve the section lazily so they keep working.
+        if name == "_pr_cfg":
+            return get_settings().pr_reviewer
+        raise AttributeError(name)
 
     def parse_incremental(self, args: list[str]):
         is_incremental = False
@@ -1176,11 +1184,6 @@ class PRReviewer:
                 if not self.incremental.is_incremental:
                     # Reload the findings the incremental mode left out, for the fallback full review.
                     self.vars["previous_findings"] = self._load_previous_findings_context()
-
-            # if isinstance(self.args, list) and self.args and self.args[0] == 'auto_approve':
-            #     get_logger().info(f'Auto approve flow PR: {self.pr_url} ...')
-            #     self.auto_approve_logic()
-            #     return None
 
             get_logger().info(f'Reviewing PR: {self.pr_url} ...')
             relevant_configs = {'pr_reviewer': dict(get_settings().pr_reviewer),
@@ -1408,7 +1411,7 @@ class PRReviewer:
                 review_failed
                 and not isinstance(review_error, IncompleteProviderPullRequestFilesError)
                 and get_settings().config.publish_output
-                and _as_bool(get_settings().pr_reviewer.get("publish_review_failure_comment", True))
+                and _as_bool(self._pr_cfg.get("publish_review_failure_comment", True))
                 and (
                     persistent_write_failed
                     or not get_settings().config.get("is_auto_command", False)
@@ -1426,7 +1429,7 @@ class PRReviewer:
             # outcome is known; internally gated on publish_output, findings,
             # draft status, allowlist and the per-repo rate limit, and never
             # approves a failed/skipped review.
-            self._maybe_auto_approve(review_failed=review_failed)
+            await asyncio.to_thread(self._maybe_auto_approve, review_failed=review_failed)
             if (partial_review_error is not None and not review_failed
                     and get_settings().config.get("propagate_tool_errors", False)):
                 raise partial_review_error
@@ -1446,7 +1449,7 @@ class PRReviewer:
             resolved_ids = getattr(state_result, "resolved_ids", None) if state_result else None
             if not resolved_ids:
                 return
-            if not get_settings().pr_reviewer.get("resolve_fixed_review_threads", True):
+            if not self._pr_cfg.get("resolve_fixed_review_threads", True):
                 return
             provider = self.git_provider
             lister = getattr(provider, "iter_agent_review_thread_roots", None)
@@ -1455,7 +1458,7 @@ class PRReviewer:
                 return
             try:
                 max_threads = int(
-                    get_settings().pr_reviewer.get("resolve_fixed_review_threads_max", 20) or 0)
+                    self._pr_cfg.get("resolve_fixed_review_threads_max", 20) or 0)
             except (TypeError, ValueError):
                 max_threads = 20
             if max_threads <= 0:
@@ -1501,7 +1504,7 @@ class PRReviewer:
         (skipped PRs, empty diffs) post nothing.
         """
         try:
-            if not _as_bool(get_settings().pr_reviewer.get("review_status_check_enabled", False)):
+            if not _as_bool(self._pr_cfg.get("review_status_check_enabled", False)):
                 return
             if not get_settings().config.publish_output:
                 return
@@ -1733,7 +1736,7 @@ class PRReviewer:
         try:
             if getattr(self.incremental, "is_incremental", False):
                 return False
-            if not _as_bool(get_settings().pr_reviewer.get("enable_review_skip", True)):
+            if not _as_bool(self._pr_cfg.get("enable_review_skip", True)):
                 return False
             if not self._review_finding_state_enabled():
                 return False
@@ -1802,7 +1805,7 @@ class PRReviewer:
             return False
 
     def _review_finding_state_in_play(self) -> bool:
-        if not get_settings().pr_reviewer.get("persistent_finding_state", True):
+        if not self._pr_cfg.get("persistent_finding_state", True):
             return False
         provider = getattr(self, "git_provider", None)
         if provider is None:
@@ -1886,7 +1889,7 @@ class PRReviewer:
 
     def _load_previous_findings_context(self) -> str:
         """Return the findings stored by earlier reviews as a JSON block for the prompt, or ""."""
-        value = get_settings().pr_reviewer.get("max_previous_findings_chars", 8000)
+        value = self._pr_cfg.get("max_previous_findings_chars", 8000)
         try:
             max_chars = int(value)
         except (TypeError, ValueError, OverflowError):
@@ -2572,7 +2575,7 @@ class PRReviewer:
         if _static_triage is None:
             return None
         cfg = _static_triage.StaticTriageConfig.from_env()
-        flag = get_settings().pr_reviewer.get("static_triage_enabled", False)
+        flag = self._pr_cfg.get("static_triage_enabled", False)
         if isinstance(flag, str):
             flag = flag.strip().lower() in ("1", "true", "on", "yes", "enabled")
         cfg.enabled = bool(cfg.enabled or flag)
@@ -2778,12 +2781,12 @@ class PRReviewer:
         (remove the finding from ``key_issues_to_review`` entirely).
         """
         try:
-            threshold = float(get_settings().pr_reviewer.get("finding_confidence_threshold", 0.4))
+            threshold = float(self._pr_cfg.get("finding_confidence_threshold", 0.4))
         except (TypeError, ValueError):
             threshold = 0.4
         if not 0.0 < threshold <= 1.0:
             return
-        action = str(get_settings().pr_reviewer.get("finding_confidence_action", "demote")).strip().lower()
+        action = str(self._pr_cfg.get("finding_confidence_action", "demote")).strip().lower()
         if action not in ("demote", "drop"):
             action = "demote"
         verdict_confidence = {
@@ -2852,7 +2855,7 @@ class PRReviewer:
 
     def _should_publish_review_no_suggestions(self, pr_review: str) -> bool:
         return (
-            get_settings().pr_reviewer.get('publish_output_no_suggestions', True)
+            self._pr_cfg.get('publish_output_no_suggestions', True)
             or "No major issues detected" not in pr_review
         )
 
@@ -2865,7 +2868,7 @@ class PRReviewer:
         ``key_issues_to_review`` findings. Fails open — any error returns "".
         """
         try:
-            if not _as_bool(get_settings().pr_reviewer.get("ac_traceability_enabled", False)):
+            if not _as_bool(self._pr_cfg.get("ac_traceability_enabled", False)):
                 return ""
             items = getattr(self, "_ac_traceability_items", None)
             if items is None and fetch_linked_issue_ac_items is not None:
@@ -2925,7 +2928,7 @@ class PRReviewer:
         try:
             if (
                 fetch_linked_issue_ac_items is not None
-                and _as_bool(get_settings().pr_reviewer.get("ac_traceability_enabled", False))
+                and _as_bool(self._pr_cfg.get("ac_traceability_enabled", False))
             ):
                 self._ac_traceability_items = fetch_linked_issue_ac_items(
                     self.git_provider, pr_title, pr_body, max_items=_AC_TRACE_MAX_ITEMS
@@ -2998,11 +3001,11 @@ class PRReviewer:
         ``_attach_repo_knowledge``; fails open.
         """
         try:
-            if not get_settings().pr_reviewer.get("learnings_enabled", False):
+            if not self._pr_cfg.get("learnings_enabled", False):
                 return
             from pr_agent.algo import repo_learnings
 
-            max_chars = int(get_settings().pr_reviewer.get("learnings_max_chars", 1500) or 0)
+            max_chars = int(self._pr_cfg.get("learnings_max_chars", 1500) or 0)
             block = repo_learnings.build_feedback_block(self._repo_slug_for_settings(), max_chars)
         except Exception as e:
             get_logger().warning(f"Team learnings skipped: {type(e).__name__}: {e}")
@@ -3037,7 +3040,7 @@ class PRReviewer:
         Idempotent across model fallbacks like ``_attach_repo_knowledge``.
         """
         try:
-            if not get_settings().pr_reviewer.get("repo_instructions_enabled", True):
+            if not self._pr_cfg.get("repo_instructions_enabled", True):
                 return
             block = getattr(self, "_repo_instructions_block_cache", None)
             if block is None:
@@ -3046,7 +3049,7 @@ class PRReviewer:
                 try:
                     dir_block = _dir_instructions_block(
                         fetch, self._repo_knowledge_paths(),
-                        enabled=get_settings().pr_reviewer.get("dir_instructions_enabled", True))
+                        enabled=self._pr_cfg.get("dir_instructions_enabled", True))
                 except Exception:
                     dir_block = ""
                 block = "\n\n".join(b for b in (root_block, dir_block) if b)
@@ -3284,7 +3287,7 @@ class PRReviewer:
         so a diff-fetch failure cannot silently skip verification of real findings.
         """
         try:
-            threshold = int(get_settings().pr_reviewer.get("tiny_pr_hunks_threshold", 0) or 0)
+            threshold = int(self._pr_cfg.get("tiny_pr_hunks_threshold", 0) or 0)
         except (TypeError, ValueError):
             threshold = 0
         if threshold <= 0:
@@ -3350,7 +3353,7 @@ class PRReviewer:
                     ai_handler=ai_handler,
                     output_token_reserve=output_token_reserve,
                 )
-        chunking_enabled = get_settings().pr_reviewer.get("enable_large_pr_chunking", False)
+        chunking_enabled = self._pr_cfg.get("enable_large_pr_chunking", False)
         diff_kwargs = {
             "add_line_numbers_to_hunks": True,
             "disable_extra_lines": False,
@@ -3445,7 +3448,7 @@ class PRReviewer:
             self._include_newly_reviewable_files(model)
         if patches_diff_list is None:
             multi_diff_kwargs = {
-                "max_calls": get_settings().pr_reviewer.get("max_number_of_calls", 3),
+                "max_calls": self._pr_cfg.get("max_number_of_calls", 3),
                 "add_line_numbers": True,
                 "return_coverage": True,
                 "include_filtered_file_names": False,
@@ -3502,7 +3505,7 @@ class PRReviewer:
         # Cached chunks from a previous attempt seed the summary, and every
         # validated chunk extends it, so a fallback-model retry keeps the context.
         prior_findings_enabled = _as_bool(
-            get_settings().pr_reviewer.get("chunk_prior_findings_summary", True))
+            self._pr_cfg.get("chunk_prior_findings_summary", True))
         accumulated_findings = []
         if prior_findings_enabled:
             for cached_index in sorted(chunk_results):
@@ -3516,7 +3519,7 @@ class PRReviewer:
         # _chunk_repo_context_sent lives on the instance, so the dedup survives
         # the vars rebuild on fallback and cached chunks are never resent.
         repo_context_once = _CHUNK_REPO_CONTEXT_ONCE and _as_bool(
-            get_settings().pr_reviewer.get("chunk_repo_context_once", True))
+            self._pr_cfg.get("chunk_repo_context_once", True))
         chunk_errors = []
         try:
             for chunk_index, prompt in zip(pending_indices, prompts, strict=True):
@@ -3575,7 +3578,7 @@ class PRReviewer:
             OUTPUT_BUFFER_TOKENS_SOFT_THRESHOLD,
             preserve_minimum=True,
         )
-        max_calls = get_settings().pr_reviewer.get("max_number_of_calls", 3)
+        max_calls = self._pr_cfg.get("max_number_of_calls", 3)
         resized, retained = [], {}
         for index, chunk in enumerate(chunks):
             if index in results:
@@ -3615,7 +3618,7 @@ class PRReviewer:
             OUTPUT_BUFFER_TOKENS_SOFT_THRESHOLD,
             preserve_minimum=True,
         )
-        max_calls = get_settings().pr_reviewer.get("max_number_of_calls", 3)
+        max_calls = self._pr_cfg.get("max_number_of_calls", 3)
         included = set()
         for section in re.split(r"(?=^## File: ')", self.patches_diff or "", flags=re.MULTILINE):
             match = re.match(r"## File: '(.*)'\n", section)
@@ -4049,7 +4052,7 @@ class PRReviewer:
         # when the global inline_key_issues setting is off.
         inline_routing = comment_routing if isinstance(comment_routing, dict) else None
         if (get_settings().config.publish_output
-                and (get_settings().pr_reviewer.get('inline_key_issues', False)
+                and (self._pr_cfg.get('inline_key_issues', False)
                      or inline_routing is not None)):
             data = self._publish_key_issues_as_inline_comments(data, routing=inline_routing)
 
@@ -4139,7 +4142,7 @@ class PRReviewer:
         # P1-7: opt-in footer with the resolved-fraction metric; the same
         # number is always emitted as an OUTDATED_RATE log line by run(). Kept
         # ahead of the hidden state marker appended below.
-        if _as_bool(get_settings().pr_reviewer.get("outdated_rate_footer_enabled", False)):
+        if _as_bool(self._pr_cfg.get("outdated_rate_footer_enabled", False)):
             metric = compute_outdated_rate(
                 getattr(getattr(self, "_review_state_result", None), "state", None))
             if metric is not None:
@@ -4728,16 +4731,4 @@ class PRReviewer:
             except Exception as e:
                 get_logger().error(f"Failed to set review labels, error: {e}")
 
-    def auto_approve_logic(self):
-        """
-        Auto-approve a pull request if it meets the conditions for auto-approval.
-        """
-        if get_settings().config.enable_auto_approval:
-            is_auto_approved = self.git_provider.auto_approve()
-            if is_auto_approved:
-                get_logger().info("Auto-approved PR")
-                self.git_provider.publish_comment("Auto-approved PR")
-        else:
-            get_logger().info("Auto-approval option is disabled")
-            self.git_provider.publish_comment("Auto-approval option for PR-Agent is disabled. "
-                                              "You can enable it via a [configuration file](https://docs.pr-agent.ai/usage-guide/configuration_reference/#config)")
+
