@@ -31,7 +31,10 @@ Every history file (`history/eval-<timestamp>.json`) records top-level
 `run_at`/`timestamp`, `mode`, `git_sha` (short SHA), `corpus` (canonical key),
 `config` (full snapshot incl. `git_commit`, plus `model`/`tier` when those
 flags were used), `results`, `tier_stats` (per-tier pass rates), `tokens`
-(run-level token/cost totals), and — for real-pipeline runs — `flaky_cases`:
+(run-level token/cost totals), `avg_tokens_per_case` (mean total tokens over
+cases with usage; `null` when none reported) and `stage_tokens` (run-level
+per-stage token aggregate over `results[].stage_tokens`), and — for
+real-pipeline runs — `flaky_cases`:
 ids whose verdict flipped (PASS→FAIL **or** FAIL→PASS) vs the most recent
 prior run of the same corpus, with `flaky_count` alongside. Flipped results
 are also marked in place (`"flaky": true`, `"prior_verdict"`). Detection is
@@ -86,6 +89,7 @@ run. Currently gated metrics and tolerances:
 | `average_judge_score` | min | 0.30 | mean judge `overall` must not drop > 0.3 |
 | `false_positives` | max | 0 | any increase in clean-case false alarms fails |
 | `total_p1` | min | 0 | P1 corpus coverage must not shrink |
+| `avg_tokens_per_case` | max | 3000 | mean total tokens/case must not rise > 3000 (skipped until baseline regenerated) |
 
 A run **fails the gate** (exit 1) when any metric regresses beyond its
 tolerance. `tolerances` in `baseline.json` override the runner defaults

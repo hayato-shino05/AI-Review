@@ -106,6 +106,9 @@ def summarize_run(data: dict, label: str | None = None,
         else (len(data.get("flaky_cases") or []) or None),
         "avg_tokens": round(sum(tokens) / len(tokens)) if tokens else None,
         "total_tokens": int(sum(tokens)) if tokens else None,
+        "avg_tokens_per_case": _num(data.get("avg_tokens_per_case")),
+        "stage_tokens": (data.get("stage_tokens")
+                         if isinstance(data.get("stage_tokens"), dict) else None),
         "avg_duration_s": _mean(durations),
         "cost_usd": round(sum(costs), 6) if costs else None,
     }
@@ -191,6 +194,18 @@ def to_markdown(rows: list[dict]) -> str:
             f"{fmt_delta_pct(r.get('delta_cost_pct'))} | "
             f"{fmt_delta_pp(r.get('delta_pass_rate'))} |"
         )
+    lines.append("")
+    stage_rows = [r for r in rows if r.get("stage_tokens")]
+    if stage_rows:
+        lines.append("Stage tokens (total per stage):")
+        for r in stage_rows:
+            stages = r["stage_tokens"]
+            parts = sorted(
+                ((str(k), _num((v or {}).get("total_tokens")) or 0)
+                 for k, v in stages.items()),
+                key=lambda kv: -kv[1])
+            detail = ", ".join(f"{k}={int(v):,}" for k, v in parts if v)
+            lines.append(f"- {r.get('label') or '-'}: {detail or '—'}")
     return "\n".join(lines)
 
 
