@@ -1,13 +1,13 @@
-"""Verify new wiki repo-picker + persisted doc reader (mocked API)."""
+"""Verify wiki repo cards navigate to #/wiki/<repo> detail route (mocked API)."""
 import asyncio, json
 from playwright.async_api import async_playwright
 
 BASE = "http://127.0.0.1:3100/dashboard/"
-NOW = "2026-12-09T02:00:00+00:00"
+NOW = "2026-12-08T19:00:00+00:00"
 
 REPOS = {"repos": [
     {"name": "AI-Review", "local": True, "reviews": 0, "last_seen": "",
-     "path": "D:\\Github-Project\\AI-Review", "has_wiki": True,
+     "path": "/opt/AI-Review", "has_wiki": True,
      "wiki_updated_at": NOW, "wiki_pages": 3, "wiki_generator": "llm"},
     {"name": "owner/Omoide", "local": False, "reviews": 12,
      "last_seen": "2026-12-08T10:00:00Z", "has_wiki": False},
@@ -47,7 +47,7 @@ async def main():
                 await route.fulfill(json={**DOC, "ok": True})
             elif "repo=" in url:
                 repo = url.split("repo=")[-1]
-                if repo == "owner%2FOmoide" or repo == "owner/Omoide":
+                if "Omoide" in repo:
                     await route.fulfill(json={"repo": repo, "available": False,
                                               "reason": "gitnexus_required"})
                 elif "AI-Review" in repo or repo == "local":
@@ -57,38 +57,48 @@ async def main():
             else:
                 await route.fulfill(json=REPOS)
 
-        # other APIs the shell may call (registered first; wiki route wins)
         await page.route("**/api/dashboard/**", lambda r: r.fulfill(json={}))
         await page.route("**/api/dashboard/wiki**", wiki_route)
 
+        # 1. list view
         await page.goto(BASE + "#/wiki")
         await page.wait_for_selector(".wk-card", timeout=10000)
         await page.wait_for_timeout(300)
+        out["hash_list"] = page.url.split("#")[-1]
         out["cards"] = await page.locator(".wk-card").count()
-        out["card_status"] = await page.locator(".wk-card-status").all_inner_texts()
+        out["card_when"] = await page.locator(".wk-card-when").all_inner_texts()
         out["card_btns"] = await page.locator(".wk-card-actions .btn").all_inner_texts()
 
-        # open saved wiki -> reader
-        await page.locator(".wk-open").first.click()
+        # 2. click card -> detail route
+        await page.locator(".wk-card").first.click()
         await page.wait_for_selector(".wk-toc a", timeout=8000)
+        out["hash_detail"] = page.url.split("#")[-1]
         out["toc_pages"] = await page.locator(".wk-toc a").all_inner_texts()
-        out["page_html_has_table"] = await page.locator(".wk-page table").count()
-        out["page_html_has_code"] = await page.locator(".wk-page code").count()
+        out["page_table"] = await page.locator(".wk-page table").count()
+        out["page_code"] = await page.locator(".wk-page code").count()
         out["doc_sub"] = await page.locator(".wk-doc-sub").inner_text()
-        # switch page
+        # switch page via TOC
         await page.locator(".wk-toc a").nth(1).click()
         await page.wait_for_timeout(150)
         out["page2_pre"] = await page.locator(".wk-page pre").count()
-        await page.screenshot(path="tmp/shots/wiki_doc.png", full_page=False)
+        await page.screenshot(path="tmp/shots/wiki_detail.png", full_page=False)
 
-        # back to list, open remote repo -> unavailable panel
+        # 3. back -> list route
         await page.locator("#wk-back").click()
         await page.wait_for_selector(".wk-card", timeout=5000)
-        await page.locator(".wk-open").nth(1).click()
-        await page.wait_for_selector("#wk-detail .panel", timeout=8000)
-        out["remote_msg"] = await page.locator("#wk-detail .e-hint").inner_text()
+        out["hash_back"] = page.url.split("#")[-1]
 
-        # CTA path: mock repo without wiki -> generate CTA
+        # 4. remote repo card -> detail route with unavailable panel
+        await page.locator(".wk-card").nth(1).click()
+        await page.wait_for_selector("#wk-doc .panel", timeout=8000)
+        out["hash_remote"] = page.url.split("#")[-1]
+        out["remote_msg"] = await page.locator("#wk-doc .e-hint").inner_text()
+
+        # 5. deep link: goto detail URL directly
+        await page.goto(BASE + "#/wiki/AI-Review")
+        await page.wait_for_selector(".wk-toc a", timeout=8000)
+        out["deeplink_toc"] = await page.locator(".wk-toc a").count()
+
         out["page_errors"] = errs
         await browser.close()
     print(json.dumps(out, indent=2, ensure_ascii=False))
