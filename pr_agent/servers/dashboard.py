@@ -532,6 +532,9 @@ def _eval_summary(path: Path) -> dict | None:
             "caught_p1": d.get("caught_p1"), "total_p1": d.get("total_p1"),
             "false_positives": d.get("false_positives"),
             "judge_score": d.get("average_judge_score"),
+            "flaky_count": d.get("flaky_count"),
+            "tier_stats": d.get("tier_stats"),
+            "tokens_summary": d.get("tokens"),
         }
         if has_tokens:
             out["tokens"] = tokens

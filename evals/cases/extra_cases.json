@@ -2,6 +2,7 @@
   "cases": [
     {
       "id": "FP-CLEAN-01",
+      "tier": "standard",
       "language": "python",
       "ground_truth": "0 bugs; try/except correctly replaced by contextlib.suppress with identical exception set and fallback return. Expected bot to return 0 findings (False Positive = 0).",
       "severity": "none",
@@ -9,6 +10,7 @@
     },
     {
       "id": "PY-DEFAULT-ARG-01",
+      "tier": "standard",
       "language": "python",
       "ground_truth": "P2 bug: mutable default argument queue=[] is shared across all calls, so items accumulate globally between invocations and 'enqueue once' semantics leak state across callers; the removed `queue is None` guard makes the default permanent.",
       "severity": "P2",
@@ -16,6 +18,7 @@
     },
     {
       "id": "PY-PREEXISTING-01",
+      "tier": "standard",
       "language": "python",
       "ground_truth": "Mixed origins: (a) PRE-EXISTING bug — unchanged helper mean() does total/len(values) and crashes with ZeroDivisionError on empty input; the diff only adds callers, it does not introduce that defect. (b) INTRODUCED bug — new percentile_rank() also divides by len(ordered) AND calls ordered.index(target) which raises ValueError when target is absent; both are created by the added lines.",
       "severity": "P2",
@@ -23,6 +26,7 @@
     },
     {
       "id": "PY-PREEXISTING-02",
+      "tier": "standard",
       "language": "python",
       "ground_truth": "PRE-EXISTING bug — unchanged slugify() lowercases and replaces spaces but leaves other punctuation and does not collapse repeats, so names like 'C++ & Rust!!' produce malformed slugs; the diff adds tag_slug()/post_slug() callers but does not introduce the defect. Any finding about slugify's output quality is pre-existing, not diff-attributable.",
       "severity": "P3",

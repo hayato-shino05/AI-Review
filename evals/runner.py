@@ -94,6 +94,24 @@ RECALL_THRESHOLD = 0.90
 FP_THRESHOLD = 0
 SCORE_THRESHOLD = 3.8
 
+# Corpus difficulty tiers. Cases without a "tier" field default to "standard";
+# --tier filters the corpus before the run and the summary reports per-tier
+# pass rates under "tier_stats".
+CASE_TIERS = ("smoke", "standard", "hard")
+DEFAULT_TIER = "standard"
+
+
+def _case_tier(case: dict) -> str:
+    tier = str((case or {}).get("tier") or "").strip().lower()
+    return tier if tier in CASE_TIERS else DEFAULT_TIER
+
+
+def _normalize_tier(tier: str | None) -> str | None:
+    if tier is None:
+        return None
+    t = str(tier).strip().lower()
+    return t if t in CASE_TIERS else None
+
 # --- Baseline regression gate (--check-baseline / --update-baseline) ---
 # metric -> (direction, default tolerance). "min" metrics must not drop below
 # baseline - tolerance; "max" metrics must not rise above baseline + tolerance.
@@ -125,7 +143,40 @@ def _git_head() -> str | None:
     return sha or None
 
 
-def _config_snapshot(corpus_path: Path, total_cases: int, *, dry_run: bool, no_llm: bool) -> dict:
+# Run-details footer emitted when the pipeline is invoked with
+# --config.output_run_details/--config.output_run_cost (see _run_pipeline_review).
+_RUN_DETAILS_MODEL_RE = re.compile(r"^- Models?:\s*(.+?)\s*$", re.MULTILINE)
+_RUN_DETAILS_COST_RE = re.compile(
+    r"Estimated API cost:\s*(?:<\s*)?\$?(\d+(?:\.\d+)?)", re.MULTILINE
+)
+
+
+def _parse_run_details(text: str) -> dict:
+    """Extract model + estimated cost from the run-details markdown footer.
+
+    ``<$$0.01`` (unpriced/rounded-to-zero cost) records the displayed 0.01 —
+    an upper bound, not an exact figure. Returns {} keys absent when the
+    footer was not emitted (e.g. older pipeline or flag disabled).
+    """
+    out: dict = {}
+    if not text:
+        return out
+    m = _RUN_DETAILS_MODEL_RE.search(text)
+    if m:
+        raw = m.group(1).strip()
+        # "- Models: a, b (includes fallback)" / "- Model: x (fallback)"
+        out["model"] = re.sub(r"\s*\((?:includes fallback|fallback)\)\s*$", "", raw).strip() or None
+    c = _RUN_DETAILS_COST_RE.search(text)
+    if c:
+        try:
+            out["cost_usd"] = float(c.group(1))
+        except ValueError:
+            pass
+    return out
+
+
+def _config_snapshot(corpus_path: Path, total_cases: int, *, dry_run: bool, no_llm: bool,
+                     model: str | None = None, tier: str | None = None) -> dict:
     """Arm/config metadata recorded in every history file so runs stay
     comparable across corpus/model/verifier changes. Consumers (dashboard
     _eval_summary, alert.py) only read named top-level fields, so this extra
@@ -142,6 +193,10 @@ def _config_snapshot(corpus_path: Path, total_cases: int, *, dry_run: bool, no_l
         "judge_model": getattr(judge_module, "PRIMARY_MODEL", None),
         "git_commit": _git_head(),
     }
+    if model:
+        snap["model"] = model
+    if tier:
+        snap["tier"] = tier
     # Ensemble/verifier passes are env-driven; record when set.
     for env_key in ("SHINO_REVIEW_PASSES", "EVAL_CASE_TIMEOUT_SECONDS"):
         val = os.environ.get(env_key)
@@ -167,18 +222,20 @@ def _corpus_key_from_summary(data: dict) -> str | None:
     return None
 
 
-def _detect_flaky(
-    current_results: list[dict],
+def _prior_verdicts(
     corpus_key: str,
     history_dir: Path = HISTORY_DIR,
-) -> list[str]:
-    """Case ids that FAIL now but PASSED in the most recent prior run of the
-    same corpus. Only the single newest matching eval-*.json is consulted;
-    filenames are UTC-timestamped so name order == chronological order."""
+) -> dict:
+    """{case_id: verdict} from the most recent prior run of the same corpus.
+
+    Only the single newest matching eval-*.json is consulted; filenames are
+    UTC-timestamped so name order == chronological order. Returns {} when no
+    prior run exists or none match the corpus.
+    """
     try:
         candidates = sorted(history_dir.glob("eval-*.json"), reverse=True)
     except OSError:
-        return []
+        return {}
     for path in candidates:
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
@@ -188,19 +245,55 @@ def _detect_flaky(
             continue
         if _corpus_key_from_summary(data) != corpus_key:
             continue
-        prior = {
+        return {
             r.get("case_id"): r.get("verdict")
             for r in data.get("results") or []
             if isinstance(r, dict)
         }
-        return [
-            r["case_id"]
-            for r in current_results
-            if r.get("verdict") == "FAIL"
-            and prior.get(r.get("case_id")) == "PASS"
-            and r.get("case_id")
-        ]
-    return []
+    return {}
+
+
+def _flaky_verdict_changes(
+    current_results: list[dict],
+    corpus_key: str,
+    history_dir: Path = HISTORY_DIR,
+) -> dict:
+    """{case_id: {"prior": verdict, "current": verdict}} for verdict flips.
+
+    A case is flaky when its verdict differs from the newest prior same-corpus
+    run in EITHER direction (PASS->FAIL regression or FAIL->PASS recovery —
+    both indicate run-to-run nondeterminism worth surfacing). Cases absent
+    from the prior run, or whose verdict is missing/unrecognized, are not
+    flagged. Deterministic by construction: single prior run, exact verdict
+    comparison, no score thresholds.
+    """
+    prior = _prior_verdicts(corpus_key, history_dir)
+    if not prior:
+        return {}
+    changes = {}
+    for r in current_results:
+        if not isinstance(r, dict):
+            continue
+        cid = r.get("case_id")
+        old = prior.get(cid)
+        new = r.get("verdict")
+        if cid and old in ("PASS", "FAIL") and new in ("PASS", "FAIL") and old != new:
+            changes[cid] = {"prior": old, "current": new}
+    return changes
+
+
+def _detect_flaky(
+    current_results: list[dict],
+    corpus_key: str,
+    history_dir: Path = HISTORY_DIR,
+) -> list[str]:
+    """Case ids whose verdict flipped vs the most recent prior same-corpus run."""
+    changes = _flaky_verdict_changes(current_results, corpus_key, history_dir)
+    return [
+        r["case_id"]
+        for r in current_results
+        if isinstance(r, dict) and r.get("case_id") in changes
+    ]
 
 
 def _strip_logs(text: str) -> str:
@@ -213,11 +306,15 @@ def _strip_logs(text: str) -> str:
     return "\n".join(lines).strip()
 
 
-def _run_pipeline_review(case: dict, work_dir: Path) -> dict:
+def _run_pipeline_review(case: dict, work_dir: Path, model: str | None = None) -> dict:
     """Chạy review THẬT qua pr_agent plain-diff provider cho 1 case.
 
     Trả về dict gồm review_output (text đưa cho judge), structured (parsed
-    review JSON), stdout_markdown, stderr_tail, duration, error.
+    review JSON), stdout_markdown, stderr_tail, duration, error, cùng
+    model/cost_usd trích từ run-details footer khi pipeline emit.
+
+    ``model`` overrides config.model for this case only (model-comparison
+    runs); the pipeline's own fallback chain still applies on failure.
     """
     case_id = case["id"]
     diff_path = work_dir / f"{case_id}.diff"
@@ -236,7 +333,13 @@ def _run_pipeline_review(case: dict, work_dir: Path) -> dict:
         f"--diff-file={diff_path}",
         f"--json-output={json_path}",
         "review",
+        # Opt-in run-details footer: model actually used + estimated cost,
+        # parsed back out of stdout_markdown by _parse_run_details.
+        "--config.output_run_details=true",
+        "--config.output_run_cost=true",
     ]
+    if model:
+        cmd.append(f"--config.model={model}")
     start = time.perf_counter()
     try:
         proc = subprocess.run(
@@ -255,6 +358,8 @@ def _run_pipeline_review(case: dict, work_dir: Path) -> dict:
             "stderr_tail": f"pipeline timeout after {CASE_TIMEOUT_SECONDS}s",
             "duration": round(time.perf_counter() - start, 3),
             "error": f"subprocess timeout ({CASE_TIMEOUT_SECONDS}s)",
+            "model": None,
+            "cost_usd": None,
         }
     duration = round(time.perf_counter() - start, 3)
 
@@ -288,6 +393,7 @@ def _run_pipeline_review(case: dict, work_dir: Path) -> dict:
     elif structured is None and not review_output:
         error = "pipeline produced no review output and no structured JSON"
 
+    run_details = _parse_run_details(stdout_md)
     return {
         "review_output": review_output,
         "structured": structured,
@@ -295,6 +401,10 @@ def _run_pipeline_review(case: dict, work_dir: Path) -> dict:
         "stderr_tail": stderr_tail,
         "duration": duration,
         "error": error,
+        # Model/cost the pipeline reports for THIS run (post-fallback), which
+        # can differ from the requested `model` when the fallback chain fired.
+        "model": run_details.get("model") or model,
+        "cost_usd": run_details.get("cost_usd"),
     }
 
 
@@ -358,6 +468,8 @@ def _judge_tolerant(ground_truth: str, review_output: str) -> dict:
             # this fallback duplicates judge.py's transport, not its logic).
             jm.apply_evidence_cap(result, ground_truth)
             result["_judge_transport"] = "tolerant-fallback"
+            if isinstance(data.get("usage"), dict):
+                result["_usage"] = data["usage"]
             return result
         except Exception as exc:  # noqa: BLE001
             last_error = str(exc)
@@ -405,18 +517,62 @@ def _validate_corpus_diffs(cases: list[dict]) -> list[dict]:
     return checks
 
 
+def _tier_stats(results: list[dict]) -> dict:
+    """Per-tier pass rates: {tier: {"cases", "passed", "pass_rate"}}."""
+    stats: dict = {}
+    for r in results:
+        if not isinstance(r, dict):
+            continue
+        tier = r.get("tier") or DEFAULT_TIER
+        st = stats.setdefault(tier, {"cases": 0, "passed": 0})
+        st["cases"] += 1
+        if r.get("verdict") == "PASS":
+            st["passed"] += 1
+    for st in stats.values():
+        st["pass_rate"] = round(st["passed"] / st["cases"], 4) if st["cases"] else None
+    return stats
+
+
+def _aggregate_tokens(results: list[dict]) -> dict:
+    """Sum per-case token_usage + cost_usd into run-level totals for
+    model-comparison consumers (evals/compare.py). Missing fields count as 0."""
+    agg = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0,
+           "cost_usd": 0.0, "cases_with_usage": 0}
+    for r in results:
+        if not isinstance(r, dict):
+            continue
+        u = r.get("token_usage")
+        if isinstance(u, dict) and any(u.get(k) for k in
+                                       ("prompt_tokens", "completion_tokens", "total_tokens")):
+            agg["cases_with_usage"] += 1
+            for k in ("prompt_tokens", "completion_tokens", "total_tokens"):
+                try:
+                    agg[k] += int(u.get(k) or 0)
+                except (TypeError, ValueError):
+                    pass
+        cost = r.get("cost_usd")
+        if isinstance(cost, (int, float)) and not isinstance(cost, bool):
+            agg["cost_usd"] = round(agg["cost_usd"] + float(cost), 6)
+    return agg
+
+
 def run_all(
     dry_run: bool = False,
     no_llm: bool = False,
     only_cases: list[str] | None = None,
     corpus_path: Path = DEFAULT_CORPUS_PATH,
+    tier: str | None = None,
+    model: str | None = None,
 ) -> dict:
     corpus_key = _corpus_key_for_path(corpus_path)
     run_at = datetime.now(timezone.utc).isoformat()
+    tier = _normalize_tier(tier)
     cases = _load_cases(corpus_path)
     if only_cases:
         wanted = set(only_cases)
         cases = [c for c in cases if c["id"] in wanted]
+    if tier:
+        cases = [c for c in cases if _case_tier(c) == tier]
 
     if no_llm:
         checks = _validate_corpus_diffs(cases)
@@ -431,13 +587,17 @@ def run_all(
             "diff_checks": checks,
             "all_diffs_valid": all(c.get("ok") for c in checks),
             "config": _config_snapshot(
-                corpus_path, len(cases), dry_run=dry_run, no_llm=True
+                corpus_path, len(cases), dry_run=dry_run, no_llm=True,
+                model=model, tier=tier,
             ),
             # Giữ schema summary đồng nhất với chế độ real-pipeline.
             "recall_rate": None,
             "average_judge_score": None,
             "violations": [],
             "flaky_cases": [],
+            "flaky_count": 0,
+            "tier_stats": {},
+            "tokens": _aggregate_tokens([]),
             "results": [],
         }
         print(json.dumps(summary, ensure_ascii=False, indent=2))
@@ -455,7 +615,7 @@ def run_all(
         work_dir = Path(tmp)
         for case in cases:
             case_start = time.perf_counter()
-            pipeline = _run_pipeline_review(case, work_dir)
+            pipeline = _run_pipeline_review(case, work_dir, model=model)
 
             if pipeline["error"]:
                 # Pipeline that fails to produce a review is an honest FAIL:
@@ -508,6 +668,10 @@ def run_all(
                     "pipeline_duration_seconds": pipeline["duration"],
                     "case_duration_seconds": round(time.perf_counter() - case_start, 3),
                     "token_usage": usage,
+                    "judge_usage": scores.get("_usage") if isinstance(scores, dict) else None,
+                    "model": pipeline.get("model") or model,
+                    "cost_usd": pipeline.get("cost_usd"),
+                    "tier": _case_tier(case),
                 }
             )
 
@@ -530,8 +694,16 @@ def run_all(
         violations.append(f"Điểm trung bình {avg_score:.2f} < {SCORE_THRESHOLD}")
 
     # Flaky detection runs BEFORE this run's file is written, so the newest
-    # matching eval-*.json is always a prior run.
-    flaky_cases = _detect_flaky(results, corpus_key)
+    # matching eval-*.json is always a prior run. Verdict flips in either
+    # direction count; each flipped result is marked in place.
+    flaky_changes = _flaky_verdict_changes(results, corpus_key)
+    flaky_cases = []
+    for r in results:
+        change = flaky_changes.get(r.get("case_id"))
+        if change:
+            r["flaky"] = True
+            r["prior_verdict"] = change["prior"]
+            flaky_cases.append(r["case_id"])
 
     summary = {
         "run_at": run_at,
@@ -548,8 +720,12 @@ def run_all(
         "average_judge_score": round(avg_score, 4),
         "violations": violations,
         "flaky_cases": flaky_cases,
+        "flaky_count": len(flaky_cases),
+        "tier_stats": _tier_stats(results),
+        "tokens": _aggregate_tokens(results),
         "config": _config_snapshot(
-            corpus_path, len(cases), dry_run=dry_run, no_llm=False
+            corpus_path, len(cases), dry_run=dry_run, no_llm=False,
+            model=model, tier=tier,
         ),
         "results": results,
     }
@@ -699,6 +875,20 @@ def main() -> None:
         action="store_true",
         help="Ép --check-baseline/--update-baseline áp dụng cho corpus non-default",
     )
+    parser.add_argument(
+        "--tier",
+        default=None,
+        choices=list(CASE_TIERS),
+        help=("Chỉ chạy case thuộc tier này (smoke|standard|hard); "
+              "case không có field 'tier' tính là standard"),
+    )
+    parser.add_argument(
+        "--model",
+        default=None,
+        metavar="MODEL",
+        help="Override config.model cho review pipeline (so sánh model); "
+             "fallback chain của pipeline vẫn áp dụng khi model lỗi",
+    )
     args = parser.parse_args()
     corpus_path, corpus_key = _resolve_corpus(args.corpus)
     summary = run_all(
@@ -706,6 +896,8 @@ def main() -> None:
         no_llm=args.no_llm,
         only_cases=args.cases,
         corpus_path=corpus_path,
+        tier=args.tier,
+        model=args.model,
     )
 
     gate_failures: list[str] = []

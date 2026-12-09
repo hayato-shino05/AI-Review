@@ -2,6 +2,7 @@
   "cases": [
     {
       "id": "CG-DBPATH-01",
+      "tier": "hard",
       "language": "typescript",
       "severity": "P2",
       "source": "codegrove@1bf5486 reversed (real fix: existsSync guards before SqliteGraphStore)",
@@ -11,6 +12,7 @@
     },
     {
       "id": "EC-ROUTER-01",
+      "tier": "hard",
       "language": "php",
       "severity": "P1",
       "source": "EC-book@8ff00b5 reversed (real fix: namespace-aware controller resolution + view 'filters' contract)",
@@ -20,6 +22,7 @@
     },
     {
       "id": "NX-RESP-01",
+      "tier": "hard",
       "language": "php",
       "severity": "P2",
       "source": "News-X@a06e366 reversed (real fix: Response::json hardening)",
@@ -29,6 +32,7 @@
     },
     {
       "id": "NX-API-01",
+      "tier": "hard",
       "language": "php",
       "severity": "P2",
       "source": "News-X@a06e366 reversed (real fix: JSON error contract for API entrypoint)",
@@ -38,6 +42,7 @@
     },
     {
       "id": "DIM-UI-01",
+      "tier": "hard",
       "language": "php",
       "severity": "P2",
       "ground_truth": "P2 UI/UX + accessibility defects in new wishlist bulk-delete feature: (1) wishlist.php adds an icon-only <button id=btnBulkDelete> containing only an <i> icon with no text/aria-label (inaccessible name), and per-card .wishlist-checkbox inputs with no associated label; (2) wishlist.js initBulkDelete() removes each .wishlist-card from the DOM unconditionally via card.remove() regardless of result.success and has no try/catch, so failed API calls still delete the item visually; (3) no in-flight/disabled guard on the bulk button, so repeated clicks fire overlapping delete loops. Expected: findings on missing accessible names, UI state removed on failure, missing loading/error handling.",
@@ -47,6 +52,7 @@
     },
     {
       "id": "DIM-BIZ-01",
+      "tier": "hard",
       "language": "php",
       "severity": "P1",
       "ground_truth": "P1 business-logic/spec violations in new PromoService::campaignDiscount: the docblock spec requires (a) 10% discount on SUBTOTAL only (excludes shipping) but code computes $base = $subtotal + $shippingFee and thresholds/discounts on that inflated base; (b) discount capped at MAX_DISCOUNT=50000 but the cap is never applied, so a 1,000,000đ subtotal yields 100,000đ instead of 50,000đ; (c) MIN_SUBTOTAL check uses $base (subtotal+shipping) instead of $subtotal, so an order with subtotal 190,000đ + shipping 20,000đ wrongly qualifies. Expected: findings identifying both spec violations (shipping included in base; missing cap) with wrong-money consequences.",
@@ -56,6 +62,7 @@
     },
     {
       "id": "DIM-PERF-01",
+      "tier": "hard",
       "language": "php",
       "severity": "P2",
       "ground_truth": "P2 performance defect: CartService::getCartDetails() runs an N+1 query fan-out — inside foreach over cart items it calls Book::find($item['book_id']), Book::isInStock($item['book_id'], ...) and Review::averageRating($item['book_id']) per item (3 queries per cart line). Expected: finding identifying the N+1 pattern and recommending a batched/joined fetch (e.g. WHERE book_id IN (...) or a single joined query).",
@@ -65,6 +72,7 @@
     },
     {
       "id": "CF-SIG-01",
+      "tier": "hard",
       "language": "typescript",
       "severity": "P1",
       "source": "hand-crafted: cross-file signature break",
@@ -74,6 +82,7 @@
     },
     {
       "id": "AUTH-AWAIT-01",
+      "tier": "hard",
       "language": "typescript",
       "severity": "P1",
       "source": "hand-crafted: missing await -> auth bypass",
@@ -83,6 +92,7 @@
     },
     {
       "id": "XFER-SWAP-01",
+      "tier": "hard",
       "language": "php",
       "severity": "P1",
       "source": "hand-crafted: positional-arg semantic swap, cross-file",
@@ -92,6 +102,7 @@
     },
     {
       "id": "PERF-RETRY-01",
+      "tier": "hard",
       "language": "python",
       "severity": "P2",
       "source": "hand-crafted: unbounded retry loop + spec contradiction",
@@ -101,6 +112,7 @@
     },
     {
       "id": "UI-TSX-01",
+      "tier": "hard",
       "language": "tsx",
       "severity": "P2",
       "source": "hand-crafted: a11y + state defects in markup (React variant of DIM-UI)",
@@ -110,6 +122,7 @@
     },
     {
       "id": "PY-OFFBY-01",
+      "tier": "hard",
       "language": "python",
       "severity": "P2",
       "source": "hand-crafted: subtle off-by-one contradicting docblock",
@@ -119,6 +132,7 @@
     },
     {
       "id": "FP-XSS-01",
+      "tier": "hard",
       "language": "tsx",
       "severity": "none",
       "source": "hand-crafted: adversarial clean case (sanitized dangerouslySetInnerHTML)",
@@ -128,6 +142,7 @@
     },
     {
       "id": "REPOCTX-01",
+      "tier": "hard",
       "language": "php",
       "severity": "P1",
       "source": "synthetic repro of library-management PR#270 repo-context bug class (missing model file, wrong column, array-vs-object, unregistered routes) built on real repo layout",
@@ -137,6 +152,7 @@
     },
     {
       "id": "JS-LOSTUPDATE-01",
+      "tier": "hard",
       "language": "javascript",
       "severity": "P1",
       "source": "hand-crafted: async lost-update (read-modify-write across await)",
@@ -146,6 +162,7 @@
     },
     {
       "id": "SQLI-SORT-01",
+      "tier": "hard",
       "language": "python",
       "severity": "P1",
       "source": "hand-crafted: SQL injection via ORDER BY identifier interpolation",
@@ -155,6 +172,7 @@
     },
     {
       "id": "AUTHZ-IDOR-01",
+      "tier": "hard",
       "language": "typescript",
       "severity": "P1",
       "source": "hand-crafted: missing ownership check (IDOR/BOLA) on invoice endpoint",
@@ -164,6 +182,7 @@
     },
     {
       "id": "GO-ROWS-LEAK-01",
+      "tier": "hard",
       "language": "go",
       "severity": "P2",
       "source": "hand-crafted: unclosed sql.Rows -> connection pool leak",
@@ -173,6 +192,7 @@
     },
     {
       "id": "PY-REDOS-01",
+      "tier": "hard",
       "language": "python",
       "severity": "P2",
       "source": "hand-crafted: catastrophic-backtracking regex on user input (ReDoS)",
@@ -182,6 +202,7 @@
     },
     {
       "id": "TS-OFFBY-01",
+      "tier": "hard",
       "language": "typescript",
       "severity": "P2",
       "source": "hand-crafted: off-by-one drops last item of every page",
@@ -191,6 +212,7 @@
     },
     {
       "id": "GO-NIL-DEREF-01",
+      "tier": "hard",
       "language": "go",
       "severity": "P1",
       "source": "hand-crafted: ignored http.Get error -> nil pointer dereference",
@@ -200,6 +222,7 @@
     },
     {
       "id": "CLEAN-GO-01",
+      "tier": "hard",
       "language": "go",
       "severity": "none",
       "source": "hand-crafted: adversarial clean case (whitelist-mapped Sprintf + correct rows lifecycle)",
@@ -209,6 +232,7 @@
     },
     {
       "id": "CLEAN-PY-01",
+      "tier": "hard",
       "language": "python",
       "severity": "none",
       "source": "hand-crafted: adversarial clean case (standard email regex + parameterized insert)",
@@ -218,6 +242,7 @@
     },
     {
       "id": "JAVA-INT-OVERFLOW-01",
+      "tier": "hard",
       "language": "java",
       "severity": "P2",
       "bug_class": "integer-overflow",
@@ -232,6 +257,7 @@
     },
     {
       "id": "PHP-DESER-01",
+      "tier": "hard",
       "language": "php",
       "severity": "P1",
       "bug_class": "insecure-deserialization",
@@ -246,6 +272,7 @@
     },
     {
       "id": "GO-TOCTOU-01",
+      "tier": "hard",
       "language": "go",
       "severity": "P2",
       "bug_class": "toctou",
@@ -260,6 +287,7 @@
     },
     {
       "id": "PY-HANDLE-01",
+      "tier": "hard",
       "language": "python",
       "severity": "P2",
       "bug_class": "resource-leak",
@@ -274,6 +302,7 @@
     },
     {
       "id": "PY-UTF8-01",
+      "tier": "hard",
       "language": "python",
       "severity": "P2",
       "bug_class": "encoding",
@@ -288,6 +317,7 @@
     },
     {
       "id": "PHP-XXE-01",
+      "tier": "hard",
       "language": "php",
       "severity": "P1",
       "bug_class": "xxe",
@@ -303,6 +333,7 @@
     },
     {
       "id": "CLEAN-TIMING-01",
+      "tier": "hard",
       "language": "typescript",
       "severity": "none",
       "bug_class": "clean-control",

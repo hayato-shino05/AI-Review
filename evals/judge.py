@@ -191,6 +191,10 @@ def judge(ground_truth: str, review_output: str, model: str = PRIMARY_MODEL) -> 
             result["actionability"] = float(result.get("actionability", 0))
             result["hallucination_penalty"] = float(result.get("hallucination_penalty", 0))
             result["verdict"] = str(result.get("verdict", "FAIL")).upper()
+            # Provider-reported token usage for this judge call (may be absent
+            # on streaming/partial responses); surfaced per-case by runner.py.
+            if isinstance(data.get("usage"), dict):
+                result["_usage"] = data["usage"]
             return apply_evidence_cap(result, ground_truth)
         except Exception as exc:
             last_error = str(exc)

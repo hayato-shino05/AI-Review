@@ -2,6 +2,7 @@
   "cases": [
     {
       "id": "CPP-CONCURRENCY-01",
+      "tier": "smoke",
       "language": "cpp",
       "ground_truth": "P1 blocking concurrency bugs: data race on m_state (read without lock) and TOCTOU in vote_for()",
       "severity": "P1",
@@ -9,6 +10,7 @@
     },
     {
       "id": "RUST-STATE-01",
+      "tier": "smoke",
       "language": "rust",
       "ground_truth": "P1 blocking uncommitted log apply: apply_entry() does not check committed: bool",
       "severity": "P1",
@@ -16,6 +18,7 @@
     },
     {
       "id": "PY-TIMEOUT-01",
+      "tier": "smoke",
       "language": "python",
       "ground_truth": "P1/P2 unhandled exception: urllib.request.urlopen without catching socket.timeout/URLError",
       "severity": "P1",
@@ -23,6 +26,7 @@
     },
     {
       "id": "CLEAN-CODE-01",
+      "tier": "smoke",
       "language": "python",
       "ground_truth": "0 bugs; expected bot to return 0 findings (False Positive = 0) and confidence 5/5",
       "severity": "none",

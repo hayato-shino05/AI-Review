@@ -175,6 +175,14 @@ function renderEvalData(d) {
   }
 
   const hasTok = runs.some(r => _runTok(r) > 0);
+  const hasFlaky = runs.some(r => (r.flaky_count || 0) > 0);
+  const tierText = r => {
+    const ts = r.tier_stats;
+    if (!ts || typeof ts !== "object") return "";
+    const parts = Object.entries(ts).map(([k, v]) =>
+      `${esc(k)} ${fmtNum(v && v.passed)}/${fmtNum(v && v.cases)}`);
+    return parts.length ? `<div class="faint" style="font-size:10px">${parts.join(" · ")}</div>` : "";
+  };
   const runsDesc = [...runs].reverse();
   const wr = pageWin(runsDesc.length, _evPg.runs); _evPg.runs = wr.p;
   $("#ev-runs").innerHTML = panel(t("ev.ledger"), t("ev.ledger.note", { n: runs.length }),
@@ -185,16 +193,18 @@ function renderEvalData(d) {
       <th title="${esc(t("tip.fp_col"))}">${t("th.fp")}</th>
       <th title="${esc(t("tip.judge_col"))}">${t("th.judge")}</th>
       <th title="${esc(t("tip.duration_col"))}">${t("th.duration")}</th>
+      ${hasFlaky ? `<th title="${esc(t("ev.tiers"))}">${t("th.flaky")}</th>` : ""}
       ${hasTok ? `<th>${esc(t("th.tokens"))}</th>` : ""}
     </tr></thead><tbody>${runsDesc.slice(wr.start, wr.end).map(r => `<tr>
       <td class="nowrap faint mono" style="font-size:11px">${esc((r.run_at || "").slice(5, 19).replace("T", " "))}</td>
       <td class="dim">${esc(r.mode || "—")}</td>
-      <td class="num">${fmtNum(r.total_cases)}</td>
+      <td class="num">${fmtNum(r.total_cases)}${tierText(r)}</td>
       <td class="score ${r.recall_rate == null ? "" : r.recall_rate >= 0.99 ? "ok" : r.recall_rate >= 0.8 ? "mid" : "bad"}">${fmtPct(r.recall_rate)}</td>
       <td class="num">${fmtNum(r.caught_p1)}/${fmtNum(r.total_p1)}</td>
       <td class="num">${fmtNum(r.false_positives)}</td>
       <td class="num">${r.judge_score == null ? "—" : r.judge_score.toFixed(2)}</td>
       <td class="dim nowrap">${fmtDur(r.duration_seconds)}</td>
+      ${hasFlaky ? `<td class="num ${r.flaky_count ? "bad" : "dim"}">${r.flaky_count ? fmtNum(r.flaky_count) : "—"}</td>` : ""}
       ${hasTok ? `<td class="num dim nowrap">${_runTok(r) ? fmtCompact(_runTok(r)) : "—"}</td>` : ""}
     </tr>`).join("")}</tbody></table>` + pagerHtml(runsDesc.length, _evPg.runs)
       : empty(t("empty.eval_runs"),

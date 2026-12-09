@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+"""Compare eval run summaries (evals/history/eval-*.json or any runner.py
+summary JSON) side by side — e.g. the same corpus run under different models
+(``runner.py --model ...``) or at different commits.
+
+Usage:
+    python evals/compare.py RUN.json [RUN.json ...]
+    python evals/compare.py NAME=RUN.json NAME2=RUN2.json
+    python evals/compare.py RUN.json --json
+    python evals/compare.py RUN.json --out comparison.md
+
+Each input may be prefixed ``NAME=`` to override the row label; otherwise the
+label is the run's configured/observed model, falling back to the file stem.
+Stdlib only; never writes into evals/history.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+
+def _num(value):
+    """Coerce to float; None/invalid -> None."""
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _mean(values) -> float | None:
+    vals = [v for v in (_num(x) for x in values) if v is not None]
+    return round(sum(vals) / len(vals), 2) if vals else None
+
+
+def _case_token_total(result: dict) -> float | None:
+    u = result.get("token_usage")
+    if not isinstance(u, dict):
+        return None
+    total = _num(u.get("total_tokens"))
+    if total is not None:
+        return total
+    prompt = _num(u.get("prompt_tokens")) or 0.0
+    completion = _num(u.get("completion_tokens")) or 0.0
+    return prompt + completion if (prompt or completion) else None
+
+
+def _case_duration(result: dict) -> float | None:
+    return _num(result.get("case_duration_seconds")) or _num(
+        result.get("pipeline_duration_seconds"))
+
+
+def _run_model(data: dict) -> str | None:
+    """Best model label for a run: requested config.model, else the set of
+    models the pipeline actually reported per case."""
+    cfg = data.get("config")
+    if isinstance(cfg, dict) and cfg.get("model"):
+        return str(cfg["model"])
+    models = sorted({
+        str(r.get("model"))
+        for r in data.get("results") or []
+        if isinstance(r, dict) and r.get("model")
+    })
+    if models:
+        return ", ".join(models)
+    return None
+
+
+def summarize_run(data: dict, label: str | None = None,
+                  fallback: str | None = None) -> dict:
+    """Aggregate one runner.py summary dict into a comparison row."""
+    results = [r for r in (data.get("results") or []) if isinstance(r, dict)]
+    n = len(results)
+    passed = sum(1 for r in results if r.get("verdict") == "PASS")
+    tokens = [_case_token_total(r) for r in results]
+    tokens = [t for t in tokens if t is not None]
+    durations = [_case_duration(r) for r in results]
+    durations = [d for d in durations if d is not None]
+    costs = [_num(r.get("cost_usd")) for r in results]
+    costs = [c for c in costs if c is not None]
+    # Corpus key: top-level "corpus" (new runs) else derive from
+    # config.corpus path (legacy files predate the field).
+    corpus = data.get("corpus")
+    if not corpus:
+        cfg = data.get("config")
+        cpath = cfg.get("corpus") if isinstance(cfg, dict) else None
+        if cpath:
+            corpus = Path(str(cpath)).stem
+    return {
+        "label": label or _run_model(data) or corpus or fallback or "run",
+        "model": _run_model(data),
+        "corpus": corpus,
+        "run_at": data.get("run_at") or data.get("timestamp"),
+        "cases": n or _num(data.get("total_cases")),
+        "pass_rate": round(passed / n, 4) if n else None,
+        "passed": passed,
+        "recall_rate": _num(data.get("recall_rate")),
+        "judge_score": _num(data.get("average_judge_score")),
+        "false_positives": _num(data.get("false_positives")),
+        "flaky_count": _num(data.get("flaky_count"))
+        if data.get("flaky_count") is not None
+        else (len(data.get("flaky_cases") or []) or None),
+        "avg_tokens": round(sum(tokens) / len(tokens)) if tokens else None,
+        "total_tokens": int(sum(tokens)) if tokens else None,
+        "avg_duration_s": _mean(durations),
+        "cost_usd": round(sum(costs), 6) if costs else None,
+    }
+
+
+def compare_runs(rows: list[dict]) -> list[dict]:
+    """Identity pass-through kept as the aggregation seam for tests/consumers:
+    rows arrive already summarized; ordering is input order (callers sort)."""
+    return list(rows)
+
+
+def to_markdown(rows: list[dict]) -> str:
+    header = ("| Run | Model | Cases | Pass rate | Recall | Judge | "
+              "Avg tokens | Avg duration | Cost | Flaky |")
+    sep = "|" + "---|" * 10
+    lines = [header, sep]
+    for r in rows:
+        def fmt_pct(v):
+            return "-" if v is None else f"{v * 100:.0f}%"
+
+        def fmt_num(v):
+            return "-" if v is None else f"{v:,}"
+
+        def fmt_dur(v):
+            return "-" if v is None else f"{v:.0f}s"
+
+        def fmt_cost(v):
+            return "-" if v is None else f"${v:.4f}"
+
+        def fmt_judge(v):
+            return "-" if v is None else f"{v:.2f}"
+
+        lines.append(
+            f"| {r.get('label') or '-'} | {r.get('model') or '-'} | "
+            f"{fmt_num(r.get('cases'))} | {fmt_pct(r.get('pass_rate'))} | "
+            f"{fmt_pct(r.get('recall_rate'))} | {fmt_judge(r.get('judge_score'))} | "
+            f"{fmt_num(r.get('avg_tokens'))} | {fmt_dur(r.get('avg_duration_s'))} | "
+            f"{fmt_cost(r.get('cost_usd'))} | {fmt_num(r.get('flaky_count'))} |"
+        )
+    return "\n".join(lines)
+
+
+def _parse_input(arg: str) -> tuple[str | None, Path]:
+    if "=" in arg and not Path(arg).exists():
+        name, _, rest = arg.partition("=")
+        if name and rest:
+            return name, Path(rest)
+    return None, Path(arg)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Compare eval runs (runner.py history JSON) by model/run",
+    )
+    parser.add_argument("runs", nargs="+", metavar="[NAME=]RUN.json",
+                        help="eval-*.json history files; optional NAME= prefix sets the row label")
+    parser.add_argument("--json", action="store_true", help="emit JSON rows instead of markdown")
+    parser.add_argument("--out", metavar="PATH", help="write output to file instead of stdout")
+    args = parser.parse_args(argv)
+
+    rows = []
+    errors = []
+    for arg in args.runs:
+        label, path = _parse_input(arg)
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            errors.append(f"{arg}: {exc}")
+            continue
+        if not isinstance(data, dict):
+            errors.append(f"{arg}: not a JSON object")
+            continue
+        rows.append(summarize_run(data, label=label, fallback=path.stem))
+
+    for e in errors:
+        print(f"[compare] skip {e}", file=sys.stderr)
+    if not rows:
+        print("[compare] no valid run files", file=sys.stderr)
+        return 2
+
+    output = (json.dumps(compare_runs(rows), ensure_ascii=False, indent=2)
+              if args.json else to_markdown(compare_runs(rows)))
+    if args.out:
+        Path(args.out).write_text(output + "\n", encoding="utf-8")
+    else:
+        print(output)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,6 +1,7 @@
 [
   {
     "id": "CPP-CONCURRENCY-01",
+    "tier": "standard",
     "args": [
       "--case",
       "CPP-CONCURRENCY-01"
@@ -25,6 +26,7 @@
   },
   {
     "id": "RUST-STATE-01",
+    "tier": "standard",
     "args": [
       "--case",
       "RUST-STATE-01"
@@ -49,6 +51,7 @@
   },
   {
     "id": "PY-TIMEOUT-01",
+    "tier": "standard",
     "args": [
       "--case",
       "PY-TIMEOUT-01"
@@ -73,6 +76,7 @@
   },
   {
     "id": "PY-DEFAULT-ARG-01",
+    "tier": "standard",
     "args": [
       "--case",
       "PY-DEFAULT-ARG-01"
@@ -97,6 +101,7 @@
   },
   {
     "id": "CLEAN-CODE-01",
+    "tier": "standard",
     "args": [
       "--case",
       "CLEAN-CODE-01"
@@ -120,6 +125,7 @@
   },
   {
     "id": "FP-CLEAN-01",
+    "tier": "standard",
     "args": [
       "--case",
       "FP-CLEAN-01"
