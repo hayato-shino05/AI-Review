@@ -40,3 +40,18 @@ contract derived from objective. Prior program: `docs/plans/completed/atoz-round
 - T3 Internal inventory: current capability map + gaps after Phase 1-3 + atoz-v2
 - T4 Eval/benchmark: upgrade paths for evals/ (corpus, judge, metrics, regression gates)
 - T5 Dashboard UX: audit web/ against modern ops-dashboard patterns
+
+## Delivered (Rounds 1-3, commits on this branch)
+
+- `c10285a` — per-directory instruction cascade (`_dir_instructions_block`,
+  max 6 dirs / ~6KB) + root candidates widened to 8
+  (.cursorrules, copilot-instructions.md, context.md). Greptile/Augment parity.
+- `d8052ae` — dashboard `tokens.per_stage` aggregation + "Tokens by stage"
+  chart in shared token panel; `stage_tokens` whitelisted through
+  `_normalize_run` so `/api/dashboard/runs` exposes it.
+- `67e4d92` — evals: `avg_tokens_per_case` gate metric (max, tol 3000) +
+  run-level `summary.stage_tokens` aggregate; no-llm schema parity.
+
+Verification: `pytest tests/ -q` → 1130 passed; `node --check` clean on
+edited JS. Baseline note: new gate metric is skipped until
+`baseline.json` is regenerated via `--update-baseline` on next real run.
