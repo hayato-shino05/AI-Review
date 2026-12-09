@@ -28,7 +28,7 @@ function startSSE() {
   sse.onmessage = (ev) => {
     sseAlive = true;
     logLines.push(ev.data);
-    if (logLines.length > 2000) logLines.splice(0, logLines.length - 2000);
+    if (logLines.length > 500) logLines.splice(0, logLines.length - 500);
     appendLogLine(body, ev.data);
     updateLogCounts();
   };

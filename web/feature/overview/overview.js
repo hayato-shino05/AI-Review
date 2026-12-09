@@ -48,13 +48,21 @@ async function loadOverviewData() {
     const [ov, q, c, m, a, runs] = await Promise.all([
       api("/overview"), api("/queue"), api("/circuits"), api("/models"), api("/activity"),
       fetchRuns("?limit=60&findings=summary")]);
-    setConn("ok");
+    if (!$("#ov-state")) return;   // view unmounted while fetching
+    // fetchRuns soft-fails to null — reflect that partial failure as degraded
+    // instead of reporting a clean "ok" link.
+    const partial = runs === null;
+    setConn(partial ? "err" : "ok");
     _ovLastOk = Date.now();
     ovPanels().forEach(p => {
       p.classList.remove("stale");
       p.dataset.okTs = String(_ovLastOk);
       p.removeAttribute("title");
     });
+    if (partial) {
+      const vp = document.getElementById("ov-verdicts")?.closest(".panel");
+      if (vp) { vp.dataset.okTs = vp.dataset.okTs ?? "0"; vp.classList.add("stale"); }
+    }
     renderStats(ov, q, c, a);
     renderVerdicts(runs);
     renderQueue(q);

@@ -21,6 +21,7 @@ async function loadStatsView() {
   const host = $("#st-body"); if (!host) return;
   let d = null;
   try { d = await api("/analytics?compact=true"); } catch (e) { d = null; }
+  if (!host.isConnected) return;   // view changed while fetching
   if (!d) {
     setConn("err");
     host.innerHTML = errBox(t("err.stats")) + empty(t("stats.empty"));
@@ -30,6 +31,7 @@ async function loadStatsView() {
   const sig = JSON.stringify({ ...d, time: 0 });
   if (!_stFull || sig !== _stSig || Date.now() - _stFullTs > ST_FULL_REFRESH_MS) {
     try { _stFull = await api("/analytics"); } catch (e) { /* keep previous */ }
+    if (!host.isConnected) return;   // view changed while fetching
     _stFullTs = Date.now();
     _stSig = sig;
     const merged = _stFull

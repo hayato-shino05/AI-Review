@@ -139,7 +139,7 @@ function renderPrFiles(prd, repo, pr) {
         if (f.patch != null) {
           mountDiffBody(body, f.patch);
         } else {
-          body.innerHTML = skel(3);
+          body.innerHTML = `<div class="faint" style="padding:10px 16px;font-size:12px">${esc(t("diff.loading"))}</div>` + skel(3);
           ensurePrPatches(repo, pr).then(map => {
             if (map === null) { body.innerHTML = errBox(t("err.api")); return; }
             mountDiffBody(body, map.get(f.filename) || "");
@@ -157,6 +157,12 @@ function renderPrFiles(prd, repo, pr) {
     head.onclick = toggle;
     head.onkeydown = (e) => {
       if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); }
+      else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        const heads = [...el.querySelectorAll(".diff-file-head")];
+        const next = heads[heads.indexOf(head) + (e.key === "ArrowDown" ? 1 : -1)];
+        if (next) next.focus();
+      }
     };
     if (_openDiffFiles.has(key) && body.hidden) open();
   });

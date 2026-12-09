@@ -138,6 +138,7 @@ const I18N = {
     "llm.src_env": "key provided by environment",
     "llm.clear_key": "Clear key",
     "llm.saved": "LLM config saved", "llm.cleared": "API key cleared",
+    "llm.clear_confirm": "Clear the stored LLM API key? The gateway will need a new key before reviews can run.",
     "llm.no_change": "No changes to save",
 
     "rv.inbox": "PR inbox", "rv.inbox.note": "one row per PR — events and run history merged",
@@ -185,6 +186,7 @@ const I18N = {
     "rv.files.expand_all": "Expand all", "rv.files.collapse_all": "Collapse all",
     "tip.files_expand": "Expand every changed file's diff", "tip.files_collapse": "Collapse every changed file",
     "diff.st.added": "added", "diff.st.modified": "modified", "diff.st.deleted": "deleted", "diff.st.renamed": "renamed",
+    "diff.loading": "Loading…",
     "fnd.details": "Details", "fnd.reasoning": "Reasoning", "fnd.suggestion": "Suggestion",
     "fnd.confidence": "Confidence",
     "fnd.copy_prompt": "Copy as fix prompt", "fnd.copied_prompt": "Fix prompt copied to clipboard",
@@ -513,6 +515,7 @@ const I18N = {
     "llm.src_env": "key từ biến môi trường",
     "llm.clear_key": "Xóa key",
     "llm.saved": "Đã lưu cấu hình LLM", "llm.cleared": "Đã xóa API key",
+    "llm.clear_confirm": "Xóa API key LLM đã lưu? Gateway sẽ cần key mới trước khi review chạy được.",
     "llm.no_change": "Không có thay đổi để lưu",
 
     "rv.inbox": "Hộp thư PR", "rv.inbox.note": "mỗi PR một dòng — gộp sự kiện và lịch sử chạy",
@@ -560,6 +563,7 @@ const I18N = {
     "rv.files.expand_all": "Mở tất cả", "rv.files.collapse_all": "Thu tất cả",
     "tip.files_expand": "Mở diff của mọi file đã đổi", "tip.files_collapse": "Thu gọn diff của mọi file",
     "diff.st.added": "thêm mới", "diff.st.modified": "đã sửa", "diff.st.deleted": "đã xóa", "diff.st.renamed": "đổi tên",
+    "diff.loading": "Đang tải…",
     "fnd.details": "Chi tiết", "fnd.reasoning": "Lập luận", "fnd.suggestion": "Gợi ý",
     "fnd.confidence": "Độ tin cậy",
     "fnd.copy_prompt": "Sao chép thành prompt sửa lỗi", "fnd.copied_prompt": "Đã sao chép fix prompt",
@@ -759,8 +763,13 @@ let lang = "en";
 try { lang = localStorage.getItem("ui_lang") || "en"; } catch (e) { /* private mode */ }
 if (!I18N[lang]) lang = "en";
 
+const _tMissing = new Set();   // warn once per key missing in both lang and en
 const t = (k, vars) => {
   let s = (I18N[lang] && I18N[lang][k]) || I18N.en[k] || k;
+  if (s === k && !I18N.en[k] && !_tMissing.has(k)) {
+    _tMissing.add(k);
+    console.warn("[i18n] missing key:", k);
+  }
   if (vars) for (const [a, b] of Object.entries(vars))
     s = s.split("{" + a + "}").join(String(b));
   return s;
