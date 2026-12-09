@@ -226,3 +226,43 @@ Follow-up sau P3 — nhắm vào lớp cuối Cubic dẫn: functional UX/busines
 | `feat/diffstruct` | 8f7f262 | Chưa merge — INCONCLUSIVE leaning negative |
 | `feat/reasoning` | 2a4d438 | Chưa merge — REFUTED, opt-in off |
 | `feat/models` | fc662b4 | Chỉ artifacts eval — recommendation đã vào P0.4 |
+
+---
+
+## Token & Performance Optimization (feat/token-perf-opt, 2026-12-09)
+
+Branch: `feat/token-perf-opt` — multi-agent program (6 research + 6 implementation agents), mọi item có unit-test proof; eval smoke trên VPS đang chạy.
+
+### P0 — token/latency waste đã chứng minh trong code
+
+| Item | Thay đổi | Proof |
+|---|---|---|
+| P0.1 `repo_context` 1 lần/chunked review | `_CHUNK_REPO_CONTEXT_ONCE` (setting `pr_reviewer.chunk_repo_context_once`); blank per-call, không mutate `self.vars`; failed chunk tự re-send | `tests/chunk_repo_context_once_test.py` 7 tests |
+| P0.2 verifier per-batch diff scoping | `_scope_diff_for_findings` — chỉ hunks của files chứa findings/batch; full-diff fallback khi thiếu file info / ≥90% size / parse fail | `tests/finding_verifier_diff_scope_test.py` 10 tests |
+| P0.3 parallel context attaches | `_attach_review_contexts` — `asyncio.gather` + `to_thread`; lock chỉ quanh merge `repo_context` (race 6/7 methods cùng RMW đã fix); fail-order semantics giữ nguyên | concurrency + race tests trong chunk_repo_context_once_test |
+| P0.4 clean-case judge bypass | `_case_expects_zero_findings` + `_review_findings_count`; clean + 0 findings → PASS `judge:"skipped_clean"`; unparseable → không bypass | eval_runner_test +18 tests |
+
+### P1 — caches mới
+
+- `repo_knowledge.py`: PROJECT CONTEXT cache `_project_context_cache` (64 entries, 1h TTL, fingerprint = mtime+size của context dirs/files; API backend key theo context_ref). Diff-relevant sections KHÔNG cache.
+- `repo_context.py`: `_repo_file_content_process_cache` (512 entries, 5min TTL) keyed (provider_class, pr_url, path, ref, from_default_branch). Sibling fetches cố ý không cache (per-requester authorization).
+- `github_provider.py`: process-level caches — issue comments + review comments (60s), `.pr_agent.toml` settings (300s + snapshot restore), file contents (300s, sha-pinned preferred, 404 negative cached), languages (300s). Mọi publish/edit/delete path invalidate comment caches.
+- `dashboard.py`: analytics key = (path, size, mtime_ns, compact, date) + 30s TTL backstop.
+
+### P2 — dashboard/web
+
+- API: `?findings=summary` (/runs), `?compact=true` (/analytics), `?patches=summary` (/pr) — backward compatible, defaults unchanged.
+- Frontend: inbox/overview/verdicts dùng summary mode; stats fetch compact mỗi poll + full chỉ khi signature đổi; `pollEvery` backoff ×2→×4 cap khi payload giống hệt; `defer` 22 scripts; **system font stack** (bỏ Google Fonts — fix overused-font audit + bỏ render-blocking request); side-tab accents → glyph/frame; login text ≥12px.
+- `docs/hosting.md`: nginx gzip + Cache-Control snippet cho static assets.
+
+### P3 — evals
+
+- Judge verdict cache `evals/.judge_cache.json` — SHA256(gt+output+models+prompt), 500 entries LRU, atomic write, failures không cache.
+- Smart retry: transient-only (timeout/conn/429/5xx) qua `__cause__` chain; parse/schema errors fail-fast 1 attempt.
+- P3.3 index-cache reuse: **N/A verified** — eval cases là synthetic diffs, không có repo HEAD chung → không có cache key an toàn.
+
+### Trạng thái
+
+- Local: **1052 tests passed** (+80 so với 972 baseline).
+- Eval smoke `--tier smoke` trên VPS worktree (settings_prod/cliproxy:8317): **4/4 PASS — recall 1.0, FP=0, judge avg 5.0, ~45k tokens** [measured eval-20261209-113847]. CLEAN-CODE-01 dùng `skipped_clean` bypass (judge tiết kiệm 1 call). Lưu ý infra: judge chỉ đọc root `.secrets.toml` `[openai]` — trên VPS phải trỏ 8317 thay vì 20128 (pre-existing gap, không liên quan changes).
+- Design audit: fonts/side-tab/undersized-text findings đã fix; còn ~90 chỗ microtext 9.5–11.9px trong console là dense ops aesthetic cố ý — chưa đụng tới.

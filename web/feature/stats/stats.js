@@ -3,26 +3,49 @@
 
 /* ---------- Stats ---------- */
 async function renderStatsView() {
+  _stFull = null; _stSig = "";   // fresh mount — force the render branch
   view.innerHTML = head(t("page.stats"), t("page.stats.note")) +
     `<div id="st-body">${skel(6)}</div>`;
   pollTimer = pollEvery(loadStatsView, 30000);
   loadStatsView();
 }
 
+/* Compact analytics covers KPIs/trends; the detail tables (per_repo,
+   per_author, per_model, findings_by_file) come from the full payload,
+   fetched when the compact signature changes or every ST_FULL_REFRESH_MS,
+   since detail rows can drift while the compact sig stays identical. */
+let _stFull = null, _stSig = "", _stFullTs = 0;
+const ST_FULL_REFRESH_MS = 120000;  // compact sig misses detail drift — refetch full on a slow cadence
+
 async function loadStatsView() {
   const host = $("#st-body"); if (!host) return;
   let d = null;
-  try { d = await api("/analytics"); } catch (e) { d = null; }
+  try { d = await api("/analytics?compact=true"); } catch (e) { d = null; }
   if (!d) {
     setConn("err");
     host.innerHTML = errBox(t("err.stats")) + empty(t("stats.empty"));
     return;
   }
   setConn("ok");
-  host.innerHTML = renderStatsData(d) + statsFindingsPanel() +
-    `<div id="st-memory">${skel(3)}</div>`;
-  bindStatsFindings();
-  bindStatPagers();
+  const sig = JSON.stringify({ ...d, time: 0 });
+  if (!_stFull || sig !== _stSig || Date.now() - _stFullTs > ST_FULL_REFRESH_MS) {
+    try { _stFull = await api("/analytics"); } catch (e) { /* keep previous */ }
+    _stFullTs = Date.now();
+    _stSig = sig;
+    const merged = _stFull
+      ? { ...d, per_repo: _stFull.per_repo, per_author: _stFull.per_author,
+          per_model: _stFull.per_model,
+          findings_by_file: _stFull.findings_by_file }
+      : d;
+    host.innerHTML = renderStatsData(merged) + statsFindingsPanel() +
+      `<div id="st-memory">${skel(3)}</div>`;
+    bindStatsFindings();
+    bindStatPagers();
+    loadMemoryPanel();
+    return;
+  }
+  // Unchanged analytics: skip the full re-render, keep side panels fresh.
+  loadStatsFindings();
   loadMemoryPanel();
 }
 
@@ -46,14 +69,14 @@ function renderMemoryPanel(d) {
       return `<div class="mem-item">
         <div class="mem-head">
           ${tag ? `<span class="mem-tag">${esc(tag)}</span>` : ""}
-          <span class="faint mono" style="font-size:10.5px">${esc([when, meta].filter(Boolean).join(" · "))}</span>
+          <span class="faint mono" style="font-size:11px">${esc([when, meta].filter(Boolean).join(" · "))}</span>
         </div>
         <div class="mem-text">${esc(l.reply_text || l.summary || "")}</div>
       </div>`;
     }).join("");
     return `<details class="mem-repo"><summary>
         <span class="mono" style="font-size:12px">${esc(r.repo)}</span>
-        <span class="faint" style="font-size:11px">${esc(t("stats.memory.count", { n: r.count ?? (r.learnings || []).length }))}</span>
+        <span class="faint" style="font-size:12px">${esc(t("stats.memory.count", { n: r.count ?? (r.learnings || []).length }))}</span>
       </summary><div class="mem-list">${items}</div></details>`;
   }).join("") : `<div class="faint" style="padding:4px 0">${esc(t("stats.memory.empty"))}</div>`;
   const fb = Array.isArray(d.feedback_tail) ? d.feedback_tail : [];
@@ -62,7 +85,7 @@ function renderMemoryPanel(d) {
       ${fb.map(f => `<div class="mem-item">
         <div class="mem-head">
           ${f.verdict ? `<span class="mem-tag">${esc(f.verdict)}</span>` : ""}
-          <span class="faint mono" style="font-size:10.5px">${esc([f.repo, f.pr_url].filter(Boolean).join(" · "))}</span>
+          <span class="faint mono" style="font-size:11px">${esc([f.repo, f.pr_url].filter(Boolean).join(" · "))}</span>
         </div>
         <div class="mem-text">${esc(f.finding || f.distilled_invariant || f.evidence || "")}</div>
       </div>`).join("")}</div>` : "";
@@ -425,7 +448,7 @@ function renderStatsFindings() {
     const keys = ["approve", "approve_comments", "changes_suggested", "request_changes"];
     vhost.innerHTML = keys.filter(k => counts[k]).map(k =>
       `<span class="vchip${k === "request_changes" ? " req" : ""}">${esc(t("art.verdict." + k))} · ${counts[k]}</span>`).join("") +
-      (keys.some(k => counts[k]) ? `<span class="faint" style="font-size:11px;align-self:center">${esc(t("stats.verdict_dist.note"))}</span>` : "");
+      (keys.some(k => counts[k]) ? `<span class="faint" style="font-size:12px;align-self:center">${esc(t("stats.verdict_dist.note"))}</span>` : "");
   }
   if (!body) return;
   if (_stf.rows === null) {

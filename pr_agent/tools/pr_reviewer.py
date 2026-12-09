@@ -4,6 +4,7 @@ import datetime
 import json
 import os
 import re
+import threading
 from functools import partial
 
 from pydantic import ValidationError
@@ -771,6 +772,11 @@ _RK_SHED_ORDER = (
     "MISSING FILES",
 )
 
+# Chunked reviews resend the same self.vars (including the multi-KB
+# ``repo_context``) on every chunk call; send it only on the first chunk.
+# Overridable per repo via ``pr_reviewer.chunk_repo_context_once``.
+_CHUNK_REPO_CONTEXT_ONCE = True
+
 
 def _shed_repo_context_section(repo_context: str) -> str:
     """Drop one inner section from the ``repo_context`` prompt variable.
@@ -948,6 +954,10 @@ class PRReviewer:
         # Context feeds that actually contributed to this run's prompt, for
         # the showContextSources footer; label -> optional count/detail.
         self._context_sources = {}
+        # Chunked reviews send repo_context on the first chunk prompt only;
+        # tracked on the instance (not in vars) so it survives the per-attempt
+        # vars rebuild on model fallback.
+        self._chunk_repo_context_sent = False
         # Lazy caches filled on first use; declared here so a reused instance
         # can never inherit a previous run's config or dismissed findings.
         self._repo_review_cfg_cache = None
@@ -1799,6 +1809,18 @@ class PRReviewer:
         if sources is None:
             sources = self._context_sources = {}
         sources[label] = detail
+
+    def _repo_context_attach_lock(self):
+        """Serialize the ``repo_context`` read-modify-write across attach threads.
+
+        ``_attach_review_contexts`` runs the attach methods on worker threads;
+        each computes its block concurrently but must merge it into
+        ``self.vars["repo_context"]`` atomically or earlier appends get lost.
+        """
+        lock = getattr(self, "_context_attach_lock", None)
+        if lock is None:
+            lock = self._context_attach_lock = threading.Lock()
+        return lock
 
     def _repo_review_config(self) -> dict:
         """This PR's ``.shino-review.json``; ``{}`` on any failure.
@@ -2806,24 +2828,28 @@ class PRReviewer:
                 ) or []
         except Exception:
             self._ac_traceability_items = []
-        extra = self.vars.get("extra_instructions", "") or ""
-        chunks = [c for c in [path_rules, linked_issues] if c]
-        if chunks:
-            appended = "\n".join(chunks)
-            self.vars["extra_instructions"] = (extra + "\n" + appended).strip() if extra else appended
-            self._mark_context_source("repo rules")
         try:
             if extract_developer_suppressions is not None:
-                self._shino_suppressions = extract_developer_suppressions(self.git_provider) or None
+                suppressions = extract_developer_suppressions(self.git_provider) or None
+            else:
+                suppressions = None
         except Exception:
-            self._shino_suppressions = None
+            suppressions = None
         # review_upgrade.format_and_publish_benchmark_review reads the
         # suppressions from the provider, not from this reviewer; mirror them so
         # the consumer actually sees what was extracted here.
-        try:
-            self.git_provider._shino_suppressions = self._shino_suppressions
-        except Exception:
-            pass
+        with self._repo_context_attach_lock():
+            extra = self.vars.get("extra_instructions", "") or ""
+            chunks = [c for c in [path_rules, linked_issues] if c]
+            if chunks:
+                appended = "\n".join(chunks)
+                self.vars["extra_instructions"] = (extra + "\n" + appended).strip() if extra else appended
+                self._mark_context_source("repo rules")
+            self._shino_suppressions = suppressions
+            try:
+                self.git_provider._shino_suppressions = suppressions
+            except Exception:
+                pass
 
     def _attach_repo_knowledge(self) -> None:
         """Append deterministic repo-knowledge checks to the ``repo_context`` var.
@@ -2847,14 +2873,15 @@ class PRReviewer:
             return
         if not block:
             return
-        existing = self.vars.get("repo_context", "") or ""
-        # vars may already carry a block from an earlier attempt; replace it.
-        existing = re.sub(
-            r"=== REPO KNOWLEDGE .*?=== END REPO KNOWLEDGE ===",
-            "", existing, flags=re.DOTALL,
-        ).rstrip()
-        self.vars["repo_context"] = f"{existing}\n\n{block}" if existing else block
-        self._mark_context_source("repo knowledge")
+        with self._repo_context_attach_lock():
+            existing = self.vars.get("repo_context", "") or ""
+            # vars may already carry a block from an earlier attempt; replace it.
+            existing = re.sub(
+                r"=== REPO KNOWLEDGE .*?=== END REPO KNOWLEDGE ===",
+                "", existing, flags=re.DOTALL,
+            ).rstrip()
+            self.vars["repo_context"] = f"{existing}\n\n{block}" if existing else block
+            self._mark_context_source("repo knowledge")
 
     def _attach_team_learnings(self) -> None:
         """Append the TEAM FEEDBACK block (P4.2 repo learnings) to ``repo_context``.
@@ -2878,12 +2905,6 @@ class PRReviewer:
             return
         if not block:
             return
-        existing = self.vars.get("repo_context", "") or ""
-        existing = re.sub(
-            r"=== TEAM FEEDBACK / PAST REVIEW OUTCOMES.*?=== END TEAM FEEDBACK ===",
-            "", existing, flags=re.DOTALL,
-        ).rstrip()
-        self.vars["repo_context"] = f"{existing}\n\n{block}" if existing else block
         learnings_count = None
         try:
             records = repo_learnings.load_learnings(self._repo_slug_for_settings())
@@ -2892,7 +2913,14 @@ class PRReviewer:
                 1 for record in records if is_signal is None or is_signal(record))
         except Exception:
             learnings_count = None
-        self._mark_context_source("team learnings", learnings_count or None)
+        with self._repo_context_attach_lock():
+            existing = self.vars.get("repo_context", "") or ""
+            existing = re.sub(
+                r"=== TEAM FEEDBACK / PAST REVIEW OUTCOMES.*?=== END TEAM FEEDBACK ===",
+                "", existing, flags=re.DOTALL,
+            ).rstrip()
+            self.vars["repo_context"] = f"{existing}\n\n{block}" if existing else block
+            self._mark_context_source("team learnings", learnings_count or None)
 
     def _attach_repo_instructions(self) -> None:
         """Append the repo's own review-instructions file (P0-9) to ``repo_context``.
@@ -2917,10 +2945,11 @@ class PRReviewer:
             return
         if not block:
             return
-        existing = self.vars.get("repo_context", "") or ""
-        existing = _REPO_INSTRUCTIONS_SECTION_RE.sub("", existing).rstrip()
-        self.vars["repo_context"] = f"{existing}\n\n{block}" if existing else block
-        self._mark_context_source("repo instructions")
+        with self._repo_context_attach_lock():
+            existing = self.vars.get("repo_context", "") or ""
+            existing = _REPO_INSTRUCTIONS_SECTION_RE.sub("", existing).rstrip()
+            self.vars["repo_context"] = f"{existing}\n\n{block}" if existing else block
+            self._mark_context_source("repo instructions")
 
     def _attach_static_triage_context(self) -> None:
         """Append top linter findings to ``repo_context`` before the LLM call.
@@ -2970,14 +2999,15 @@ class PRReviewer:
             block = _static_triage.format_context_block(result)
             if not block:
                 return
-            existing = self.vars.get("repo_context", "") or ""
-            existing = re.sub(
-                r"<STATIC_ANALYSIS_FINDINGS>.*?</STATIC_ANALYSIS_FINDINGS>",
-                "", existing, flags=re.DOTALL,
-            ).rstrip()
-            self.vars["repo_context"] = f"{existing}\n\n{block}" if existing else block
-            triage_count = len(getattr(result, "findings", None) or [])
-            self._mark_context_source("static triage", triage_count or None)
+            with self._repo_context_attach_lock():
+                existing = self.vars.get("repo_context", "") or ""
+                existing = re.sub(
+                    r"<STATIC_ANALYSIS_FINDINGS>.*?</STATIC_ANALYSIS_FINDINGS>",
+                    "", existing, flags=re.DOTALL,
+                ).rstrip()
+                self.vars["repo_context"] = f"{existing}\n\n{block}" if existing else block
+                triage_count = len(getattr(result, "findings", None) or [])
+                self._mark_context_source("static triage", triage_count or None)
         except Exception as e:
             get_logger().warning(
                 f"Static triage context skipped: {type(e).__name__}: {e}")
@@ -3006,14 +3036,15 @@ class PRReviewer:
         if not blocks:
             return
         block = "\n\n".join(blocks)
-        existing = self.vars.get("repo_context", "") or ""
-        # vars may already carry blocks from an earlier attempt; strip them.
-        existing = re.sub(
-            r"(?ms)^### Path instructions: [^\n]*\n.*?(?=^### Path instructions:|\Z)",
-            "", existing,
-        ).rstrip()
-        self.vars["repo_context"] = f"{existing}\n\n{block}" if existing else block
-        self._mark_context_source("path instructions")
+        with self._repo_context_attach_lock():
+            existing = self.vars.get("repo_context", "") or ""
+            # vars may already carry blocks from an earlier attempt; strip them.
+            existing = re.sub(
+                r"(?ms)^### Path instructions: [^\n]*\n.*?(?=^### Path instructions:|\Z)",
+                "", existing,
+            ).rstrip()
+            self.vars["repo_context"] = f"{existing}\n\n{block}" if existing else block
+            self._mark_context_source("path instructions")
 
     def _attach_custom_rules(self) -> None:
         """Append ``customRules``/``exclusions`` blocks to ``repo_context``.
@@ -3031,13 +3062,47 @@ class PRReviewer:
             return
         if not block:
             return
-        existing = self.vars.get("repo_context", "") or ""
-        # vars may already carry the block from an earlier attempt; strip it.
-        existing = re.sub(
-            r"(?ms)^### Custom rules\n.*?(?=^### |\Z)", "", existing
-        ).rstrip()
-        self.vars["repo_context"] = f"{existing}\n\n{block}" if existing else block
-        self._mark_context_source("custom rules")
+        with self._repo_context_attach_lock():
+            existing = self.vars.get("repo_context", "") or ""
+            # vars may already carry the block from an earlier attempt; strip it.
+            existing = re.sub(
+                r"(?ms)^### Custom rules\n.*?(?=^### |\Z)", "", existing
+            ).rstrip()
+            self.vars["repo_context"] = f"{existing}\n\n{block}" if existing else block
+            self._mark_context_source("custom rules")
+
+    async def _attach_review_contexts(self) -> None:
+        """Run the independent context attaches concurrently.
+
+        Each attach does its own I/O (provider file reads, linter runs, repo
+        scans) and merges its block into ``self.vars`` at the end; the merge
+        is serialized by ``_repo_context_attach_lock`` inside each method, so
+        parallel execution cannot lose appends. There is no ordering
+        dependency between them. An unexpected exception still fails the
+        attempt exactly as the old sequential calls did: the first failure in
+        attach order is re-raised once every worker has finished.
+        """
+        # Pre-create the sources dict so concurrent _mark_context_source calls
+        # cannot race on its lazy initialization.
+        if getattr(self, "_context_sources", None) is None:
+            self._context_sources = {}
+        self._context_attach_lock = threading.Lock()
+        attach_methods = (
+            self._attach_shino_context,
+            self._attach_repo_knowledge,
+            self._attach_team_learnings,
+            self._attach_repo_instructions,
+            self._attach_static_triage_context,
+            self._attach_path_instructions,
+            self._attach_custom_rules,
+        )
+        results = await asyncio.gather(
+            *(asyncio.to_thread(fn) for fn in attach_methods),
+            return_exceptions=True,
+        )
+        for result in results:
+            if isinstance(result, BaseException):
+                raise result
 
     def _repo_knowledge_paths(self) -> list[str]:
         try:
@@ -3160,13 +3225,7 @@ class PRReviewer:
         # never saw it. vars is rebuilt from _raw_prompt_vars on each model
         # attempt, so this stays idempotent across fallbacks.
         if self.patches_diff or self.remaining_files_list or has_incomplete_chunk_plan:
-            self._attach_shino_context()
-            self._attach_repo_knowledge()
-            self._attach_team_learnings()
-            self._attach_repo_instructions()
-            self._attach_static_triage_context()
-            self._attach_path_instructions()
-            self._attach_custom_rules()
+            await self._attach_review_contexts()
         if chunking_enabled and (self.remaining_files_list or has_incomplete_chunk_plan):
             prepared_diff = output if isinstance(output, PreparedPRDiff) else None
             if await self._prepare_chunked_prediction(model, prepared_diff):
@@ -3297,14 +3356,27 @@ class PRReviewer:
                                  .get("key_issues_to_review"))
                 if isinstance(cached_issues, list):
                     accumulated_findings.extend(cached_issues)
+        # repo_context is identical for every chunk (it comes from self.vars,
+        # rebuilt per model attempt), so only the first chunk prompt carries
+        # it; later chunks get an empty value the template already skips.
+        # _chunk_repo_context_sent lives on the instance, so the dedup survives
+        # the vars rebuild on fallback and cached chunks are never resent.
+        repo_context_once = _CHUNK_REPO_CONTEXT_ONCE and _as_bool(
+            get_settings().pr_reviewer.get("chunk_repo_context_once", True))
         chunk_errors = []
         try:
             for chunk_index, prompt in zip(pending_indices, prompts, strict=True):
                 if prior_findings_enabled:
                     self.vars["already_found_findings"] = summarize_findings_for_prompt(
                         accumulated_findings, token_budget=500)
+                include_repo_context = not (
+                    repo_context_once
+                    and getattr(self, "_chunk_repo_context_sent", False))
                 try:
-                    prediction = await self._review_chunk(model, prompt)
+                    prediction = await self._review_chunk(
+                        model, prompt, include_repo_context=include_repo_context)
+                    if include_repo_context:
+                        self._chunk_repo_context_sent = True
                 except Exception as error:
                     chunk_errors.append(error)
                     get_logger().warning(f"Failed to review chunk {chunk_index + 1}; retaining successful chunks",
@@ -3449,16 +3521,19 @@ class PRReviewer:
                 record_model_used(model, is_fallback=model != self._chunked_primary_model)
         return True
 
-    async def _review_chunk(self, model: str, prompt: str) -> str:
+    async def _review_chunk(self, model: str, prompt: str,
+                            include_repo_context: bool = True) -> str:
         """Review one chunk, then advance the in-place progress comment it runs under."""
         try:
-            return await self._get_prediction(model, prompt)
+            return await self._get_prediction(
+                model, prompt, include_repo_context=include_repo_context)
         finally:
             progress = getattr(self, "_chunk_progress", None)
             if progress is not None:
                 await progress.record_settled()
 
-    async def _get_prediction(self, model: str, patches_diff: str | None = None) -> str:
+    async def _get_prediction(self, model: str, patches_diff: str | None = None,
+                              include_repo_context: bool = True) -> str:
         """
         Generate an AI prediction for the pull request review.
 
@@ -3466,11 +3541,15 @@ class PRReviewer:
             model: A string representing the AI model to be used for the prediction.
             patches_diff: The diff to review. Defaults to the whole prepared diff; the chunked
                 flow passes one chunk per call.
+            include_repo_context: When False, blank ``repo_context`` for this call only
+                (chunked reviews send it on the first chunk, not every chunk).
 
         Returns:
             A string representing the AI prediction for the pull request review.
         """
         variables = copy.deepcopy(self.vars)
+        if not include_repo_context:
+            variables["repo_context"] = ""
         patches_diff = self.patches_diff if patches_diff is None else patches_diff
         budget = self._review_attempt_budget(model)
         fitted = None

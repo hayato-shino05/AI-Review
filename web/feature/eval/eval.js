@@ -87,7 +87,7 @@ async function startEvalRun() {
 async function loadAnalytics() {
   const host = $("#ev-analytics"); if (!host) return;
   let d = null;
-  try { d = await api("/analytics"); } catch (e) { d = null; }
+  try { d = await api("/analytics?compact=true"); } catch (e) { d = null; }
   if (!d) { host.innerHTML = ""; return; }   // endpoint absent → hide section entirely
   host.innerHTML = renderAnalytics(d);
 }
@@ -181,7 +181,7 @@ function renderEvalData(d) {
     if (!ts || typeof ts !== "object") return "";
     const parts = Object.entries(ts).map(([k, v]) =>
       `${esc(k)} ${fmtNum(v && v.passed)}/${fmtNum(v && v.cases)}`);
-    return parts.length ? `<div class="faint" style="font-size:10px">${parts.join(" · ")}</div>` : "";
+    return parts.length ? `<div class="faint" style="font-size:11px">${parts.join(" · ")}</div>` : "";
   };
   const runsDesc = [...runs].reverse();
   const wr = pageWin(runsDesc.length, _evPg.runs); _evPg.runs = wr.p;

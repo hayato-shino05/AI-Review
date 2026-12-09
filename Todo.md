@@ -144,3 +144,13 @@ Evidence: Cubic tìm 4 repo-context P0/P1 mà reviewer miss (missing `Reservatio
   - [ ] **P1-9 VI polish**: verify `response_language=vi` end-to-end + VI judge calibration.
   - [ ] **README sync**: `num_max_findings` thực tế = 3, README.md:223 vẫn ghi 6 (file ngoài scope Todo này — cần owner khác sửa).
 - [ ] **P2 backlog** (chi tiết `research/atoz-feature-backlog.md`): P2-1 business pass re-enable (cần paid model), P2-2 agentic pull-context verifier, P2-5 marketplace listing, P2-6 global concurrency cap, P2-7 restart-resume, P2-10 ticket-aware validation; deferred: P2-3 TREX, P2-4 multi-role, P2-8 pre-PR tier, P2-9 cross-repo.
+
+---
+
+## Token-perf branch (feat/token-perf-opt) — verification backlog
+
+- [x] **Eval smoke trên VPS** — 4/4 PASS, recall 1.0, FP=0, judge 5.0 [measured]. Worktree `/tmp/airev-eval` đã dọn (kèm secrets copy).
+- [ ] **Console-wide sub-12px text sweep** — ~90 chỗ font 9.5–11.9px (stats.js inline styles, reviews.css, app.css `.bar-x` 9.5px, settings.css 9px...). Audit chỉ flag login.html; phần còn lại là dense ops aesthetic — quyết định design-system, cân nhắc floor 11px cho functional labels.
+- [ ] **`?patches=summary` frontend wiring** — param đã có, chưa có caller (detail view cần patch text).
+- [x] **`evals/.judge_cache.json` gitignore** — đã thêm.
+- [ ] **Merge/deploy decision** — sau eval smoke pass.

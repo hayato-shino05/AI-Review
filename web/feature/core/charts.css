@@ -8,7 +8,7 @@
 }
 .kpi { background: var(--bg); padding: 14px 16px 12px; min-width: 0; }
 .kpi-label {
-  font-family: var(--mono); font-size: 10.5px; letter-spacing: .05em;
+  font-family: var(--mono); font-size: 11px; letter-spacing: .05em;
   text-transform: uppercase; color: var(--text-3); display: block; margin-bottom: 5px;
 }
 .kpi-val {
@@ -34,7 +34,7 @@
 .chart-empty { padding: 26px 0; text-align: center; font-size: 12px; }
 .ch-grid { stroke: var(--line); stroke-width: 1; }
 .ch-axis { stroke: var(--line-strong); stroke-width: 1; }
-.ch-label { fill: var(--text-3); font-family: var(--mono); font-size: 10px; }
+.ch-label { fill: var(--text-3); font-family: var(--mono); font-size: 11px; }
 .ch-main { fill: none; stroke: var(--accent); stroke-width: 1.5; }
 .ch-area { fill: var(--text-2); opacity: .12; }
 .ch-cmp { fill: none; stroke: var(--text-3); stroke-width: 1.2; stroke-dasharray: 4 3; }
@@ -43,7 +43,7 @@
 .ch-bar { fill: var(--text-3); opacity: .55; }
 .ch-bar.hot { fill: var(--accent); opacity: 1; }
 .ch-hlabel { fill: var(--text-2); font-family: var(--mono); font-size: 11px; }
-.ch-hval { fill: var(--text-3); font-family: var(--mono); font-size: 10.5px; }
+.ch-hval { fill: var(--text-3); font-family: var(--mono); font-size: 11px; }
 .ch-seg { stroke-linecap: butt; }
 .ch-d0 { stroke: var(--accent); }
 .ch-d1 { stroke: var(--text-1); }

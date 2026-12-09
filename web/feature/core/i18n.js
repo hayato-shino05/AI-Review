@@ -774,15 +774,56 @@ $("#lang").addEventListener("change", (e) => {
 
 let sse = null, sseAlive = false, pollTimer = null, clockTimer = null, tickTimer = null;
 
-/* Poll only while the tab is visible; the armed loader fires once on focus. */
+/* Poll only while the tab is visible; the armed loader fires once on focus.
+   api() buffers each tick's response bodies into _apiTickBuf; when consecutive
+   ticks return identical payloads the effective interval doubles per repeat
+   (capped at 4x). Volatile server stamps are zeroed before comparing, and any
+   payload change, visibility return, or pointer interaction resets to base. */
+let _apiTickBuf = null;
 let _resumePoll = null;
+let _pollResetBackoff = null;
+const _POLL_SIG_SKIP = new Set(["time", "uptime_seconds"]);
+function _pollSig(buf) {
+  return buf.map(b => {
+    if (b && typeof b === "object" && !Array.isArray(b)) {
+      const c = { ...b };
+      for (const k of _POLL_SIG_SKIP) if (typeof c[k] === "number") c[k] = 0;
+      return JSON.stringify(c);
+    }
+    return JSON.stringify(b);
+  }).join("");
+}
 function pollEvery(fn, ms) {
   _resumePoll = fn;
-  return setInterval(() => { if (!document.hidden) fn(); }, ms);
+  let factor = 1, countdown = 0, lastSig = null;
+  _pollResetBackoff = () => { factor = 1; countdown = 0; lastSig = null; };
+  return setInterval(() => {
+    if (document.hidden) { countdown = 0; return; }
+    if (countdown > 0) { countdown--; return; }
+    _apiTickBuf = [];
+    Promise.resolve()
+      .then(fn)
+      .catch(() => {})
+      .finally(() => {
+        const buf = _apiTickBuf || [];
+        _apiTickBuf = null;
+        if (!buf.length) { factor = 1; lastSig = null; return; }
+        const sig = _pollSig(buf);
+        if (sig === lastSig) factor = Math.min(4, factor * 2);
+        else { factor = 1; lastSig = sig; }
+        countdown = factor - 1;
+      });
+  }, ms);
 }
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden && _resumePoll) _resumePoll();
+  if (!document.hidden) {
+    if (_pollResetBackoff) _pollResetBackoff();
+    if (_resumePoll) _resumePoll();
+  }
 });
+document.addEventListener("pointerdown", () => {
+  if (_pollResetBackoff) _pollResetBackoff();
+}, { passive: true });
 
 /* Native-tooltip text for log levels, localized via the dictionary. */
 const lvlTitle = (level) => {

@@ -30,6 +30,7 @@ import subprocess
 from pathlib import Path, PurePosixPath
 from typing import Any, Sequence
 
+from pr_agent.algo.repo_context import _RepoContextCache
 from pr_agent.algo.setting_utils import _as_bool_setting, normalize_setting_list
 from pr_agent.config_loader import get_settings
 from pr_agent.git_providers.git_provider import GitProvider
@@ -76,6 +77,16 @@ CONTEXT_FILE_MAX_CHARS = 1_200    # per-file excerpt cap
 CONTEXT_DOCS_MAX_FILES = 4        # *.md/*.txt files taken from docs/
 CONTEXT_AI_MAX_FILES = 3          # files taken from .ai/
 CONTEXT_MAX_CHARS_DEFAULT = 3_000
+
+# PROJECT CONTEXT is the only repo-static section of the knowledge block: cache the
+# rendered text per repo+fingerprint for ~1h. Every other section is diff-relevant
+# and must be recomputed on each review.
+PROJECT_CONTEXT_CACHE_TTL_SECONDS = 60 * 60
+PROJECT_CONTEXT_CACHE_MAX_SIZE = 64
+_project_context_cache = _RepoContextCache(
+    max_size=PROJECT_CONTEXT_CACHE_MAX_SIZE,
+    ttl_seconds=PROJECT_CONTEXT_CACHE_TTL_SECONDS)
+_PROJECT_CONTEXT_CACHE_MISS = object()
 
 _SKIP_DIRS = {".git", "node_modules", "vendor", "dist", "build", "coverage", ".next", "__pycache__"}
 _SOURCE_EXTS = {
@@ -1623,6 +1634,83 @@ def _collect_project_context(backend: Any) -> str:
         return ""
 
 
+def _project_context_fingerprint(root: Path) -> tuple | None:
+    """mtime+size stamp of every path ``_context_candidates`` can observe.
+
+    Directory mtimes cover file additions/removals under "", "docs", ".ai";
+    per-file stamps cover content edits. None on failure disables caching.
+    """
+    try:
+        candidates = _context_candidates(_FsBackend(root))
+    except Exception:
+        return None
+    stamps: list = []
+    for directory in ("", "docs", ".ai"):
+        try:
+            target = root if not directory else root / directory
+            st = target.stat()
+            stamps.append((st.st_mtime_ns, st.st_size))
+        except OSError:
+            stamps.append(None)
+    for path in candidates:
+        try:
+            st = (root / path).stat()
+            stamps.append((st.st_mtime_ns, st.st_size))
+        except OSError:
+            stamps.append(None)
+    return tuple(stamps)
+
+
+def _project_context_cache_key(git_provider: Any, backend: Any, root: Path | None):
+    """Cache key for the rendered PROJECT CONTEXT section; None disables caching."""
+    try:
+        budget = _context_files_max_chars()
+    except Exception:
+        budget = CONTEXT_MAX_CHARS_DEFAULT
+    if isinstance(backend, _FsBackend) and root is not None:
+        fingerprint = _project_context_fingerprint(root)
+        if fingerprint is None:
+            return None
+        return ("fs", str(root), budget, fingerprint)
+    # API backend: pin to the same revision get_repo_file_content reads
+    # (from_default_branch=False → PR base ref). Some providers return a branch
+    # name rather than a SHA; the ~1h TTL bounds that staleness, and providers
+    # with no resolvable ref get no cache entry at all.
+    slug = _repo_slug(git_provider)
+    if not slug:
+        try:
+            slug = git_provider.get_pr_url() or ""
+        except Exception:
+            slug = ""
+    if not slug:
+        return None
+    try:
+        ref = git_provider.get_repo_context_ref(False)
+    except Exception:
+        ref = None
+    if not isinstance(ref, str) or not ref:
+        return None
+    return ("api", slug, budget, ref)
+
+
+def _cached_project_context(git_provider: Any, backend: Any, root: Path | None) -> str:
+    """PROJECT CONTEXT behind the repo-static cache; ``""`` when disabled."""
+    if not _context_files_enabled():
+        return ""
+    key = _project_context_cache_key(git_provider, backend, root)
+    if key is not None:
+        cached = _project_context_cache.get(key, _PROJECT_CONTEXT_CACHE_MISS)
+        if cached is not _PROJECT_CONTEXT_CACHE_MISS:
+            return cached
+    context = _collect_project_context(backend)
+    if key is not None:
+        try:
+            _project_context_cache[key] = context
+        except Exception:
+            pass
+    return context
+
+
 # ---------------------------------------------------------------------------
 # Public entry point
 # ---------------------------------------------------------------------------
@@ -1789,7 +1877,7 @@ def collect_repo_knowledge(
 
         project_ctx = ""
         try:
-            project_ctx = _collect_project_context(backend)
+            project_ctx = _cached_project_context(git_provider, backend, root)
         except Exception as e:
             get_logger().debug(f"repo_knowledge: project context failed: {e}")
 

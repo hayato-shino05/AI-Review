@@ -32,7 +32,11 @@ async function api(path) {
     throw new Error(path + " → HTTP 401");
   }
   if (!r.ok) throw new Error(path + " → HTTP " + r.status);
-  return r.json();
+  const body = await r.json();
+  // During a pollEvery tick, buffer bodies so the poller can detect
+  // unchanged responses and back off (see i18n.js).
+  if (typeof _apiTickBuf !== "undefined" && _apiTickBuf) _apiTickBuf.push(body);
+  return body;
 }
 
 function toast(msg, kind = "ok") {

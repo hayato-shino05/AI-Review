@@ -24,6 +24,7 @@ không post/comment lên GitHub). Mọi thứ khác là code production nguyên 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -442,6 +443,7 @@ def _judge_tolerant(ground_truth: str, review_output: str) -> dict:
         )
     )
     last_error = ""
+    last_exc: Exception | None = None
     for candidate in candidates:
         try:
             payload = {
@@ -473,16 +475,75 @@ def _judge_tolerant(ground_truth: str, review_output: str) -> dict:
             return result
         except Exception as exc:  # noqa: BLE001
             last_error = str(exc)
-    raise RuntimeError(f"Judge (tolerant fallback) cũng thất bại: {last_error}")
+            last_exc = exc
+    raise RuntimeError(f"Judge (tolerant fallback) cũng thất bại: {last_error}") from last_exc
 
 
 JUDGE_ATTEMPTS = 3
 JUDGE_BACKOFF_SECONDS = 20
 
+# Statuses worth retrying when they surface as requests.HTTPError; other 4xx
+# (bad request, auth) and parse/schema failures cannot self-heal.
+_TRANSIENT_HTTP_STATUSES = {408, 409, 425, 429}
+_PERMANENT_JUDGE_ERRORS = (ValueError, KeyError, TypeError, AttributeError)
+
+
+def _exception_chain(exc: BaseException | None):
+    """Yield exc then its __cause__/__context__ chain, cycle-safe."""
+    seen = set()
+    cur = exc
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        yield cur
+        cur = cur.__cause__ or cur.__context__
+
+
+def _is_transient_judge_error(exc: BaseException | None) -> bool:
+    """True when a judge failure is worth a backoff retry.
+
+    Transient: timeouts, connection errors, HTTP 408/409/425/429 and 5xx.
+    Permanent (fail fast): JSON parse / schema / validation errors — the same
+    inputs produce the same garbage on every retry. Unknown error types fall
+    back to a message sniff, then fail fast (only known-transient retries).
+    """
+    import requests
+
+    for e in _exception_chain(exc):
+        if isinstance(e, requests.exceptions.HTTPError):
+            status = getattr(getattr(e, "response", None), "status_code", None)
+            if isinstance(status, int):
+                return status in _TRANSIENT_HTTP_STATUSES or status >= 500
+        if isinstance(
+            e,
+            (
+                requests.exceptions.Timeout,
+                requests.exceptions.ConnectionError,
+                requests.exceptions.ChunkedEncodingError,
+                TimeoutError,
+                ConnectionError,
+            ),
+        ):
+            return True
+        if isinstance(e, _PERMANENT_JUDGE_ERRORS):
+            return False
+        if isinstance(e, requests.exceptions.RequestException):
+            return True
+    text = str(exc or "").lower()
+    if any(
+        k in text
+        for k in (
+            "timeout", "timed out", "429", "502", "503", "504",
+            "rate limit", "connection", "econnrefused", "unreachable",
+        )
+    ):
+        return True
+    return False
+
 
 def _judge_with_retry(ground_truth: str, review_output: str) -> dict:
     """Gọi judge chính thức; nếu transport response hỏng thì dùng tolerant
-    fallback; retry có backoff cho lỗi 503/rate-limit của gateway."""
+    fallback; retry có backoff chỉ cho lỗi transient (timeout/connection/
+    429/5xx). Lỗi parse/JSON/schema fail-fast vì retry không thể tự lành."""
     last_exc: Exception | None = None
     for attempt in range(JUDGE_ATTEMPTS):
         try:
@@ -494,8 +555,134 @@ def _judge_with_retry(ground_truth: str, review_output: str) -> dict:
             except Exception as exc2:  # noqa: BLE001
                 last_exc = exc2
                 if attempt < JUDGE_ATTEMPTS - 1:
-                    time.sleep(JUDGE_BACKOFF_SECONDS)
+                    # Retry only when at least one layer saw a transient
+                    # failure; permanent parse/schema errors break immediately.
+                    if _is_transient_judge_error(exc) or _is_transient_judge_error(exc2):
+                        time.sleep(JUDGE_BACKOFF_SECONDS)
+                        continue
+                    break
     raise last_exc  # type: ignore[misc]
+
+
+# --- Judge verdict cache ---------------------------------------------------
+# Keyed by SHA256 of (ground_truth, review_output, judge models, judge prompt)
+# so identical case+output pairs across re-runs reuse the verdict and skip the
+# LLM call entirely. Stores successful verdicts only; capped at
+# JUDGE_CACHE_MAX_ENTRIES with oldest-first eviction (LRU touch on hit).
+JUDGE_CACHE_PATH = BASE_DIR / ".judge_cache.json"
+JUDGE_CACHE_MAX_ENTRIES = 500
+
+
+def _judge_cache_key(ground_truth: str, review_output: str) -> str:
+    h = hashlib.sha256()
+    for part in (
+        str(ground_truth or ""),
+        str(review_output or ""),
+        judge_module.PRIMARY_MODEL,
+        judge_module.FALLBACK_MODEL,
+        getattr(judge_module, "_JUDGE_PROMPT", ""),
+    ):
+        h.update(str(part).encode("utf-8", "replace"))
+        h.update(b"\x00")
+    return h.hexdigest()
+
+
+def _load_judge_cache() -> dict:
+    try:
+        data = json.loads(JUDGE_CACHE_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _store_judge_cache(cache: dict) -> None:
+    try:
+        if len(cache) > JUDGE_CACHE_MAX_ENTRIES:
+            cache = dict(list(cache.items())[-JUDGE_CACHE_MAX_ENTRIES:])
+        tmp = JUDGE_CACHE_PATH.parent / (JUDGE_CACHE_PATH.name + ".tmp")
+        tmp.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(JUDGE_CACHE_PATH)
+    except OSError:
+        pass
+
+
+def _judge_with_cache(ground_truth: str, review_output: str) -> dict:
+    """_judge_with_retry + disk cache. Cache hits return the stored verdict
+    with ``judge_cached: True`` and no ``_usage`` (no tokens were spent)."""
+    key = _judge_cache_key(ground_truth, review_output)
+    cache = _load_judge_cache()
+    hit = cache.get(key)
+    if isinstance(hit, dict):
+        cache.pop(key)
+        cache[key] = hit  # LRU touch so hot entries survive eviction
+        _store_judge_cache(cache)
+        result = dict(hit)
+        result["judge_cached"] = True
+        result.pop("_usage", None)
+        return result
+    result = _judge_with_retry(ground_truth, review_output)
+    stored = dict(result)
+    stored.pop("_usage", None)
+    stored.pop("judge_cached", None)
+    cache[key] = stored
+    _store_judge_cache(cache)
+    return result
+
+
+# --- Clean-control judge bypass ---------------------------------------------
+# A clean case (severity "none"/missing AND a ground truth that declares 0
+# bugs) whose review produced zero key_issues_to_review findings is
+# deterministically PASS per judge rule 4 — skip the LLM judge call entirely.
+# A clean case WITH findings still goes through the normal judge/scoring path
+# (false-positive detection is the judge's job, not a deterministic FAIL here).
+
+def _review_findings_count(pipeline: dict) -> int | None:
+    """Count of key_issues_to_review findings; None when unparseable."""
+    structured = pipeline.get("structured") if isinstance(pipeline, dict) else None
+    if not isinstance(structured, dict):
+        return None
+    review = structured.get("review", structured)
+    if not isinstance(review, dict):
+        return None
+    issues = review.get("key_issues_to_review")
+    if not isinstance(issues, list):
+        return None
+    return len(issues)
+
+
+def _case_expects_zero_findings(case: dict) -> bool:
+    """True when the case is a clean control: severity none/empty AND the
+    ground truth itself declares 0 bugs (guards corpora where bug cases lack
+    a severity field)."""
+    severity = str((case or {}).get("severity") or "").strip().lower()
+    if severity not in ("", "none"):
+        return False
+    return judge_module._is_clean_ground_truth(str((case or {}).get("ground_truth") or ""))
+
+
+def _score_case(case: dict, pipeline: dict) -> tuple[dict, str, float]:
+    """Score one successful pipeline review -> (scores, verdict, overall).
+
+    Bypasses the judge LLM call for clean controls with zero findings;
+    otherwise judges with the disk-cached retry wrapper. Judge failures are
+    recorded as an honest FAIL, same as before.
+    """
+    if _case_expects_zero_findings(case) and _review_findings_count(pipeline) == 0:
+        scores = {
+            "accuracy": 5.0,
+            "actionability": 5.0,
+            "hallucination_penalty": 5.0,
+            "overall": 5.0,
+            "verdict": "PASS",
+            "reason": "Clean-control case: review báo 0 findings — PASS tất định, bỏ qua judge LLM.",
+            "judge": "skipped_clean",
+        }
+        return scores, "PASS", 5.0
+    try:
+        scores = _judge_with_cache(case["ground_truth"], pipeline["review_output"])
+        return scores, str(scores.get("verdict", "FAIL")), float(scores.get("overall", 0))
+    except Exception as exc:  # noqa: BLE001
+        return {"error": str(exc)}, "FAIL", 0.0
 
 
 def _validate_corpus_diffs(cases: list[dict]) -> list[dict]:
@@ -628,14 +815,7 @@ def run_all(
                 verdict = "FAIL"
                 overall = 0.0
             else:
-                try:
-                    scores = _judge_with_retry(case["ground_truth"], pipeline["review_output"])
-                    verdict = scores.get("verdict", "FAIL")
-                    overall = float(scores.get("overall", 0))
-                except Exception as exc:  # noqa: BLE001
-                    scores = {"error": str(exc)}
-                    verdict = "FAIL"
-                    overall = 0.0
+                scores, verdict, overall = _score_case(case, pipeline)
 
             is_p1 = case.get("severity") == "P1"
             # Clean cases are marked severity "none" (CLEAN-CODE-01, FP-XSS-01,
@@ -669,6 +849,16 @@ def run_all(
                     "case_duration_seconds": round(time.perf_counter() - case_start, 3),
                     "token_usage": usage,
                     "judge_usage": scores.get("_usage") if isinstance(scores, dict) else None,
+                    "judge_skipped": (
+                        scores.get("judge") == "skipped_clean"
+                        if isinstance(scores, dict)
+                        else False
+                    ),
+                    "judge_cached": (
+                        bool(scores.get("judge_cached"))
+                        if isinstance(scores, dict)
+                        else False
+                    ),
                     "model": pipeline.get("model") or model,
                     "cost_usd": pipeline.get("cost_usd"),
                     "tier": _case_tier(case),

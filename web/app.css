@@ -1,5 +1,5 @@
 /* Shino Review ops console — terminal-grade monochrome.
-   Black page, hairline-separated regions, mono for data/labels, Inter for UI.
+   Black page, hairline-separated regions, system mono for data/labels, system sans for UI.
    Flat only: separation via bg steps (#000/#111/#0a0a0a) and 1px lines. */
 
 :root {
@@ -24,8 +24,8 @@
   --radius: 12px;
   --radius-md: 8px;
   --radius-sm: 4px;
-  --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --mono: "Geist Mono", ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
   --dur: 130ms;
   --ease: cubic-bezier(.2, .7, .3, 1);
 }
@@ -294,11 +294,13 @@ button { font: inherit; color: inherit; }
 .bar-col { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; min-width: 0; height: 100%; }
 .bar { width: 100%; max-width: 28px; background: var(--text-3); opacity: .55; border-radius: 2px 2px 0 0; }
 .bar.latest { background: var(--accent); opacity: 1; }
-.bar-x { font-family: var(--mono); font-size: 9.5px; color: var(--text-3); padding: 5px 0 0; white-space: nowrap; }
+.bar-x { font-family: var(--mono); font-size: 11px; color: var(--text-3); padding: 5px 0 0; white-space: nowrap; }
 
 /* j/k row cursor on the reviews inbox */
 #rv-inbox tbody tr.row-focus td { background: var(--bg-hover); }
-#rv-inbox tbody tr.row-focus td:first-child { box-shadow: inset 2px 0 0 var(--accent); }
+#rv-inbox tbody tr.row-focus td { box-shadow: inset 0 1px 0 var(--accent), inset 0 -1px 0 var(--accent); }
+#rv-inbox tbody tr.row-focus td:first-child { box-shadow: inset 1px 0 0 var(--accent), inset 0 1px 0 var(--accent), inset 0 -1px 0 var(--accent); }
+#rv-inbox tbody tr.row-focus td:last-child { box-shadow: inset -1px 0 0 var(--accent), inset 0 1px 0 var(--accent), inset 0 -1px 0 var(--accent); }
 
 /* long review lists scroll inside their box so .tbl th can stick */
 #rv-inbox, .raw-feed #rv-table { max-height: 70vh; overflow-y: auto; }
@@ -316,7 +318,7 @@ button { font: inherit; color: inherit; }
 }
 .tl-row:last-child { border-bottom: none; }
 .tl-time { flex: none; width: 62px; font-family: var(--mono); font-size: 11px; color: var(--text-3); }
-.tl-lvl { flex: none; width: 64px; font-family: var(--mono); font-size: 10.5px; font-weight: 600; color: var(--text-3); }
+.tl-lvl { flex: none; width: 64px; font-family: var(--mono); font-size: 11px; font-weight: 600; color: var(--text-3); }
 .tl-lvl.ERROR, .tl-lvl.CRITICAL { color: var(--err); }
 .tl-lvl.WARNING { color: var(--warn); }
 .tl-msg { flex: 1; min-width: 0; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -335,7 +337,7 @@ button { font: inherit; color: inherit; }
 .empty { padding: 20px 0; font-family: var(--mono); font-size: 12px; color: var(--text-3); }
 .empty .e-action { display: inline-block; margin-top: 8px; color: var(--text-2); text-decoration: underline; text-underline-offset: 2px; }
 .empty .e-action:hover { color: var(--text); }
-.empty .e-hint { margin-top: 8px; font-size: 11.5px; color: var(--text-3); font-family: var(--sans); }
+.empty .e-hint { margin-top: 8px; font-size: 12px; color: var(--text-3); font-family: var(--sans); }
 .err-box { padding: 14px 0; color: var(--err); font-size: 12.5px; font-family: var(--mono); }
 .err-box .e-action {
   background: none; border: none; padding: 0; margin-left: 8px;
@@ -346,7 +348,7 @@ button { font: inherit; color: inherit; }
 
 /* breadcrumbs */
 .crumbs { display: flex; align-items: center; gap: 6px; font-family: var(--mono);
-  font-size: 11.5px; color: var(--text-3); margin-bottom: 10px; }
+  font-size: 12px; color: var(--text-3); margin-bottom: 10px; }
 .crumbs a { color: var(--text-2); text-decoration: none; }
 .crumbs a:hover { color: var(--text); }
 .crumbs .sep { color: var(--text-3); }
@@ -360,16 +362,18 @@ button { font: inherit; color: inherit; }
 .toasts { position: fixed; bottom: 20px; right: 20px; display: flex; flex-direction: column; gap: 8px; z-index: 60; }
 .toast {
   background: var(--bg-raise); border: 1px solid var(--line-strong);
-  border-left: 3px solid var(--text-3); border-radius: var(--radius-md);
+  border-radius: var(--radius-md);
   padding: 10px 15px; font-size: 13px; max-width: 380px;
+  display: flex; align-items: baseline; gap: 8px;
   animation: toast-in .22s var(--ease, ease-out);
 }
+.toast::before { content: "✓"; flex: none; color: var(--ok); font-family: var(--mono); }
+.toast.err::before { content: "✕"; color: var(--err); }
 @keyframes toast-in {
   from { opacity: 0; transform: translateY(8px); }
   to { opacity: 1; transform: translateY(0); }
 }
 @media (prefers-reduced-motion: reduce) { .toast { animation: none; } }
-.toast.err { border-left-color: var(--err); }
 
 /* severity donut (analytics) — conic-gradient segments, token colors only */
 .sev-donut { position: relative; width: 88px; height: 88px; border-radius: 50%; flex: none; }

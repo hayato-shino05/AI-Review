@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import tomllib
 from pathlib import Path
@@ -11,22 +12,52 @@ from typing import Any, Dict
 import requests
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-SECRETS_PATH = REPO_ROOT / ".secrets.toml"
 DEFAULT_ROUTER_URL = "http://127.0.0.1:20128/v1/chat/completions"
+
+# File precedence mirrors pr_agent/config_loader.py global_settings:
+# settings/.secrets.toml then settings_prod/.secrets.toml, merged per-field
+# with the later file winning. Root .secrets.toml is kept as the
+# lowest-precedence source for backward compatibility (it is also what
+# pr_agent/settings/.secrets.toml symlinks to on POSIX checkouts).
+# OPENAI__KEY / OPENAI__API_BASE env vars map onto openai.key / openai.api_base
+# via dynaconf's env loader and outrank every file source.
+SECRETS_CANDIDATES = (
+    REPO_ROOT / ".secrets.toml",
+    REPO_ROOT / "pr_agent" / "settings" / ".secrets.toml",
+    REPO_ROOT / "pr_agent" / "settings_prod" / ".secrets.toml",
+)
+OPENAI_ENV_FIELDS = {"key": "OPENAI__KEY", "api_base": "OPENAI__API_BASE"}
+
+
+def _load_openai_section() -> Dict[str, Any]:
+    merged: Dict[str, Any] = {}
+    for path in SECRETS_CANDIDATES:
+        try:
+            with open(path, "rb") as fh:
+                data = tomllib.load(fh)
+        except (OSError, ValueError):
+            continue
+        section = data.get("openai")
+        if isinstance(section, dict):
+            merged.update(section)
+    env = {name.upper(): value for name, value in os.environ.items()}
+    for field, env_name in OPENAI_ENV_FIELDS.items():
+        value = env.get(env_name)
+        if value:
+            merged[field] = value
+    return merged
 
 
 def _load_router_config() -> tuple[str, str]:
-    """Đọc [openai] key + api_base từ .secrets.toml của repo đang chạy."""
-    try:
-        with open(SECRETS_PATH, "rb") as fh:
-            data = tomllib.load(fh)
-        openai_cfg = data.get("openai") or {}
-        key = str(openai_cfg.get("key") or "").strip()
-        base = str(openai_cfg.get("api_base") or "").strip().rstrip("/")
-    except FileNotFoundError:
-        key, base = "", ""
+    """Đọc [openai] key + api_base theo cùng precedence chain với app."""
+    openai_cfg = _load_openai_section()
+    key = str(openai_cfg.get("key") or "").strip()
+    base = str(openai_cfg.get("api_base") or "").strip().rstrip("/")
     if not key:
-        raise RuntimeError(f"[openai] key not found in {SECRETS_PATH}")
+        raise RuntimeError(
+            "[openai] key not found in secrets chain: "
+            + ", ".join(str(p) for p in SECRETS_CANDIDATES)
+        )
     url = f"{base}/chat/completions" if base else DEFAULT_ROUTER_URL
     return url, key
 
@@ -167,6 +198,7 @@ def judge(ground_truth: str, review_output: str, model: str = PRIMARY_MODEL) -> 
         "temperature": 0,
     }
     last_error: str = ""
+    last_exc: Exception | None = None
     candidates = (
         model,
         "openrouter/nvidia/nemotron-3.5-super-vl:free",
@@ -198,4 +230,7 @@ def judge(ground_truth: str, review_output: str, model: str = PRIMARY_MODEL) -> 
             return apply_evidence_cap(result, ground_truth)
         except Exception as exc:
             last_error = str(exc)
-    raise RuntimeError(f"Judge gọi 9Router thất bại (cả primary và fallback): {last_error}")
+            last_exc = exc
+    raise RuntimeError(
+        f"Judge gọi 9Router thất bại (cả primary và fallback): {last_error}"
+    ) from last_exc

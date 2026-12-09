@@ -47,7 +47,7 @@ async function loadOverviewData() {
   try {
     const [ov, q, c, m, a, runs] = await Promise.all([
       api("/overview"), api("/queue"), api("/circuits"), api("/models"), api("/activity"),
-      fetchRuns("?limit=60")]);
+      fetchRuns("?limit=60&findings=summary")]);
     setConn("ok");
     _ovLastOk = Date.now();
     ovPanels().forEach(p => {
@@ -196,7 +196,7 @@ function renderEvents(a) {
   const buckets = Array.isArray(a.error_buckets) ? a.error_buckets.slice(-60) : [];
   const maxErr = Math.max(1, ...buckets.map(b => b.count || 0));
   const errChart = buckets.length
-    ? `<div class="faint" style="font-size:11px;margin-bottom:4px" title="${esc(t("tip.ov_err_bars"))}">${esc(t("ov.err_bars"))}</div>
+    ? `<div class="faint" style="font-size:12px;margin-bottom:4px" title="${esc(t("tip.ov_err_bars"))}">${esc(t("ov.err_bars"))}</div>
        <div class="bars" style="height:36px;margin-bottom:12px">${buckets.map((b, i) =>
          `<div class="bar-col" title="${esc(fmtClock(b.ts))}: ${fmtNum(b.count)}"><div class="bar ${i === buckets.length - 1 ? "latest" : ""}" style="height:${Math.max(4, ((b.count || 0) / maxErr) * 100)}%;background:var(--err)"></div></div>`).join("")}</div>`
     : "";

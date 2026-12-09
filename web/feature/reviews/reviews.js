@@ -350,7 +350,7 @@ async function loadReviews() {
   let a = null;
   try { a = await api("/activity"); }
   catch (e) { a = null; }
-  const runs = await fetchRuns("?limit=200");
+  const runs = await fetchRuns("?limit=200&findings=summary");
   const paused = await pausedP;
   if (paused !== null) _rvPaused = paused;
   if (a === null) {

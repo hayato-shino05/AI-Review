@@ -121,7 +121,7 @@ function scanDetailHtml(sel, rows) {
       <div class="sc-detail-meta">${scSevBadge(sel.severity)}
         <span class="mono faint" style="font-size:11px">${esc(sel.file)}:${sel.line}</span></div>
       <pre class="sc-snippet">${esc(sel.snippet)}</pre>
-      ${sameFile.length > 1 ? `<div class="faint" style="font-size:11.5px;margin:8px 0 4px">${esc(t("sc.same_file"))} · ${sameFile.length}</div>
+      ${sameFile.length > 1 ? `<div class="faint" style="font-size:12px;margin:8px 0 4px">${esc(t("sc.same_file"))} · ${sameFile.length}</div>
         <div class="mono" style="font-size:11.5px;line-height:1.7">${sameFile.map(f =>
           `<div class="${f.line === sel.line ? "sc-hl" : ""}">:${f.line}  ${esc(f.snippet.slice(0, 120))}</div>`).join("")}</div>` : ""}
     </div>`);
