@@ -237,6 +237,34 @@ function renderStatsData(d) {
   const odSub = od && od.total ? `${fmtNum(od.resolved)}/${fmtNum(od.total)}` : "";
   const odRate = od && od.rate != null ? fmtPct(od.rate) : "—";
 
+  // acceptance analytics (Graphite parity): addressed-fraction trend from the
+  // per-run outdated metric, per-category finding mix, and 👍/👎 reaction votes
+  const accTrend = Array.isArray(d.acceptance_trend) ? d.acceptance_trend : [];
+  const accRes = accTrend.reduce((s, x) => s + (_num(x.resolved) || 0), 0);
+  const accTot = accTrend.reduce((s, x) => s + (_num(x.total) || 0), 0);
+  const cats = Array.isArray(d.findings_by_category) ? d.findings_by_category : [];
+  const rx = (d && d.reactions) || null;
+  const acceptance = (accTot || cats.length || (rx && rx.records))
+    ? panel(t("stats.acceptance"), t("tip.stats_acceptance"),
+      `<div class="stats" style="border-bottom:0">
+        ${stat(t("stats.acc_rate"), accTot ? fmtPct(accRes / accTot) : "—",
+          `${fmtNum(accRes)}/${fmtNum(accTot)}`)}
+        ${stat(t("stats.acc_latest"), accTrend.length && accTrend[accTrend.length - 1].rate != null
+          ? fmtPct(accTrend[accTrend.length - 1].rate) : "—")}
+        ${rx && rx.records ? stat(t("stats.reactions"),
+          `+${fmtNum(rx.positive)} / −${fmtNum(rx.negative)}`,
+          `${fmtNum(rx.records)} ${t("stats.reaction_records")}`) : ""}
+      </div>` +
+      (accTrend.length
+        ? `<div style="padding:6px 0 2px">${lineChart({
+            labels: accTrend.map(x => x.date),
+            series: [{ values: accTrend.map(x => _num(x.rate)) }],
+            height: 120, fmt: fmtPct, aria: t("stats.acceptance") })}</div>` : "") +
+      (cats.length
+        ? `<div style="display:flex;gap:8px;flex-wrap:wrap;padding:8px 0">${cats.map(c =>
+            `<span class="vchip">${esc(c.category)} · ${fmtNum(c.count)}</span>`).join("")}</div>` : ""))
+    : "";
+
   const cmds = Array.isArray(d.per_command) ? d.per_command : [];
   const outs = Array.isArray(d.per_outcome) ? d.per_outcome : [];
   const errs = Array.isArray(d.top_errors) ? d.top_errors : [];
@@ -285,12 +313,12 @@ function renderStatsData(d) {
   return kpis +
     panel(t("an.findings"), "", findingsBody) +
     perDay + (tk ? tokenUsagePanel(tk) : "") +
-    `${perRepo}${perModel}${perAuthor}${resolution}${tail}`;
+    `${perRepo}${perModel}${perAuthor}${resolution}${acceptance}${tail}`;
 }
 
 /* ---------- Stats: all-findings table + CSV export ---------- */
 const PAGE_SIZE = 20;
-const _stf = { q: "", sev: "all", rows: null, runs: null, page: 0 };  // rows/runs: null = loading/failed
+const _stf = { q: "", sev: "all", cat: "all", rows: null, runs: null, page: 0 };  // rows/runs: null = loading/failed
 
 function pageWin(total, page) {
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
@@ -323,6 +351,7 @@ function statsFindingsPanel() {
     `<div class="toolbar" style="margin-bottom:10px">
       <input id="stf-q" type="search" placeholder="${esc(t("stats.fnd_filter_ph"))}" value="${esc(_stf.q)}" aria-label="${esc(t("stats.fnd_filter_aria"))}">
       <span id="stf-sev" style="display:flex;gap:6px">${["all", "p0", "p1", "p2", "p3"].map(sevBtn).join("")}</span>
+      <select id="stf-cat" class="btn btn-sm" aria-label="${esc(t("stats.cat_filter_aria"))}"><option value="all">${esc(t("stats.cat_all"))}</option></select>
       <button class="btn btn-ghost btn-sm" id="stf-csv"${_stf.rows && statsFindingsFiltered().length ? "" : " disabled"}>${t("stats.export_csv")}</button>
       <span class="t-meta" id="stf-meta"></span>
     </div>
@@ -344,6 +373,7 @@ function flattenRunFindings(runs) {
       rows.push({
         ts, repo, pr,
         severity: String(f.severity || "").toUpperCase(),
+        category: String(f.category || "").toLowerCase(),
         file: String(f.file || ""),
         line: f.line ?? "",
         title: String(f.title || ""),
@@ -360,7 +390,8 @@ function statsFindingsFiltered() {
   const sev = (_stf.sev || "all").toUpperCase();
   return (_stf.rows || []).filter(r => {
     if (sev !== "ALL" && r.severity !== sev) return false;
-    if (q && !(r.title + " " + r.file + " " + r.repo).toLowerCase().includes(q)) return false;
+    if (_stf.cat !== "all" && r.category !== _stf.cat) return false;
+    if (q && !(r.title + " " + r.file + " " + r.repo + " " + r.category).toLowerCase().includes(q)) return false;
     return true;
   });
 }
@@ -374,6 +405,7 @@ function statsFindingRow(r) {
       ? `<a href="${href}" title="${esc(r.repo)}">${esc(r.repo)} <span class="faint">#${esc(r.pr)}</span></a>`
       : esc(r.repo || "—")}</td>
     <td>${sevBadge(r.severity)}</td>
+    <td class="mono dim" style="font-size:11px;white-space:nowrap">${r.category ? esc(r.category) : '<span class="faint">—</span>'}</td>
     <td class="mono" style="font-size:11.5px;max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(loc)}">${esc(loc || "—")}</td>
     <td class="dim" style="max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(r.title)}">${esc(r.title || "—")}</td>
     <td class="mono dim" style="font-size:11px">${esc(r.model || "—")}</td>
@@ -400,6 +432,14 @@ function renderStatsFindings() {
     if (csv) csv.disabled = true;
     return;
   }
+  const catSel = $("#stf-cat");
+  if (catSel) {
+    const cats = [...new Set((_stf.rows || []).map(r => r.category).filter(Boolean))].sort();
+    const keep = _stf.cat;
+    catSel.innerHTML = `<option value="all">${esc(t("stats.cat_all"))}</option>` +
+      cats.map(c => `<option value="${esc(c)}"${c === keep ? " selected" : ""}>${esc(c)}</option>`).join("");
+    if (!cats.includes(keep)) _stf.cat = "all";
+  }
   const rows = statsFindingsFiltered();
   const w = pageWin(rows.length, _stf.page);
   _stf.page = w.p;
@@ -411,7 +451,7 @@ function renderStatsFindings() {
   }
   body.innerHTML = `<table class="tbl"><thead><tr>
       <th>${t("th.when")}</th><th>${t("th.repo")}</th><th>${t("th.sev")}</th>
-      <th>${t("th.file")}</th><th>${t("th.title")}</th><th>${t("th.model")}</th>
+      <th>${t("th.category")}</th><th>${t("th.file")}</th><th>${t("th.title")}</th><th>${t("th.model")}</th>
     </tr></thead><tbody>${rows.slice(w.start, w.end).map(statsFindingRow).join("")}</tbody></table>` +
     pagerHtml(rows.length, _stf.page);
   bindPager(body, rows.length, () => _stf.page, p => { _stf.page = p; }, renderStatsFindings);
@@ -429,6 +469,8 @@ function bindStatsFindings() {
   });
   const csv = $("#stf-csv");
   if (csv) csv.onclick = exportStatsFindingsCsv;
+  const catSel = $("#stf-cat");
+  if (catSel) catSel.onchange = () => { _stf.cat = catSel.value; _stf.page = 0; renderStatsFindings(); };
   loadStatsFindings();
 }
 
@@ -448,12 +490,12 @@ const csvCell = (v) => {
 function exportStatsFindingsCsv() {
   const rows = statsFindingsFiltered();
   if (!rows.length) return;
-  const head = ["When", "Repo", "PR", "Severity", "File", "Line", "Title", "Model", "Outcome"];
+  const head = ["When", "Repo", "PR", "Severity", "Category", "File", "Line", "Title", "Model", "Outcome"];
   const lines = [head.map(csvCell).join(",")];
   for (const r of rows) {
     lines.push([
       r.ts ? new Date(r.ts * 1000).toISOString() : "",
-      r.repo, r.pr, r.severity, r.file, r.line, r.title, r.model, r.outcome,
+      r.repo, r.pr, r.severity, r.category, r.file, r.line, r.title, r.model, r.outcome,
     ].map(csvCell).join(","));
   }
   const a = document.createElement("a");

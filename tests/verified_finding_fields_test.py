@@ -101,3 +101,24 @@ def test_prompt_schema_declares_new_fields():
     system = prompts["pr_review_prompt"]["system"]
     assert "reproduction: str = Field" in system
     assert "fix_prompt: str = Field" in system
+    assert "category: Literal" in system
+
+
+def test_key_issue_accepts_category():
+    issue = KeyIssuesComponentLink.model_validate(_issue(category="security"))
+    assert issue.category == "security"
+    assert KeyIssuesComponentLink.model_validate(_issue()).category is None
+
+
+def test_inline_comment_shows_category_tag():
+    body = _comment(category="performance")["body"]
+    assert "· performance" in body
+    assert "· " not in _comment()["body"].split("**", 2)[1]
+
+
+def test_summary_markdown_shows_category():
+    data = {"review": {"key_issues_to_review": [_issue(category="edge_case")]}}
+    markdown = convert_to_markdown_v2(data, gfm_supported=True)
+    assert "<sub>Category: edge_case</sub>" in markdown
+    data = {"review": {"key_issues_to_review": [_issue()]}}
+    assert "Category:" not in convert_to_markdown_v2(data, gfm_supported=True)

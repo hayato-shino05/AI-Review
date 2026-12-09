@@ -467,6 +467,11 @@ def convert_to_markdown_v2(output_data: dict,
                             fix_line = (f"<sub>Fix prompt: {fix_prompt}</sub>" if gfm_supported
                                         else f"Fix prompt: {fix_prompt}")
                             issue_content = f"{issue_content}\n\n{fix_line}"
+                        category = re.sub(r"\s+", " ", str(issue.get('category') or "").strip().lower())[:24]
+                        if category:
+                            cat_line = (f"<sub>Category: {category}</sub>" if gfm_supported
+                                        else f"Category: {category}")
+                            issue_content = f"{issue_content}\n\n{cat_line}"
                         start_line = _as_line(issue.get('start_line')) or 0
                         end_line = _as_line(issue.get('end_line')) or start_line
                         valid_lines = start_line > 0 and end_line >= start_line

@@ -280,6 +280,7 @@ def summarize_finding_details(
                     issue.get("reproduction"), MAX_FINDING_REASONING_CHARS),
                 "fix_prompt": _clip_text(
                     issue.get("fix_prompt"), MAX_FINDING_SUGGESTION_CHARS),
+                "category": _clip_text(issue.get("category"), 24).lower(),
                 "confidence": _issue_confidence(issue),
                 "end_line": _issue_end_line(issue),
                 "suggestion": _issue_suggestion(issue),

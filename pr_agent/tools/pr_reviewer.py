@@ -4087,6 +4087,10 @@ class PRReviewer:
         if fix_prompt and show_recommendation:
             fix_prompt_html = ("\n\n<details><summary>Fix prompt</summary>\n\n"
                                f"`````text\n{fix_prompt}\n`````\n</details>")
+        # Finding category (Graphite parity): a compact muted tag next to the
+        # header so reviewers can scan/filter by kind at a glance.
+        category = re.sub(r"\s+", " ", str(issue.get("category") or "").strip().lower())[:24]
+        category_tag = f" <sub>· {category}</sub>" if category else ""
         # recommendation:false drops the "Prompt To Fix With AI" details block.
         recommendation_html = ""
         if show_recommendation:
@@ -4097,7 +4101,7 @@ class PRReviewer:
                 f"**{issue_header}**\n\n{content_formatted}{reasoning_html}{reproduction_html}\n\n---\n\n"
                 "For each issue above, determine whether it is valid and should be "
                 "fixed. If so, fix it directly.\n`````\n</details>")
-        body = (f"{badge_html}{sec_html} **{issue_header}**\n\n"
+        body = (f"{badge_html}{sec_html} **{issue_header}**{category_tag}\n\n"
                 f"{content_formatted}{reasoning_html}{reproduction_html}{recommendation_html}{fix_prompt_html}")
         return {"body": body,
                 "relevant_file": relevant_file,

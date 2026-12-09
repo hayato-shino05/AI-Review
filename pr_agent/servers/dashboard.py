@@ -707,7 +707,8 @@ _RUN_TOKEN_FIELDS = ("prompt_tokens", "completion_tokens",
                      "cache_read_tokens", "cache_creation_tokens",
                      "total_tokens")
 _FINDING_KEYS = ("severity", "file", "line", "title", "finding_id",
-                 "content", "reasoning", "confidence", "end_line",
+                 "content", "reasoning", "reproduction", "fix_prompt",
+                 "category", "confidence", "end_line",
                  "suggestion")
 _FINDING_MAX_ITEMS = 20
 _FINDING_FIELD_MAX = 500
@@ -716,6 +717,9 @@ _FINDING_FIELD_MAX = 500
 _FINDING_FIELD_MAX_CHARS = {
     "content": 800,
     "reasoning": 400,
+    "reproduction": 600,
+    "fix_prompt": 600,
+    "category": 40,
     "confidence": 40,
     "end_line": 20,
     "suggestion": 800,
@@ -1330,6 +1334,64 @@ async def analytics():
             outdated_total += tot
             outdated_runs += 1
 
+    # Acceptance analytics (Graphite parity): the per-run `outdated` metric
+    # (resolved/total of previously-reported findings) bucketed per day, plus
+    # a per-category findings breakdown once findings carry `category`.
+    acceptance_by_day: dict[str, dict] = {d: {"resolved": 0, "total": 0}
+                                          for d in per_day}
+    category_counts: Counter = Counter()
+    for r in runs:
+        o = r.get("outdated")
+        if isinstance(o, dict):
+            d = _run_date(r.get("ts"))
+            if d in acceptance_by_day:
+                res = _coerce_int(o.get("resolved"))
+                tot = _coerce_int(o.get("total"))
+                if res is not None and tot is not None and tot > 0:
+                    acceptance_by_day[d]["resolved"] += res
+                    acceptance_by_day[d]["total"] += tot
+        findings = r.get("findings")
+        if isinstance(findings, list):
+            for f in findings:
+                if not isinstance(f, dict):
+                    continue
+                cat = str(f.get("category") or "").strip().lower()
+                if cat:
+                    category_counts[cat] += 1
+    acceptance_trend = [
+        {"date": d, "resolved": v["resolved"], "total": v["total"],
+         "rate": round(v["resolved"] / v["total"], 4) if v["total"] else None}
+        for d, v in sorted(acceptance_by_day.items()) if v["total"]]
+    findings_by_category = [
+        {"category": c, "count": n}
+        for c, n in sorted(category_counts.items(),
+                           key=lambda kv: (-kv[1], kv[0]))[:12]]
+
+    # Reaction learnings (R1.5): 👍/👎 signals captured from bot review
+    # comments, counted per repo. kind="reaction" records only; other
+    # learning kinds are feedback text, not votes.
+    reactions = {"positive": 0, "negative": 0, "records": 0, "per_repo": {}}
+    try:
+        from pr_agent.algo.repo_memory import repo_memory_root
+        from pr_agent.algo.feedback_store import iter_jsonl
+        learn_dir = repo_memory_root() / "learnings"
+        if learn_dir.is_dir():
+            for jf in sorted(learn_dir.glob("*.jsonl")):
+                repo = jf.stem
+                for rec in iter_jsonl(jf):
+                    if rec.get("kind") != "reaction":
+                        continue
+                    sent = str(rec.get("sentiment") or "").strip().lower()
+                    if sent not in ("positive", "negative"):
+                        continue
+                    reactions[sent] += 1
+                    reactions["records"] += 1
+                    slot = reactions["per_repo"].setdefault(
+                        repo, {"positive": 0, "negative": 0})
+                    slot[sent] += 1
+    except Exception:
+        pass
+
     outcome_counts = Counter(
         (str(r.get("outcome") or "").strip().lower() or "unknown")
         for r in runs)
@@ -1555,6 +1617,9 @@ async def analytics():
             "rate": (round(outdated_resolved / outdated_total, 4)
                      if outdated_total else None),
         },
+        "acceptance_trend": acceptance_trend,
+        "findings_by_category": findings_by_category,
+        "reactions": reactions,
         "time": time.time(),
     }
     resp = JSONResponse(payload)
