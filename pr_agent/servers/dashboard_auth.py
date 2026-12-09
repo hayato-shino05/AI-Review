@@ -141,11 +141,76 @@ def _htpasswd_entries() -> dict:
     return entries
 
 
+_APR1_ALPHABET = b"./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+
+
+def _apr1_to64(v: int, n: int) -> bytes:
+    out = bytearray()
+    while n > 0:
+        n -= 1
+        out.append(_APR1_ALPHABET[v & 0x3f])
+        v >>= 6
+    return bytes(out)
+
+
+def _apr1_crypt(password: str, setting: str) -> str:
+    """Apache apr1-MD5 ($apr1$) hash, pure Python.
+
+    libxcrypt's crypt(3) does not implement the $apr1$ variant (returns
+    ``*0``), which is what ``htpasswd`` writes by default — so nginx
+    htpasswd files need this. Follows Apache ``apr_md5.c``.
+    """
+    pw = password.encode("utf-8")
+    magic = b"$apr1$"
+    rest = setting[6:] if setting.startswith("$apr1$") else setting
+    salt = rest.split("$", 1)[0].encode()[:8]
+
+    ctx = hashlib.md5()
+    ctx.update(pw)
+    ctx.update(magic)
+    ctx.update(salt)
+
+    final = hashlib.md5(pw + salt + pw).digest()
+    pl = len(pw)
+    while pl > 0:
+        ctx.update(final[: min(pl, 16)])
+        pl -= 16
+
+    # apr_md5.c zeroes `final` before this loop, so the set bits append NUL.
+    i = len(pw)
+    while i:
+        ctx.update(b"\x00" if i & 1 else pw[:1])
+        i >>= 1
+
+    final = ctx.digest()
+    for i in range(1000):
+        ctx1 = hashlib.md5()
+        ctx1.update(pw if i & 1 else final)
+        if i % 3:
+            ctx1.update(salt)
+        if i % 7:
+            ctx1.update(pw)
+        ctx1.update(final if i & 1 else pw)
+        final = ctx1.digest()
+
+    out = bytearray(magic + salt + b"$")
+    out += _apr1_to64((final[0] << 16) | (final[6] << 8) | final[12], 4)
+    out += _apr1_to64((final[1] << 16) | (final[7] << 8) | final[13], 4)
+    out += _apr1_to64((final[2] << 16) | (final[8] << 8) | final[14], 4)
+    out += _apr1_to64((final[3] << 16) | (final[9] << 8) | final[15], 4)
+    out += _apr1_to64((final[4] << 16) | (final[10] << 8) | final[5], 4)
+    out += _apr1_to64(final[11], 2)
+    return out.decode("ascii")
+
+
 def _verify_htpasswd(username: str, password: str) -> bool:
-    """Verify against htpasswd entries; supports apr1/bcrypt/sha via crypt."""
+    """Verify against htpasswd entries; supports apr1 natively plus
+    bcrypt/sha-crypt via the system crypt module."""
     h = _htpasswd_entries().get(username)
     if not h:
         return False
+    if h.startswith("$apr1$"):
+        return hmac.compare_digest(_apr1_crypt(password, h), h)
     try:
         import crypt
         return hmac.compare_digest(crypt.crypt(password, h), h)

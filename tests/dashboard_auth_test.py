@@ -9,12 +9,6 @@ from fastapi.testclient import TestClient
 
 from pr_agent.servers import dashboard_auth as da
 
-try:
-    import crypt  # noqa: F401
-    _HAS_CRYPT = True
-except ImportError:
-    _HAS_CRYPT = False
-
 
 @pytest.fixture
 def client(monkeypatch):
@@ -104,21 +98,27 @@ def test_login_page_route(client):
     assert "text/html" in r.headers.get("content-type", "")
 
 
-@pytest.mark.skipif(not _HAS_CRYPT, reason="crypt module unavailable on this platform")
+def test_apr1_crypt_vectors():
+    # Vectors verified against `openssl passwd -apr1`.
+    assert da._apr1_crypt("test", "$apr1$testsalt$") == "$apr1$testsalt$5QtCqPb63pM7Gc2sh8uKg0"
+    assert da._apr1_crypt("0712", "$apr1$IeEOuZaN$B.23T9qyP1NJ8Ca2MVvEL0") == \
+        "$apr1$IeEOuZaN$B.23T9qyP1NJ8Ca2MVvEL0"
+
+
 def test_htpasswd_mode(monkeypatch, tmp_path):
     hp = tmp_path / "htpasswd"
-    hp.write_text("admin:$apr1$testsalt$IMMCK6jfAiYFEkTxR7Kl4/\n", encoding="utf-8")
+    hp.write_text("admin:$apr1$testsalt$5QtCqPb63pM7Gc2sh8uKg0\n", encoding="utf-8")
     monkeypatch.setenv("AI_REVIEW_HTPASSWD", str(hp))
     monkeypatch.delenv("AI_REVIEW_DASHBOARD_PASSWORD", raising=False)
     assert da.auth_mode() == "htpasswd"
-    assert da._verify_htpasswd("admin", "hunter2")
+    assert da._verify_htpasswd("admin", "test")
     assert not da._verify_htpasswd("admin", "wrong")
-    assert not da._verify_htpasswd("nobody", "hunter2")
+    assert not da._verify_htpasswd("nobody", "test")
 
     app = FastAPI()
     app.include_router(da.router)
     c = TestClient(app)
-    r = c.post("/auth/login", json={"username": "admin", "password": "hunter2"})
+    r = c.post("/auth/login", json={"username": "admin", "password": "test"})
     assert r.status_code == 200
     assert c.get("/auth/check").status_code == 200
     c.cookies.clear()
