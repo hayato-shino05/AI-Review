@@ -49,6 +49,25 @@ def issue_type(issue: dict, is_security: bool) -> str:
     return _ISSUE_TYPE_BY_CATEGORY.get(category, "code_smell")
 
 
+def is_security_hotspot(issue: dict) -> bool:
+    """Security finding the verifier explicitly failed to CONFIRM.
+
+    Sonar Security Hotspot equivalent: surfaced for human review rather than
+    counted as a proven vulnerability. Findings never verified (verifier off
+    or skipped) keep the benefit of the doubt and return False.
+    """
+    if not isinstance(issue, dict):
+        return False
+    header, content = _header_content(issue)
+    try:
+        cls = classify_issue_severity(header, content)
+    except Exception:
+        cls = None
+    is_sec = bool(getattr(cls, "is_security", False)) or \
+        "security" in str(issue.get("category") or "").lower()
+    return issue_type(issue, is_sec) == "vulnerability" and _hotspot_verdict(issue)
+
+
 def _hotspot_verdict(issue: dict) -> bool:
     """True when the verifier saw this security finding and did NOT confirm.
 

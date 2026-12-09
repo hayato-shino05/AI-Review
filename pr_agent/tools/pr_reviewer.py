@@ -75,7 +75,8 @@ from pr_agent.algo.review_finding_state import (
 from pr_agent.algo.review_json_output import review_json_output_path, write_review_json_output
 from pr_agent.algo.review_merge import all_key_issues, chunk_hit_findings_limit, merge_review_chunks
 from pr_agent.algo.quality_gate import (compute_ratings, describe_failure,
-                                        evaluate_gate, gate_enabled,
+                                        evaluate_gate, finding_metrics,
+                                        gate_enabled, is_security_hotspot,
                                         resolve_conditions, should_skip_small)
 from pr_agent.algo.review_run_store import compute_review_score, score_verdict
 from pr_agent.algo.run_details import get_run_details, init_run_details, record_command_failure, record_model_used, stage_scope
@@ -3938,6 +3939,9 @@ class PRReviewer:
         ratings = getattr(self, "_quality_ratings", None)
         if ratings:
             structured_data["quality_ratings"] = ratings
+        hotspots = int(getattr(self, "_hotspot_count", 0) or 0)
+        if hotspots:
+            structured_data["security_hotspots"] = hotspots
         return structured_data
 
     def _prepare_pr_review(self) -> str:
@@ -3995,14 +3999,16 @@ class PRReviewer:
         # same verified finding list, plus A-E quality ratings. Best-effort;
         # a gate failure annotates the review but never blocks it here —
         # enforcement is opt-in via commit status / auto-approve gates.
+        gate_issues = (data.get("review") or {}).get("key_issues_to_review")
         try:
-            self._quality_gate = self._evaluate_quality_gate(
-                (data.get("review") or {}).get("key_issues_to_review"))
-            self._quality_ratings = compute_ratings(
-                (data.get("review") or {}).get("key_issues_to_review"))
+            self._quality_gate = self._evaluate_quality_gate(gate_issues)
+            self._quality_ratings = compute_ratings(gate_issues)
+            self._hotspot_count = int(
+                finding_metrics(gate_issues)["metrics"].get("hotspot_count") or 0)
         except Exception:
             self._quality_gate = None
             self._quality_ratings = None
+            self._hotspot_count = 0
 
         structured_publisher = getattr(self.git_provider, "publish_structured_review", None)
         if callable(structured_publisher) or review_json_output_path.get():
@@ -4170,6 +4176,9 @@ class PRReviewer:
                 f"{q[:3].capitalize()} {ratings[q]}"
                 for q in ("security", "reliability", "maintainability")
                 if ratings.get(q)))
+        hotspot_count = int(getattr(self, "_hotspot_count", 0) or 0)
+        if hotspot_count:
+            rating_text += f" · {hotspot_count} security hotspot{'s' if hotspot_count != 1 else ''} need review"
         if isinstance(gate, dict) and gate.get("status") in ("passed", "failed"):
             if gate["status"] == "passed":
                 gate_text = "Quality gate: PASSED"
@@ -4374,6 +4383,10 @@ class PRReviewer:
         # header so reviewers can scan/filter by kind at a glance.
         category = re.sub(r"\s+", " ", str(issue.get("category") or "").strip().lower())[:24]
         category_tag = f" <sub>· {category}</sub>" if category else ""
+        # Security hotspot (Sonar parity): security finding the verifier could
+        # not confirm — flagged for human review, not counted as a bug.
+        hotspot_tag = " <sub>· security hotspot</sub>" \
+            if is_security_hotspot(issue) else ""
         # recommendation:false drops the "Prompt To Fix With AI" details block.
         recommendation_html = ""
         if show_recommendation:
@@ -4384,7 +4397,7 @@ class PRReviewer:
                 f"**{issue_header}**\n\n{content_formatted}{reasoning_html}{reproduction_html}\n\n---\n\n"
                 "For each issue above, determine whether it is valid and should be "
                 "fixed. If so, fix it directly.\n`````\n</details>")
-        body = (f"{badge_html}{sec_html} **{issue_header}**{category_tag}\n\n"
+        body = (f"{badge_html}{sec_html} **{issue_header}**{category_tag}{hotspot_tag}\n\n"
                 f"{content_formatted}{reasoning_html}{reproduction_html}{recommendation_html}{fix_prompt_html}")
         return {"body": body,
                 "relevant_file": relevant_file,

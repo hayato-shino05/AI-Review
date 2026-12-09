@@ -108,6 +108,23 @@ def test_issue_type_mapping():
     assert qg.issue_type({}, is_security=False) == "code_smell"
 
 
+def test_is_security_hotspot():
+    hotspot = _issue("[P2] possible token leak", "security concern",
+                     category="security") | {"verification": {"verdict": "UNCERTAIN"}}
+    confirmed = _issue("[P1] security: hardcoded key", "exposes credential",
+                       category="security") | {"verification": {"verdict": "CONFIRMED"}}
+    unverified = _issue("[P1] security: sql injection", "taint",
+                        category="security")
+    non_security = _issue("[P1] crash on null", "panic", category="bug") | \
+        {"verification": {"verdict": "UNCERTAIN"}}
+    assert qg.is_security_hotspot(hotspot) is True
+    assert qg.is_security_hotspot(confirmed) is False
+    assert qg.is_security_hotspot(unverified) is False
+    assert qg.is_security_hotspot(non_security) is False
+    assert qg.is_security_hotspot("junk") is False
+    assert qg.is_security_hotspot(None) is False
+
+
 def test_gate_condition_on_hotspot_count():
     issues = [
         _issue("[P2] possible token leak", "security concern",
