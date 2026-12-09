@@ -125,6 +125,7 @@ GATE_METRICS = {
     "average_judge_score": ("min", 0.30),  # mean judge overall; drop > 0.3 fails
     "false_positives": ("max", 0),         # clean-case false alarms; any increase fails
     "total_p1": ("min", 0),                # corpus P1 coverage must not shrink
+    "avg_tokens_per_case": ("max", 3000),  # token-cost regression guard
 }
 
 # Loguru ghi log ra stdout cùng stdout review; strip ANSI + dòng log
@@ -915,6 +916,35 @@ def _aggregate_tokens(results: list[dict]) -> dict:
     return agg
 
 
+_STAGE_AGG_VALUE_KEYS = ("calls", "prompt_tokens", "completion_tokens",
+                         "total_tokens", "cache_read_tokens",
+                         "cache_creation_tokens")
+
+
+def _aggregate_stage_tokens(results: list[dict]) -> dict:
+    """Sum per-case stage_tokens ({stage: {calls, ...tokens}}) into run-level
+    per-stage totals. Cases without the field contribute nothing."""
+    agg: dict[str, dict] = {}
+    for r in results:
+        if not isinstance(r, dict):
+            continue
+        stages = r.get("stage_tokens")
+        if not isinstance(stages, dict):
+            continue
+        for stage, entry in stages.items():
+            if not isinstance(entry, dict):
+                continue
+            name = str(stage or "other")[:64]
+            bucket = agg.get(name)
+            if bucket is None:
+                bucket = agg[name] = dict.fromkeys(_STAGE_AGG_VALUE_KEYS, 0)
+            for k in _STAGE_AGG_VALUE_KEYS:
+                v = entry.get(k)
+                if isinstance(v, int) and not isinstance(v, bool):
+                    bucket[k] += v
+    return agg
+
+
 def _run_case(case: dict, work_dir: Path, model: str | None = None) -> dict:
     """Chạy 1 case end-to-end (pipeline review + judge) -> result row.
 
@@ -1070,6 +1100,8 @@ def run_all(
             "flaky_count": 0,
             "tier_stats": {},
             "tokens": _aggregate_tokens([]),
+            "avg_tokens_per_case": None,
+            "stage_tokens": {},
             "results": [],
         }
         print(json.dumps(summary, ensure_ascii=False, indent=2))
@@ -1128,6 +1160,10 @@ def run_all(
     # qualidade, então não deve abrir/comentar issue de alerta.
     infra_failure = bool(violations) and not _has_judge_signal(results)
 
+    tokens_agg = _aggregate_tokens(results)
+    stage_agg = _aggregate_stage_tokens(results)
+    avg_tokens = (round(tokens_agg["total_tokens"] / tokens_agg["cases_with_usage"], 1)
+                  if tokens_agg["cases_with_usage"] else None)
     summary = {
         "run_at": run_at,
         "timestamp": run_at,
@@ -1146,7 +1182,9 @@ def run_all(
         "flaky_cases": flaky_cases,
         "flaky_count": len(flaky_cases),
         "tier_stats": _tier_stats(results),
-        "tokens": _aggregate_tokens(results),
+        "tokens": tokens_agg,
+        "avg_tokens_per_case": avg_tokens,
+        "stage_tokens": stage_agg,
         "config": _config_snapshot(
             corpus_path, len(cases), dry_run=dry_run, no_llm=False,
             model=model, tier=tier, workers=workers,

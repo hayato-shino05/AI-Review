@@ -215,11 +215,18 @@ inline_key_issues=false # Publish each review finding as an inline comment where
 learnings_enabled=true
 learnings_max_chars=1500 # char budget for the injected TEAM FEEDBACK block; 0 disables injection
 # Per-repo review instructions (P0-9): fetch the repo's instruction file —
-# .shino-review.md, .github/shino-review.md, AGENTS.md, or CLAUDE.md (first
-# match wins, ~8KB cap) — from the PR base ref and inject it as an untrusted
+# .shino-review.md, .github/shino-review.md, AGENTS.md, CLAUDE.md,
+# .cursorrules, .github/copilot-instructions.md, copilot-instructions.md, or
+# context.md (first match wins, ~8KB cap) — from the PR base ref and inject
+# it as an untrusted
 # REPO INSTRUCTIONS section in the review prompt. Missing file or fetch
 # failure changes nothing.
 repo_instructions_enabled=true
+# Per-directory cascade: for each directory touched by the diff (max 6), the
+# first existing .shino-review.md / AGENTS.md / CLAUDE.md at that level is
+# injected as a DIRECTORY INSTRUCTIONS section (~6KB total cap). Nested
+# instruction files let monorepos scope rules to the folder they govern.
+dir_instructions_enabled=true
 # Thread hygiene (P0-5): when a complete review run marks a previous finding
 # RESOLVED, resolve the GitHub review thread carrying our earlier inline
 # comment for it. Batched GraphQL mutations, best-effort — a failure logs a

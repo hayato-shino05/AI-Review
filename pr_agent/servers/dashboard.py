@@ -857,6 +857,7 @@ def _normalize_run(d: dict) -> dict:
     rec["findings"] = _sanitize_findings(d.get("findings"))
     rec["triage"] = _sanitize_triage(d.get("triage"))
     rec["outdated"] = _sanitize_outdated(d.get("outdated"))
+    rec["stage_tokens"] = _sanitize_stage_tokens(d.get("stage_tokens"))
     # Keep the documented field order stable for consumers.
     return {
         "ts": rec["ts"], "repo": rec["repo"], "pr": rec["pr"],
@@ -877,7 +878,35 @@ def _normalize_run(d: dict) -> dict:
         "cache_creation_tokens": rec["cache_creation_tokens"],
         "total_tokens": rec["total_tokens"],
         "cost_usd": rec["cost_usd"],
+        "stage_tokens": rec["stage_tokens"],
     }
+
+
+_STAGE_TOKEN_VALUE_KEYS = ("calls", "prompt_tokens", "completion_tokens",
+                           "total_tokens", "cache_read_tokens",
+                           "cache_creation_tokens")
+_MAX_STAGE_TOKEN_STAGES = 32
+
+
+def _sanitize_stage_tokens(v) -> dict | None:
+    """Whitelist the per-stage token map stored on run records."""
+    if not isinstance(v, dict):
+        return None
+    out: dict[str, dict] = {}
+    for stage, entry in v.items():
+        if len(out) >= _MAX_STAGE_TOKEN_STAGES:
+            break
+        if not isinstance(entry, dict):
+            continue
+        name = str(stage or "other")[:64]
+        bucket = {}
+        for k in _STAGE_TOKEN_VALUE_KEYS:
+            n = _coerce_int(entry.get(k))
+            if n is not None:
+                bucket[k] = n
+        if bucket:
+            out[name] = bucket
+    return out or None
 
 
 def _parse_review_runs_tail() -> list[dict]:
@@ -1642,6 +1671,34 @@ async def analytics(compact: bool = False):
             per_model_tokens.append(entry)
         per_model_tokens.sort(key=lambda a: (-a["runs"], a["model"]))
         tokens["per_model"] = per_model_tokens[:20]
+        # Per-stage breakdown (review/verify/business_logic/other) aggregated
+        # from record["stage_tokens"]; absent on runs written before C2.
+        stage_tokens: dict[str, dict] = {}
+        for r in token_runs:
+            stages = r.get("stage_tokens")
+            if not isinstance(stages, dict):
+                continue
+            for stage, entry in stages.items():
+                if not isinstance(entry, dict):
+                    continue
+                name = str(stage or "other")[:64]
+                agg = stage_tokens.get(name)
+                if agg is None:
+                    agg = {k: 0 for k in _RUN_TOKEN_FIELDS}
+                    agg["calls"] = 0
+                    stage_tokens[name] = agg
+                agg["calls"] += int(entry.get("calls") or 0)
+                for k in _RUN_TOKEN_FIELDS:
+                    v = entry.get(k)
+                    if isinstance(v, int) and not isinstance(v, bool):
+                        agg[k] += v
+        if stage_tokens:
+            tokens["per_stage"] = [
+                {"stage": name, **stage_tokens[name]}
+                for name in sorted(
+                    stage_tokens,
+                    key=lambda n: (-stage_tokens[n]["total_tokens"], n))[:20]
+            ]
         prompt_total = totals["prompt_tokens"]
         if prompt_total > 0:
             tokens["cache_hit_rate"] = round(

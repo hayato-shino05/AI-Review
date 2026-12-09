@@ -1601,3 +1601,45 @@ def test_pr_detail_patches_summary(client, monkeypatch):
     full = client.get("/api/dashboard/pr",
                       params={"repo": "acme/widgets", "pr": "42"}).json()
     assert full["files"][0]["patch"] == "@@ patch text @@"
+
+
+def test_analytics_tokens_per_stage(client):
+    repo = dashboard._REPO_ROOT
+    _write_runs(repo, [
+        _run_line(pr="1", prompt_tokens=1, total_tokens=1,
+                  stage_tokens={
+                      "review": {"calls": 2, "prompt_tokens": 800,
+                                 "completion_tokens": 200, "total_tokens": 1000,
+                                 "cache_read_tokens": 300},
+                      "verify": {"calls": 1, "prompt_tokens": 400,
+                                 "completion_tokens": 100, "total_tokens": 500},
+                  }),
+        _run_line(pr="2", prompt_tokens=1, total_tokens=1,
+                  stage_tokens={
+                      "review": {"calls": 1, "prompt_tokens": 100,
+                                 "completion_tokens": 50, "total_tokens": 150},
+                  }),
+        _run_line(pr="3", prompt_tokens=1, total_tokens=1),  # no stage_tokens
+        _run_line(pr="4", prompt_tokens=1, total_tokens=1,
+                  stage_tokens="not-a-dict"),  # ignored
+        _run_line(pr="5", prompt_tokens=1, total_tokens=1,
+                  stage_tokens={"bad": "nope", "ok": {"calls": 1,
+                  "total_tokens": 10, "prompt_tokens": 10}}),
+    ])
+    body = client.get("/api/dashboard/analytics").json()
+    stages = {s["stage"]: s for s in body["tokens"]["per_stage"]}
+    assert stages["review"]["calls"] == 3
+    assert stages["review"]["prompt_tokens"] == 900
+    assert stages["review"]["total_tokens"] == 1150
+    assert stages["verify"]["total_tokens"] == 500
+    assert stages["ok"]["total_tokens"] == 10
+    # Sorted by total_tokens desc.
+    assert [s["stage"] for s in body["tokens"]["per_stage"]][0] == "review"
+
+
+def test_analytics_tokens_per_stage_absent_for_old_records(client):
+    repo = dashboard._REPO_ROOT
+    _write_runs(repo, [_run_line(pr="1", prompt_tokens=10,
+                                 completion_tokens=5, total_tokens=15)])
+    body = client.get("/api/dashboard/analytics").json()
+    assert "per_stage" not in body["tokens"]

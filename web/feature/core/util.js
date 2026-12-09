@@ -326,6 +326,21 @@ function tokenUsagePanel(tokens) {
         fmt: fmtCompact, aria: t("tk.per_model") })
     : `<span class="faint">—</span>`;
 
+  const stageItems = (Array.isArray(tokens.per_stage) ? tokens.per_stage : [])
+    .map(s => ({
+      label: s.stage,
+      value: _tokDayVal(s),
+      tip: `${s.stage}: ${fmtNum(_tokDayVal(s))} · ${s.calls ?? 0} calls`,
+    }))
+    .filter(s => s.value > 0)
+    .sort((a, b) => b.value - a.value)
+    .slice(0, 12);
+  const stageChart = stageItems.length
+    ? barChart({ items: stageItems, horizontal: true,
+        height: Math.min(280, Math.max(100, stageItems.length * 30)),
+        fmt: fmtCompact, aria: t("tk.per_stage") })
+    : "";
+
   const body = mini +
     `<div class="an-grid">
       <div style="padding:10px 0;border-bottom:1px solid var(--line)">
@@ -340,6 +355,10 @@ function tokenUsagePanel(tokens) {
     `<div style="padding:10px 0">
       <div class="faint" style="font-size:12px;margin-bottom:6px">${esc(t("tk.per_model"))}</div>
       ${modelChart}
-    </div>`;
+    </div>` +
+    (stageChart ? `<div style="padding:10px 0">
+      <div class="faint" style="font-size:12px;margin-bottom:6px">${esc(t("tk.per_stage"))}</div>
+      ${stageChart}
+    </div>` : "");
   return panel(t("tk.title"), t("tk.note", { n: tokens.runs ?? 0 }), body);
 }

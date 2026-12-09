@@ -213,3 +213,30 @@ class TestMarkdownDeltas:
         assert "+100.0%" in lines[3]
         assert "-50.0%" in lines[3]
         assert "-100pp" in lines[3]
+
+
+class TestStageTokens:
+    def test_summarize_passthrough_and_markdown_section(self):
+        data = _run(
+            [{"case_id": "a", "verdict": "PASS",
+              "token_usage": {"total_tokens": 100}}],
+            config={"model": "m/x"},
+            avg_tokens_per_case=100.0,
+            stage_tokens={
+                "review": {"calls": 1, "total_tokens": 80},
+                "verify": {"calls": 1, "total_tokens": 20},
+            },
+        )
+        row = compare.summarize_run(data)
+        assert row["avg_tokens_per_case"] == 100.0
+        assert row["stage_tokens"]["review"]["total_tokens"] == 80
+        md = compare.to_markdown(compare.compare_runs([row]))
+        assert "Stage tokens" in md
+        assert "review=80" in md and "verify=20" in md
+
+    def test_no_stage_section_when_absent(self):
+        row = compare.summarize_run(_run(
+            [{"case_id": "a", "verdict": "PASS"}],
+            config={"model": "m/x"}))
+        assert row["stage_tokens"] is None
+        assert "Stage tokens" not in compare.to_markdown([row])
