@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+from datetime import datetime, timezone
 from typing import List, Optional
 
 import tomllib  # Python 3.11+
@@ -13,6 +14,7 @@ if not os.path.exists(SECRETS_PATH):
     SECRETS_PATH = "/opt/devbox/opt/AI-Review/.secrets.toml"
 REPO = "hayato-shino05/AI-Review"
 DEFAULT_LABELS = ["quality-alert", "bug", "automated-eval"]
+ALERT_TITLE_PREFIX = "[AI-Review Eval]"
 
 
 def _load_app_token() -> Optional[str]:
@@ -130,3 +132,94 @@ def create_github_issue(
         return "Bỏ qua: không tìm thấy GitHub token và `gh` CLI."
     except subprocess.CalledProcessError as exc:  # noqa: BLE001
         return f"Gagal tạo issue qua gh: {exc.stderr.strip()}"
+
+
+def _find_open_alert_issue(token: str):
+    """Return the most recent open '[AI-Review Eval]' issue number, or None.
+
+    Searches open issues labeled `automated-eval` and matches the title prefix
+    client-side. Returns None on any API failure or when nothing matches —
+    callers treat None as "create a new issue" (fail-open toward alerting).
+    """
+    import requests
+
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/vnd.github+json",
+    }
+    try:
+        resp = requests.get(
+            f"https://api.github.com/repos/{REPO}/issues",
+            headers=headers,
+            params={"state": "open", "labels": "automated-eval", "per_page": 30},
+            timeout=30,
+        )
+        resp.raise_for_status()
+        issues = resp.json()
+    except Exception:  # noqa: BLE001 - search failure must not suppress the alert
+        return None
+    if not isinstance(issues, list):
+        return None
+    best = None
+    for issue in issues:
+        if not isinstance(issue, dict) or "pull_request" in issue:
+            continue
+        title = str(issue.get("title") or "")
+        number = issue.get("number")
+        if title.startswith(ALERT_TITLE_PREFIX) and isinstance(number, int):
+            if best is None or number > best:
+                best = number
+    return best
+
+
+def _post_issue_comment(token: str, number: int, body: str) -> bool:
+    import requests
+
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/vnd.github+json",
+    }
+    try:
+        resp = requests.post(
+            f"https://api.github.com/repos/{REPO}/issues/{number}/comments",
+            headers=headers,
+            json={"body": body},
+            timeout=30,
+        )
+        resp.raise_for_status()
+        return True
+    except Exception:  # noqa: BLE001 - comment failure falls back to create
+        return False
+
+
+def comment_or_create_issue(
+    title: str,
+    body: str,
+    labels: List[str] | None = None,
+    dry_run: bool = False,
+) -> str:
+    """Dedup alerting: comment on the newest open '[AI-Review Eval]' issue when
+    one exists, otherwise create a new issue via create_github_issue().
+
+    Search/comment API failures fall back to creating a new issue.
+    """
+    labels = labels or DEFAULT_LABELS
+    token = _load_token()
+
+    if dry_run:
+        return (
+            f"[DRY-RUN] Sẽ alert '{title}' lên {REPO} "
+            f"(comment na issue aberta ou nova issue) com nhãn {labels}; "
+            f"không gọi GitHub API."
+        )
+
+    if token:
+        number = _find_open_alert_issue(token)
+        if number is not None:
+            stamp = datetime.now(timezone.utc).isoformat()
+            comment_body = f"Re-alert: {stamp}\n\n{body}"
+            if _post_issue_comment(token, number, comment_body):
+                return f"Đã comentar na issue #{number} existente (dedup)."
+            return create_github_issue(title, body, labels=labels, dry_run=False)
+
+    return create_github_issue(title, body, labels=labels, dry_run=False)

@@ -37,11 +37,11 @@ from pathlib import Path
 
 try:
     from . import judge as judge_module
-    from .alert import create_github_issue
+    from .alert import comment_or_create_issue
 except ImportError:  # cho phép chạy trực tiếp: python3 evals/runner.py
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     from evals import judge as judge_module
-    from evals.alert import create_github_issue
+    from evals.alert import comment_or_create_issue
 
 BASE_DIR = Path(__file__).resolve().parent
 REPO_ROOT = BASE_DIR.parent
@@ -685,6 +685,29 @@ def _score_case(case: dict, pipeline: dict) -> tuple[dict, str, float]:
         return {"error": str(exc)}, "FAIL", 0.0
 
 
+def _has_judge_signal(results: list[dict]) -> bool:
+    """True quando ao menos um caso recebeu score real do judge.
+
+    Casos clean-control com 0 findings (judge == "skipped_clean") são neutros —
+    legitimamente não têm score de judge. Um run em que TODO caso falhou no
+    pipeline ou no judge (scores sem "overall" numérico, ex.: judge LLM
+    indisponível) é falha de infra, não regressão de qualidade, e não deve
+    disparar alerta de qualidade.
+    """
+    for r in results:
+        if not isinstance(r, dict):
+            continue
+        scores = r.get("scores")
+        if not isinstance(scores, dict):
+            continue
+        if scores.get("judge") == "skipped_clean":
+            continue
+        overall = scores.get("overall")
+        if isinstance(overall, (int, float)) and not isinstance(overall, bool):
+            return True
+    return False
+
+
 def _validate_corpus_diffs(cases: list[dict]) -> list[dict]:
     """--no-llm mode: chạy diff qua parser thật (unidiff + filter_ignored)."""
     try:
@@ -895,6 +918,11 @@ def run_all(
             r["prior_verdict"] = change["prior"]
             flaky_cases.append(r["case_id"])
 
+    # Run sem nenhum score de judge (pipeline/judge todos falharam — ex.: LLM
+    # indisponível) é falha de infra: viola thresholds mas não é regressão de
+    # qualidade, então não deve abrir/comentar issue de alerta.
+    infra_failure = bool(violations) and not _has_judge_signal(results)
+
     summary = {
         "run_at": run_at,
         "timestamp": run_at,
@@ -909,6 +937,7 @@ def run_all(
         "false_positives": fp_rate,
         "average_judge_score": round(avg_score, 4),
         "violations": violations,
+        "infra_failure": infra_failure,
         "flaky_cases": flaky_cases,
         "flaky_count": len(flaky_cases),
         "tier_stats": _tier_stats(results),
@@ -925,16 +954,23 @@ def run_all(
         json.dump(summary, fh, ensure_ascii=False, indent=2)
 
     if violations and not dry_run:
-        title = f"[AI-Review Eval] Chất lượng review vi phạm ngưỡng ({', '.join(violations)})"
-        body = (
-            f"Kết quả eval lúc {summary['run_at']} UTC:\n\n"
-            f"- Recall P1: {recall_rate:.0%} ({caught_p1}/{total_p1})\n"
-            f"- False positives: {fp_rate}\n"
-            f"Điểm trung bình: {avg_score:.2f}\n"
-            f"- Tổng thời gian: {total_duration}s\n\n"
-            f"Chi tiết: {out_path}\n"
-        )
-        create_github_issue(title, body, dry_run=False)
+        if infra_failure:
+            print(
+                "[eval-alert] infra failure: no judge scores produced — "
+                "skipping quality alert",
+                file=sys.stderr,
+            )
+        else:
+            title = f"[AI-Review Eval] Chất lượng review vi phạm ngưỡng ({', '.join(violations)})"
+            body = (
+                f"Kết quả eval lúc {summary['run_at']} UTC:\n\n"
+                f"- Recall P1: {recall_rate:.0%} ({caught_p1}/{total_p1})\n"
+                f"- False positives: {fp_rate}\n"
+                f"Điểm trung bình: {avg_score:.2f}\n"
+                f"- Tổng thời gian: {total_duration}s\n\n"
+                f"Chi tiết: {out_path}\n"
+            )
+            comment_or_create_issue(title, body, dry_run=False)
 
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     return summary
