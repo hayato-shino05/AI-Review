@@ -264,5 +264,5 @@ Branch: `feat/token-perf-opt` — multi-agent program (6 research + 6 implementa
 ### Trạng thái
 
 - Local: **1052 tests passed** (+80 so với 972 baseline).
-- Eval smoke `--tier smoke` trên VPS worktree: ĐANG CHẠY (local eval không chạy được — 9Router 401, vấn đề env không liên quan changes).
+- Eval smoke `--tier smoke` trên VPS worktree (settings_prod/cliproxy:8317): **4/4 PASS — recall 1.0, FP=0, judge avg 5.0, ~45k tokens** [measured eval-20261209-113847]. CLEAN-CODE-01 dùng `skipped_clean` bypass (judge tiết kiệm 1 call). Lưu ý infra: judge chỉ đọc root `.secrets.toml` `[openai]` — trên VPS phải trỏ 8317 thay vì 20128 (pre-existing gap, không liên quan changes).
 - Design audit: fonts/side-tab/undersized-text findings đã fix; còn ~90 chỗ microtext 9.5–11.9px trong console là dense ops aesthetic cố ý — chưa đụng tới.

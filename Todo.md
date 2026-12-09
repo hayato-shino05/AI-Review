@@ -149,8 +149,8 @@ Evidence: Cubic tìm 4 repo-context P0/P1 mà reviewer miss (missing `Reservatio
 
 ## Token-perf branch (feat/token-perf-opt) — verification backlog
 
-- [ ] **Eval smoke trên VPS** (`/tmp/airev-eval` worktree, `--tier smoke`) — đang chạy; local eval fail do 9Router 401 (env issue, không liên quan changes). Cần so verdicts vs baseline trước khi merge.
+- [x] **Eval smoke trên VPS** — 4/4 PASS, recall 1.0, FP=0, judge 5.0 [measured]. Worktree `/tmp/airev-eval` đã dọn (kèm secrets copy).
 - [ ] **Console-wide sub-12px text sweep** — ~90 chỗ font 9.5–11.9px (stats.js inline styles, reviews.css, app.css `.bar-x` 9.5px, settings.css 9px...). Audit chỉ flag login.html; phần còn lại là dense ops aesthetic — quyết định design-system, cân nhắc floor 11px cho functional labels.
 - [ ] **`?patches=summary` frontend wiring** — param đã có, chưa có caller (detail view cần patch text).
-- [ ] **`evals/.judge_cache.json` gitignore** — runtime artifact mới, cần thêm vào .gitignore.
+- [x] **`evals/.judge_cache.json` gitignore** — đã thêm.
 - [ ] **Merge/deploy decision** — sau eval smoke pass.
