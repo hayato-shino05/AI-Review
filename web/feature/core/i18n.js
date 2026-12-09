@@ -39,7 +39,7 @@ const I18N = {
     "empty.chain": "Model chain unavailable.",
     "th.when": "When", "th.level": "Level", "th.event": "Event",
     "empty.events": "Quiet — no events in the log tail.",
-    "err.api": "Dashboard API unreachable", "err.retry": "— retrying on next poll",
+    "err.api": "Dashboard API unreachable", "err.retry": "Retry",
 
     "rv.filter_ph": "Filter — repo:, pr:, level: or text…",
     "btn.reload": "Reload",
@@ -217,8 +217,8 @@ const I18N = {
     "kbd.title": "Keyboard shortcuts", "kbd.help": "Keyboard shortcuts",
     "kbd.help_toggle": "Show / hide this help",
     "kbd.filter_focus": "Focus the filter box on this page",
-    "kbd.tabs": "Jump to a section (1–7)",
-    "kbd.go": "Go to a section — press G then the letter (o r s e b l t)",
+    "kbd.tabs": "Jump to a section (1–9)",
+    "kbd.go": "Go to a section — press G then the letter (o r s e b w c l t)",
     "kbd.inbox_nav": "Reviews inbox — j/k move, Enter opens the PR",
     "kbd.close": "Close the topmost overlay",
 
@@ -400,7 +400,7 @@ const I18N = {
     "empty.chain": "Không có chuỗi model.",
     "th.when": "Thời điểm", "th.level": "Mức", "th.event": "Sự kiện",
     "empty.events": "Yên tĩnh — không có sự kiện trong log.",
-    "err.api": "Không kết nối được Dashboard API", "err.retry": "— sẽ thử lại ở lần poll sau",
+    "err.api": "Không kết nối được Dashboard API", "err.retry": "Thử lại",
 
     "rv.filter_ph": "Lọc — repo:, pr:, level: hoặc văn bản…",
     "btn.reload": "Tải lại",
@@ -578,8 +578,8 @@ const I18N = {
     "kbd.title": "Phím tắt", "kbd.help": "Phím tắt",
     "kbd.help_toggle": "Hiện / ẩn trợ giúp này",
     "kbd.filter_focus": "Đưa con trỏ vào ô lọc của trang này",
-    "kbd.tabs": "Nhảy tới một mục (1–7)",
-    "kbd.go": "Đi tới mục — nhấn G rồi phím chữ (o r s e b l t)",
+    "kbd.tabs": "Nhảy tới một mục (1–9)",
+    "kbd.go": "Đi tới mục — nhấn G rồi phím chữ (o r s e b w c l t)",
     "kbd.inbox_nav": "Hộp thư review — j/k di chuyển, Enter mở PR",
     "kbd.close": "Đóng lớp phủ trên cùng",
 

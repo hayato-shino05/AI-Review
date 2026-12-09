@@ -124,6 +124,7 @@ function renderRunRow(r) {
 
 async function renderReviewDetail(repo, pr) {
   view.innerHTML = head(`${esc(repo)} <span class="faint mono">#${esc(pr)}</span>`, t("rv.detail.note")) +
+    crumbs([[t("page.reviews"), "#/reviews"]], `${repo} #${pr}`) +
     `<div class="toolbar">
       <a class="btn btn-ghost btn-sm" href="#/reviews">← ${t("rv.back")}</a>
       <button class="btn btn-ghost btn-sm" id="rvd-refresh">${t("btn.reload")}</button>

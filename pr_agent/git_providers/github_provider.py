@@ -2952,3 +2952,65 @@ class GithubProvider(GitProvider):
             clone_url += "git:"
         clone_url += f"{github_token}@{github_com}{repo_full_name}"
         return clone_url
+
+    def _list_comment_reactions(self, resource: str) -> list[dict]:
+        """GET the reactions on one comment; returns [] on any failure."""
+        try:
+            _, data = self.pr._requester.requestJsonAndCheck(
+                "GET", f"{self.base_url}/repos/{self.repo}/{resource}/reactions",
+                parameters={"per_page": 100},
+            )
+            if not isinstance(data, list):
+                return []
+            return [item for item in data if isinstance(item, dict)]
+        except (GithubException, RequestException) as e:
+            get_logger().warning(f"Failed to list reactions for {resource}: {e}")
+            return []
+
+    def list_review_comment_reactions(self, comment_id: int) -> list[dict]:
+        """Reactions on a pull-request review (inline) comment."""
+        return self._list_comment_reactions(f"pulls/comments/{comment_id}")
+
+    def list_issue_comment_reactions(self, comment_id: int) -> list[dict]:
+        """Reactions on an issue (top-level PR) comment."""
+        return self._list_comment_reactions(f"issues/comments/{comment_id}")
+
+    def list_agent_review_comments(self, limit: int = 30) -> list[dict]:
+        """Return the bot's most recent inline review comments, newest first.
+
+        Each entry is a plain dict (``id``, ``body``, ``path``, ``html_url``,
+        ``in_reply_to_id``, ``pr_number``) so polling callers never touch
+        PyGithub objects. Returns [] on any failure.
+        """
+        try:
+            pr = getattr(self, "pr", None)
+            if pr is None:
+                return []
+            agent_comments = []
+            for comment in pr.get_comments():
+                comment_id = getattr(comment, "id", None)
+                if not isinstance(comment_id, int):
+                    continue
+                try:
+                    if not self.is_comment_authored_by_pr_agent(comment):
+                        continue
+                except RuntimeError:
+                    continue
+                created = getattr(comment, "created_at", None)
+                try:
+                    created_ts = created.timestamp() if created else 0.0
+                except (AttributeError, TypeError, ValueError):
+                    created_ts = 0.0
+                agent_comments.append((created_ts, {
+                    "id": comment_id,
+                    "body": getattr(comment, "body", "") or "",
+                    "path": getattr(comment, "path", "") or "",
+                    "html_url": getattr(comment, "html_url", "") or "",
+                    "in_reply_to_id": getattr(comment, "in_reply_to_id", None),
+                    "pr_number": getattr(self, "pr_num", None),
+                }))
+            agent_comments.sort(key=lambda item: item[0], reverse=True)
+            return [entry for _, entry in agent_comments[: max(0, int(limit))]]
+        except (GithubException, RequestException, AttributeError, TypeError) as e:
+            get_logger().warning(f"Failed to list agent review comments: {e}")
+            return []

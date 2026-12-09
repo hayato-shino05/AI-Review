@@ -63,7 +63,16 @@ function empty(msg, action = "") {
   return `<div class="empty">${esc(msg)}${action}</div>`;
 }
 function errBox(msg) {
-  return `<div class="err-box">${esc(msg)} <span class="faint">${esc(t("err.retry"))}</span></div>`;
+  return `<div class="err-box">${esc(msg)} <button type="button" class="e-action" data-err-retry>${esc(t("err.retry"))}</button></div>`;
+}
+
+/* breadcrumb trail: crumbs([[label, href], ...], currentLabel) */
+function crumbs(items, current) {
+  const parts = items.map(([label, href]) =>
+    `<a href="${esc(href)}">${esc(label)}</a>`).join(`<span class="sep">/</span>`);
+  return `<nav class="crumbs" aria-label="breadcrumb">${parts}` +
+    (current ? `<span class="sep">/</span><span class="cur">${esc(current)}</span>` : "") +
+    `</nav>`;
 }
 
 /* ---------- charts (hand-rolled SVG, monochrome) ---------- */

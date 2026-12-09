@@ -146,6 +146,8 @@ def set_parser():
 
     - generate_labels
 
+    - tests / test / unittest - Generate focused unit-test suggestions for the PR's changed code.
+
     Configuration:
     To edit any configuration parameter from 'configuration.toml', just add -config_path=<value>.
     For example: 'python cli.py --pr_url=... review --pr_reviewer.extra_instructions="focus on the file: ..."'

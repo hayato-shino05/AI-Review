@@ -276,6 +276,10 @@ def summarize_finding_details(
                 "content": _clip_text(content, MAX_FINDING_CONTENT_CHARS),
                 "reasoning": _clip_text(
                     issue.get("reasoning"), MAX_FINDING_REASONING_CHARS),
+                "reproduction": _clip_text(
+                    issue.get("reproduction"), MAX_FINDING_REASONING_CHARS),
+                "fix_prompt": _clip_text(
+                    issue.get("fix_prompt"), MAX_FINDING_SUGGESTION_CHARS),
                 "confidence": _issue_confidence(issue),
                 "end_line": _issue_end_line(issue),
                 "suggestion": _issue_suggestion(issue),

@@ -25,6 +25,13 @@ class KeyIssuesComponentLink(BaseModel):
     # (the concrete mechanism or trigger). Display-only: it is never part of
     # finding identity, fingerprinting, or state reconciliation.
     reasoning: str | None = None
+    # Optional reproduction steps or the exact input/condition that triggers
+    # the finding. Display-only like `reasoning`: never part of finding
+    # identity, fingerprinting, or state reconciliation.
+    reproduction: str | None = None
+    # Optional copy-ready prompt a developer can paste into a coding agent to
+    # fix this finding. Display-only; absent on older prompts.
+    fix_prompt: str | None = None
     # Optional calibrated confidence (0.0-1.0) the review model assigns to the
     # finding. The finding verifier may overwrite/augment it; absent or
     # unparseable values stay None and never gate the finding out.
@@ -34,9 +41,9 @@ class KeyIssuesComponentLink(BaseModel):
     # degrade to None — origin must never block a review.
     origin: str | None = None
 
-    @field_validator("reasoning", mode="before")
+    @field_validator("reasoning", "reproduction", "fix_prompt", mode="before")
     @classmethod
-    def _coerce_reasoning(cls, value):
+    def _coerce_optional_text(cls, value):
         if value is None or isinstance(value, str):
             return value
         return str(value)

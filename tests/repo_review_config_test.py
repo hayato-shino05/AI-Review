@@ -154,6 +154,55 @@ def test_sanitize_drops_unknown_and_bad_types():
     assert "unknownKey" not in cfg
 
 
+def test_sanitize_custom_rules_and_exclusions():
+    cfg = rrc._sanitize({
+        "customRules": [
+            "Never expose stack traces in API errors",
+            {"name": "db", "rule": "Always use parameterized queries"},
+            {"rule": "  "},
+            {"name": "no-rule-key"},
+            42,
+            "  spaced   rule  ",
+        ],
+        "exclusions": ["Do not comment on missing return in Kotlin single-expression functions",
+                       "", 7],
+    })
+    assert cfg["customRules"] == [
+        "Never expose stack traces in API errors",
+        "db: Always use parameterized queries",
+        "spaced rule",
+    ]
+    assert cfg["exclusions"] == [
+        "Do not comment on missing return in Kotlin single-expression functions"]
+
+
+def test_custom_rules_context_render():
+    assert rrc.custom_rules_context({}) == ""
+    assert rrc.custom_rules_context({"customRules": [], "exclusions": []}) == ""
+    block = rrc.custom_rules_context({
+        "customRules": ["Rule A", {"name": "n", "rule": "Rule B"}],
+        "exclusions": ["Skip X"],
+    })
+    assert "### Custom rules" in block
+    assert "- Rule A" in block
+    assert "- n: Rule B" in block
+    assert "### Review exclusions" in block
+    assert "- Skip X" in block
+
+
+def test_custom_rules_context_bounds():
+    cfg = rrc._sanitize({
+        "customRules": [f"rule-{i} " + "x" * 3000 for i in range(20)],
+        "exclusions": [f"excl-{i} " + "y" * 2000 for i in range(20)],
+    })
+    assert len(cfg["customRules"]) == rrc._CUSTOM_RULES_MAX_ENTRIES
+    assert all(len(r) <= rrc._CUSTOM_RULE_MAX_CHARS for r in cfg["customRules"])
+    assert len(cfg["exclusions"]) == rrc._EXCLUSIONS_MAX_ENTRIES
+    assert all(len(e) <= rrc._EXCLUSIONS_MAX_CHARS for e in cfg["exclusions"])
+    block = rrc.custom_rules_context(cfg)
+    assert len(block) <= rrc._CUSTOM_RULES_CONTEXT_MAX_CHARS + len("\n…(truncated)")
+
+
 def test_local_cache_busted_on_mtime_change(tmp_path):
     root = tmp_path / "repo"
     root.mkdir()
