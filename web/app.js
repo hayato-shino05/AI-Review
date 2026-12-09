@@ -94,6 +94,7 @@ const I18N = {
     "set.rejected": "Rejected: {keys}", "set.overridden": "override",
 
     "rv.inbox": "PR inbox", "rv.inbox.note": "one row per PR — events and run history merged",
+    "rv.paused": "paused", "tip.paused": "Auto-reviews paused by {by} at {when} — /resume re-enables",
     "rv.raw": "Raw event feed", "rv.raw.note": "{n} events",
     "empty.inbox": "No reviews yet — inbox rows appear once the service logs PR activity.",
     "empty.inbox_filter": "No inbox rows match the current filters.",
@@ -369,6 +370,7 @@ const I18N = {
     "set.rejected": "Bị từ chối: {keys}", "set.overridden": "ghi đè",
 
     "rv.inbox": "Hộp thư PR", "rv.inbox.note": "mỗi PR một dòng — gộp sự kiện và lịch sử chạy",
+    "rv.paused": "đã pause", "tip.paused": "Auto-review đang tạm dừng — {by} lúc {when} — /resume để bật lại",
     "rv.raw": "Luồng sự kiện thô", "rv.raw.note": "{n} sự kiện",
     "empty.inbox": "Chưa có review nào — dòng hộp thư xuất hiện khi dịch vụ ghi nhận hoạt động PR.",
     "empty.inbox_filter": "Không có dòng hộp thư nào khớp bộ lọc hiện tại.",
@@ -848,6 +850,7 @@ const rvHref = (repo, pr) => `#/reviews/${encodeURIComponent(repo)}/${encodeURIC
 
 let _rvEvents = [];
 let _rvRuns = null;   // null = /runs endpoint unavailable; [] = loaded, empty
+let _rvPaused = null; // null = /paused not loaded yet; Map "repo#pr" -> {by, at}
 let _rvInbox = [];    // last rendered inbox rows (used by the command palette)
 let _rvFocus = -1;    // j/k row cursor inside the reviews inbox table
 
@@ -875,6 +878,50 @@ function samePr(run, pr) {
 async function fetchRuns(qs) {
   try { return await api("/runs" + (qs || "?limit=200")); }
   catch (e) { return null; }
+}
+
+/* /paused is advisory: a failed fetch keeps the previous map, a successful
+   one replaces it (empty list clears stale badges after /resume). */
+async function fetchPaused() {
+  try { return pausedMap(await api("/paused")); }
+  catch (e) { return null; }
+}
+function pausedMap(d) {
+  const m = new Map();
+  const items = d && Array.isArray(d.items) ? d.items
+    : (Array.isArray(d) ? d : []);
+  for (const it of items) {
+    const repo = String(it && it.repo || "");
+    const pr = prNum(it && it.pr);
+    if (!repo || !pr) continue;
+    m.set(repo.toLowerCase() + "#" + pr, {
+      by: String(it.paused_by || ""),
+      at: it.paused_at || "",
+    });
+  }
+  return m;
+}
+function pausedFor(repo, pr) {
+  if (!_rvPaused) return null;
+  const n = prNum(pr);
+  if (!n) return null;
+  const exact = _rvPaused.get(String(repo || "").toLowerCase() + "#" + n);
+  if (exact) return exact;
+  // Inbox repos may be a bare name while pause keys are owner/repo — fall
+  // back to a repo-tail match (paused lists are small).
+  for (const [k, v] of _rvPaused) {
+    const [kr, kp] = k.split("#");
+    if (kp === n && repo && sameRepo(kr, repo)) return v;
+  }
+  return null;
+}
+function pausedBadge(repo, pr) {
+  const p = pausedFor(repo, pr);
+  if (!p) return "";
+  const ms = p.at ? Date.parse(p.at) : NaN;
+  const when = Number.isFinite(ms) ? fmtClock(ms / 1000) : "";
+  const tip = t("tip.paused", { by: p.by || "—", when: when || "—" });
+  return ` <span class="paused" title="${esc(tip)}">${esc(t("rv.paused"))}</span>`;
 }
 
 /* Events arrive newest-first; the first recognizable marker wins. */
@@ -1028,7 +1075,7 @@ function renderInbox(rows) {
       return `<tr>
         <td class="mono nowrap"><a href="${rvHref(g.repo, g.pr)}" title="${esc(g.repo)}">${esc(g.repo)}</a></td>
         <td class="mono nowrap"><a href="${GH_PR_URL(g.repo, g.pr)}" target="_blank" rel="noopener" title="${esc(t("rv.open_gh"))}">#${esc(g.pr)}</a></td>
-        <td><span class="st ${stClass(st)}">${esc(stLabel(st))}</span>${err ? ` <span class="faint" title="${esc(err)}">⚠</span>` : ""}</td>
+        <td><span class="st ${stClass(st)}">${esc(stLabel(st))}</span>${err ? ` <span class="faint" title="${esc(err)}">⚠</span>` : ""}${pausedBadge(g.repo, g.pr)}</td>
         <td>${findingsCell(f, evCount)}</td>
         <td class="nowrap faint mono" style="font-size:11px">${lastTs ? esc(fmtClock(lastTs)) : "—"}</td>
         <td class="nowrap"><button class="btn btn-ghost btn-sm" title="${esc(t("tip.retrigger"))}" data-repo="${esc(g.repo)}" data-pr="${esc(g.pr)}">${t("btn.retrigger")}</button></td>
@@ -1114,10 +1161,13 @@ async function renderReviews(params) {
 }
 
 async function loadReviews() {
+  const pausedP = fetchPaused();
   let a = null;
   try { a = await api("/activity"); }
   catch (e) { a = null; }
   const runs = await fetchRuns("?limit=200");
+  const paused = await pausedP;
+  if (paused !== null) _rvPaused = paused;
   if (a === null) {
     setConn("err");
     _rvRuns = runs;
@@ -1342,7 +1392,7 @@ function renderPrHead(prd, repo, pr, score, authorFb) {
     if (authorFb)
       segs.push(`<span title="${esc(t("rv.pr.author"))}">${esc(t("rv.pr.author"))}: <b>${esc(authorFb)}</b></span>`);
     el.innerHTML = `<div class="panel"><div class="pr-head">
-      <div class="pr-title mono">${esc(repo)} <span class="faint">#${esc(pr)}</span>${scoreChip}</div>
+      <div class="pr-title mono">${esc(repo)} <span class="faint">#${esc(pr)}</span>${scoreChip}${pausedBadge(repo, pr)}</div>
       <div class="pr-meta">${segs.join("")}</div>
       <div style="margin-top:10px">${ghBtn}</div>
     </div></div>`;
@@ -1367,7 +1417,7 @@ function renderPrHead(prd, repo, pr, score, authorFb) {
   el.innerHTML = `<div class="panel"><div class="pr-head">
     <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
       <span class="pr-title">${esc(meta.title || `${repo} #${pr}`)}</span>
-      <span class="st ${stCls} pr-st">${esc(t(stKey))}</span>${scoreChip}
+      <span class="st ${stCls} pr-st">${esc(t(stKey))}</span>${scoreChip}${pausedBadge(repo, pr)}
     </div>
     ${seg.length ? `<div class="pr-meta">${seg.join("")}</div>` : ""}
     <div style="margin-top:10px">${ghBtn}</div>
@@ -1616,11 +1666,13 @@ function renderPrFiles(prd, repo, pr) {
 }
 
 async function loadReviewDetail(repo, pr) {
-  const [a, runs, prd] = await Promise.all([
+  const [a, runs, prd, paused] = await Promise.all([
     api("/activity").catch(() => null),
     fetchRuns(`?repo=${encodeURIComponent(repo)}&pr=${encodeURIComponent(pr)}&limit=100`),
     api(`/pr?repo=${encodeURIComponent(repo)}&pr=${encodeURIComponent(pr)}`).catch(() => null),
+    fetchPaused(),
   ]);
+  if (paused !== null) _rvPaused = paused;
   const evEl = $("#rvd-events"), runEl = $("#rvd-runs");
   if (!evEl || !runEl) return;
   if (a === null && runs === null) setConn("err"); else setConn("ok");

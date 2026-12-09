@@ -16,13 +16,13 @@ import sys
 import time
 import uuid
 from collections import Counter
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response
 
-from pr_agent.algo import review_run_store
+from pr_agent.algo import pr_pause_state, review_run_store
 
 router = APIRouter()
 
@@ -180,6 +180,50 @@ async def circuits():
         })
     models.sort(key=lambda m: (not m["open"], m["model"]))
     return JSONResponse({"models": models, "time": now})
+
+
+def _iso_ts(v):
+    """Epoch seconds -> ISO-8601 UTC string; None when unparseable."""
+    try:
+        return datetime.fromtimestamp(float(v), tz=UTC).isoformat()
+    except (TypeError, ValueError, OSError, OverflowError):
+        return None
+
+
+def _paused_items() -> list[dict]:
+    """Normalized paused-PR entries for ``repo_memory/paused_prs.json``.
+
+    The file is ``{"owner/repo#N": {"paused_at": epoch, "paused_by": login}}``.
+    Missing/corrupt state yields ``[]`` — paused is advisory, never fatal.
+    """
+    try:
+        path = pr_pause_state.paused_prs_path()
+    except (OSError, ValueError):
+        return []
+    raw = _read_json(path)
+    if not isinstance(raw, dict):
+        return []
+    items = []
+    for key, val in raw.items():
+        if not isinstance(val, dict):
+            continue
+        repo, sep, num = str(key).rpartition("#")
+        if not sep or "/" not in repo or not num.isdigit():
+            continue
+        items.append({
+            "repo": repo,
+            "pr": num,
+            "paused_at": _iso_ts(val.get("paused_at")),
+            "paused_by": str(val.get("paused_by") or ""),
+        })
+    items.sort(key=lambda i: (i["repo"].lower(), int(i["pr"])))
+    return items
+
+
+@router.get("/api/dashboard/paused")
+async def paused_prs():
+    """Auto-review pause state (``/pause`` command) for inbox badges."""
+    return JSONResponse({"items": _paused_items(), "time": time.time()})
 
 
 @router.get("/api/dashboard/models")

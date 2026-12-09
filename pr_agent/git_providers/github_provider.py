@@ -1474,6 +1474,47 @@ class GithubProvider(GitProvider):
             get_logger().warning(f"Could not list review threads for resolution: {e}")
             return
 
+    def agent_review_thread_ids(self, max_threads: int = 50) -> list[str]:
+        """IDs of unresolved review threads rooted at a comment this app authored.
+
+        Unlike :meth:`iter_agent_review_thread_roots` there is no body-marker
+        filter — ``/resolve`` must cover every open thread the app started, not
+        only key-issue findings. Same identity rule: the root comment's author
+        must match the deployment's agent login, and an unverifiable identity
+        yields an empty list rather than risking someone else's threads. Any
+        listing failure logs a warning and returns what was collected; it never
+        raises.
+        """
+        try:
+            cap = max(0, int(max_threads or 0))
+        except (TypeError, ValueError):
+            cap = 0
+        if cap <= 0:
+            return []
+        ids: list[str] = []
+        try:
+            agent_login = self._agent_login()
+            if not agent_login or self._deployment_type() not in {"user", "app"}:
+                return []
+            for thread in self._review_thread_nodes(root_only=True, root_details=True):
+                if thread.get("isResolved") is True:
+                    continue
+                nodes = (thread.get("comments") or {}).get("nodes") or []
+                if not nodes:
+                    continue
+                author = (nodes[0].get("author") or {}).get("login")
+                if not isinstance(author, str) or author.casefold() != agent_login.casefold():
+                    continue
+                thread_id = thread.get("id")
+                if isinstance(thread_id, str) and thread_id:
+                    ids.append(thread_id)
+                    if len(ids) >= cap:
+                        break
+        except (GithubException, RequestException, RuntimeError, ValueError, KeyError,
+                TypeError, AttributeError) as e:
+            get_logger().warning(f"Could not list agent review threads: {e}")
+        return ids
+
     def resolve_review_threads(self, thread_ids, max_threads: int = 20) -> int:
         """Resolve up to ``max_threads`` review threads via batched GraphQL mutations.
 
