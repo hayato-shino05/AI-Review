@@ -704,7 +704,7 @@ _RUNS_TAIL_LINES = 500
 _RUNS_TAIL_BYTES = 512 * 1024
 _RUN_TEXT_FIELDS = ("ts", "repo", "pr", "level", "trigger", "command",
                     "outcome", "model", "error", "head_sha", "author",
-                    "verdict")
+                    "verdict", "gate_status")
 _RUN_COUNT_FIELDS = ("findings_count", "p0_count", "p1_count", "p2_count",
                      "p3_count")
 _RUN_TOKEN_FIELDS = ("prompt_tokens", "completion_tokens",
@@ -858,6 +858,8 @@ def _normalize_run(d: dict) -> dict:
     rec["triage"] = _sanitize_triage(d.get("triage"))
     rec["outdated"] = _sanitize_outdated(d.get("outdated"))
     rec["stage_tokens"] = _sanitize_stage_tokens(d.get("stage_tokens"))
+    rec["gate_failed_count"] = _coerce_int(d.get("gate_failed_count"))
+    rec["ratings"] = _sanitize_ratings(d.get("ratings"))
     # Keep the documented field order stable for consumers.
     return {
         "ts": rec["ts"], "repo": rec["repo"], "pr": rec["pr"],
@@ -879,6 +881,9 @@ def _normalize_run(d: dict) -> dict:
         "total_tokens": rec["total_tokens"],
         "cost_usd": rec["cost_usd"],
         "stage_tokens": rec["stage_tokens"],
+        "gate_status": rec["gate_status"],
+        "gate_failed_count": rec["gate_failed_count"],
+        "ratings": rec["ratings"],
     }
 
 
@@ -886,6 +891,21 @@ _STAGE_TOKEN_VALUE_KEYS = ("calls", "prompt_tokens", "completion_tokens",
                            "total_tokens", "cache_read_tokens",
                            "cache_creation_tokens")
 _MAX_STAGE_TOKEN_STAGES = 32
+
+
+_RATING_KEYS = ("security", "reliability", "maintainability")
+
+
+def _sanitize_ratings(v) -> dict | None:
+    """Whitelist the A-E quality ratings stored on run records."""
+    if not isinstance(v, dict):
+        return None
+    out = {}
+    for k in _RATING_KEYS:
+        r = str(v.get(k) or "")[:1].upper()
+        if r in {"A", "B", "C", "D", "E"}:
+            out[k] = r
+    return out or None
 
 
 def _sanitize_stage_tokens(v) -> dict | None:
@@ -1455,6 +1475,44 @@ async def analytics(compact: bool = False):
         for c, n in sorted(category_counts.items(),
                            key=lambda kv: (-kv[1], kv[0]))[:12]]
 
+    # Quality gate + ratings analytics (SonarQube parity): pass/fail/skip
+    # counts over evaluated runs, a per-day gate trend, and the A-E rating
+    # distribution per software quality. Absent fields -> quality=None.
+    gate_counts: Counter = Counter()
+    rating_counts = {q: Counter() for q in
+                     ("security", "reliability", "maintainability")}
+    gate_by_day: dict[str, dict] = {}
+    for r in runs:
+        gs = str(r.get("gate_status") or "").strip().lower()
+        if gs in ("passed", "failed", "skipped"):
+            gate_counts[gs] += 1
+            d = _run_date(r.get("ts"))
+            if d:
+                slot = gate_by_day.setdefault(
+                    d, {"passed": 0, "failed": 0, "skipped": 0})
+                slot[gs] += 1
+        ratings = r.get("ratings")
+        if isinstance(ratings, dict):
+            for q, counter in rating_counts.items():
+                letter = str(ratings.get(q) or "").strip().upper()[:1]
+                if letter in {"A", "B", "C", "D", "E"}:
+                    counter[letter] += 1
+    gate_evaluated = gate_counts["passed"] + gate_counts["failed"]
+    quality = None
+    if gate_counts or any(rating_counts[q] for q in rating_counts):
+        quality = {
+            "evaluated": gate_evaluated,
+            "passed": gate_counts["passed"],
+            "failed": gate_counts["failed"],
+            "skipped": gate_counts["skipped"],
+            "pass_rate": (round(gate_counts["passed"] / gate_evaluated, 4)
+                          if gate_evaluated else None),
+            "per_day": [{"date": d, **gate_by_day[d]}
+                        for d in sorted(gate_by_day)],
+            "ratings": {q: dict(sorted(rating_counts[q].items()))
+                        for q in rating_counts if rating_counts[q]},
+        }
+
     # Reaction learnings (R1.5): 👍/👎 signals captured from bot review
     # comments, counted per repo. kind="reaction" records only; other
     # learning kinds are feedback text, not votes.
@@ -1754,6 +1812,7 @@ async def analytics(compact: bool = False):
         },
         "acceptance_trend": acceptance_trend,
         "findings_by_category": findings_by_category,
+        "quality": quality,
         "reactions": reactions,
         "time": time.time(),
     }

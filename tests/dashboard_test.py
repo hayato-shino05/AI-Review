@@ -1643,3 +1643,39 @@ def test_analytics_tokens_per_stage_absent_for_old_records(client):
                                  completion_tokens=5, total_tokens=15)])
     body = client.get("/api/dashboard/analytics").json()
     assert "per_stage" not in body["tokens"]
+
+
+def test_analytics_quality_gate_and_ratings(client):
+    repo = dashboard._REPO_ROOT
+    _write_runs(repo, [
+        _run_line(pr="1", gate_status="passed",
+                  ratings={"security": "A", "reliability": "B",
+                           "maintainability": "C"}),
+        _run_line(pr="2", gate_status="failed", gate_failed_count=2,
+                  ratings={"security": "D", "reliability": "C"}),
+        _run_line(pr="3", gate_status="skipped"),
+        _run_line(pr="4"),  # no gate fields -> ignored
+        _run_line(pr="5", gate_status="bogus",
+                  ratings={"security": "Z", "reliability": "a"}),
+        _run_line(pr="6", gate_status="passed",
+                  ratings={"security": "A"}),
+    ])
+    body = client.get("/api/dashboard/analytics").json()
+    q = body["quality"]
+    assert q["evaluated"] == 3
+    assert q["passed"] == 2
+    assert q["failed"] == 1
+    assert q["skipped"] == 1
+    assert q["pass_rate"] == round(2 / 3, 4)
+    assert q["ratings"]["security"] == {"A": 2, "D": 1}
+    # "a" coerces to "A"; "Z" is dropped by the ratings sanitizer.
+    assert q["ratings"]["reliability"] == {"A": 1, "B": 1, "C": 1}
+    assert q["ratings"]["maintainability"] == {"C": 1}
+    assert q["per_day"] and q["per_day"][0]["date"]
+
+
+def test_analytics_quality_absent_without_gate_data(client):
+    repo = dashboard._REPO_ROOT
+    _write_runs(repo, [_run_line(pr="1")])
+    body = client.get("/api/dashboard/analytics").json()
+    assert body["quality"] is None

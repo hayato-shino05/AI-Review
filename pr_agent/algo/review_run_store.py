@@ -702,6 +702,8 @@ def _build_run_record(
     triage: dict | None = None,
     outdated: dict | None = None,
     token_usage: dict | None = None,
+    gate: dict | None = None,
+    ratings: dict | None = None,
 ) -> dict:
     """Build the run-record dict shared by the sync and async entry points.
 
@@ -772,6 +774,17 @@ def _build_run_record(
                     coerced[str(stage)[:_MAX_TEXT_FIELD_CHARS] or "unknown"] = clean
             if coerced:
                 record["stage_tokens"] = coerced
+    if isinstance(gate, dict) and gate.get("status"):
+        record["gate_status"] = str(gate["status"])[:16]
+        failed = gate.get("failed")
+        if isinstance(failed, list) and failed:
+            record["gate_failed_count"] = min(len(failed), 999)
+    if isinstance(ratings, dict) and ratings:
+        clean = {q: str(ratings[q])[:1].upper()
+                 for q in ("security", "reliability", "maintainability")
+                 if str(ratings.get(q) or "")[:1].upper() in {"A", "B", "C", "D", "E"}}
+        if clean:
+            record["ratings"] = clean
     _bound_record_size(record)
     return record
 
@@ -817,6 +830,8 @@ def record_review_run(
     triage: dict | None = None,
     outdated: dict | None = None,
     token_usage: dict | None = None,
+    gate: dict | None = None,
+    ratings: dict | None = None,
     path: Path | None = None,
 ) -> dict | None:
     """Append one run record and update the failure streak; never raises.
@@ -848,7 +863,7 @@ def record_review_run(
             finding_details=finding_details, duration_s=duration_s,
             model=model, error=error, head_sha=head_sha, score=score,
             author=author, triage=triage, outdated=outdated,
-            token_usage=token_usage)
+            token_usage=token_usage, gate=gate, ratings=ratings)
         _persist_run_record(path or runs_path(), record, repo, pr)
         return record
     except Exception as e:
@@ -877,6 +892,8 @@ async def record_review_run_async(
     triage: dict | None = None,
     outdated: dict | None = None,
     token_usage: dict | None = None,
+    gate: dict | None = None,
+    ratings: dict | None = None,
     path: Path | None = None,
 ) -> dict | None:
     """Async twin of :func:`record_review_run` for callers on the event loop.
@@ -893,7 +910,7 @@ async def record_review_run_async(
             finding_details=finding_details, duration_s=duration_s,
             model=model, error=error, head_sha=head_sha, score=score,
             author=author, triage=triage, outdated=outdated,
-            token_usage=token_usage)
+            token_usage=token_usage, gate=gate, ratings=ratings)
         await asyncio.to_thread(
             _persist_run_record, path or runs_path(), record, repo, pr)
         return record

@@ -74,6 +74,11 @@ from pr_agent.algo.review_finding_state import (
 )
 from pr_agent.algo.review_json_output import review_json_output_path, write_review_json_output
 from pr_agent.algo.review_merge import all_key_issues, chunk_hit_findings_limit, merge_review_chunks
+from pr_agent.algo.quality_gate import (compute_ratings, describe_failure,
+                                        evaluate_gate, finding_metrics,
+                                        gate_enabled, hotspot_findings,
+                                        is_security_hotspot,
+                                        resolve_conditions, should_skip_small)
 from pr_agent.algo.review_run_store import compute_review_score, score_verdict
 from pr_agent.algo.run_details import get_run_details, init_run_details, record_command_failure, record_model_used, stage_scope
 from pr_agent.algo.severity import classify_issue_severity
@@ -1511,8 +1516,15 @@ class PRReviewer:
             else:
                 total, blocking = _review_status_findings_summary(
                     getattr(self, "_review_status_findings", None))
-                state = "success"
-                description = _review_status_description(total, blocking)
+                gate = getattr(self, "_quality_gate", None)
+                if isinstance(gate, dict) and gate.get("status") == "failed":
+                    # Sonar semantics: a failed quality gate fails the check.
+                    state = "failure"
+                    description = ("Quality gate failed: "
+                                   + describe_failure(gate))[:130]
+                else:
+                    state = "success"
+                    description = _review_status_description(total, blocking)
             if publisher(state=state, context=_REVIEW_STATUS_CONTEXT, description=description) is not True:
                 get_logger().warning(
                     f"Commit status '{_REVIEW_STATUS_CONTEXT}' was not accepted "
@@ -1630,6 +1642,9 @@ class PRReviewer:
         findings_block = self._auto_approve_findings_block(max_rank=max_rank)
         if findings_block is not None:
             return findings_block
+        gate = getattr(self, "_quality_gate", None)
+        if isinstance(gate, dict) and gate.get("status") == "failed":
+            return "quality gate failed"
         now = datetime.datetime.now(datetime.timezone.utc)
         if _auto_approve_rate_limited(_read_auto_approve_state(), repo, now):
             return f"rate limit: repo {repo} approved within the last hour"
@@ -3240,6 +3255,26 @@ class PRReviewer:
         except Exception:
             return 0
 
+    def _evaluate_quality_gate(self, issues) -> dict | None:
+        """SonarQube-style deterministic gate over the verified findings.
+
+        Returns None when the gate is disabled (global
+        ``pr_reviewer.quality_gate_enabled`` or repo ``qualityGate.enabled``
+        override); otherwise the evaluate_gate result dict, including a
+        ``"skipped"`` status for tiny diffs under ignoreSmallPrs.
+        """
+        repo_cfg = self._repo_review_config()
+        section = get_settings().pr_reviewer
+        if not gate_enabled(repo_cfg, section):
+            return None
+        num_hunks = self._pr_size_hunks()
+        if should_skip_small(repo_cfg, section, num_hunks):
+            return {"status": "skipped", "reason": "small_pr",
+                    "failed": [], "metrics": {}}
+        conditions = resolve_conditions(repo_cfg.get("qualityGate"))
+        return evaluate_gate(issues, score=self._merge_readiness_score,
+                             conditions=conditions)
+
     def _verification_skipped_for_tiny_pr(self) -> bool:
         """``pr_reviewer.tiny_pr_hunks_threshold`` > 0 skips the verifier LLM pass
         on diffs smaller than the threshold (default 0 = disabled).
@@ -3899,6 +3934,15 @@ class PRReviewer:
             "files_not_reviewed": list(self.remaining_files_list or []),
             "files_partially_reviewed": list(self.partial_files_list or []),
         }
+        gate = getattr(self, "_quality_gate", None)
+        if gate:
+            structured_data["quality_gate"] = gate
+        ratings = getattr(self, "_quality_ratings", None)
+        if ratings:
+            structured_data["quality_ratings"] = ratings
+        hotspots = int(getattr(self, "_hotspot_count", 0) or 0)
+        if hotspots:
+            structured_data["security_hotspots"] = hotspots
         return structured_data
 
     def _prepare_pr_review(self) -> str:
@@ -3951,6 +3995,26 @@ class PRReviewer:
         except Exception:
             self._merge_readiness_score = None
             self._merge_readiness_factors = []
+
+        # Quality gate (SonarQube-inspired): deterministic pass/fail over the
+        # same verified finding list, plus A-E quality ratings. Best-effort;
+        # a gate failure annotates the review but never blocks it here —
+        # enforcement is opt-in via commit status / auto-approve gates.
+        gate_issues = (data.get("review") or {}).get("key_issues_to_review")
+        try:
+            self._quality_gate = self._evaluate_quality_gate(gate_issues)
+            self._quality_ratings = compute_ratings(gate_issues)
+            self._finding_metrics = \
+                finding_metrics(gate_issues)["metrics"]
+            self._hotspot_count = int(
+                self._finding_metrics.get("hotspot_count") or 0)
+            self._hotspot_findings = hotspot_findings(gate_issues)
+        except Exception:
+            self._quality_gate = None
+            self._quality_ratings = None
+            self._finding_metrics = {}
+            self._hotspot_count = 0
+            self._hotspot_findings = []
 
         structured_publisher = getattr(self.git_provider, "publish_structured_review", None)
         if callable(structured_publisher) or review_json_output_path.get():
@@ -4107,6 +4171,62 @@ class PRReviewer:
             markdown_text = (markdown_text or "") + (
                 f"\n\n<sub>Merge readiness score: "
                 f"{self._merge_readiness_score:.1f}/5{verdict_text}{factor_hint}</sub>")
+
+        # Security Hotspots section (Sonar parity): security findings the
+        # verifier could not confirm, listed for human review. Collapsed by
+        # default; the footer count still reports the true total.
+        hotspot_count = int(getattr(self, "_hotspot_count", 0) or 0)
+        hotspot_rows = getattr(self, "_hotspot_findings", None) or []
+        if hotspot_rows:
+            hotspot_lines = "\n".join(
+                f"- `{h.get('file') or '?'}`"
+                + (f":{h['line']}" if h.get("line") else "")
+                + (f" — {h['header']}" if h.get("header") else "")
+                for h in hotspot_rows)
+            markdown_text = (markdown_text or "") + (
+                f"\n\n<details><summary>⚠️ Security hotspots "
+                f"({hotspot_count}) — need human review</summary>\n\n"
+                f"{hotspot_lines}\n</details>")
+
+        # Quality gate + ratings footer (SonarQube-inspired): rendered whenever
+        # a gate result or ratings exist — gate is opt-in, ratings are free.
+        gate = getattr(self, "_quality_gate", None)
+        ratings = getattr(self, "_quality_ratings", None)
+        rating_text = ""
+        if isinstance(ratings, dict) and ratings:
+            rating_text = (" · Quality: " + " / ".join(
+                f"{q[:3].capitalize()} {ratings[q]}"
+                for q in ("security", "reliability", "maintainability")
+                if ratings.get(q)))
+        # Sonar issue-type mix: bug / vulnerability / code smell counts.
+        # Hotspots are counted inside vulnerability_count upstream, so they
+        # are subtracted here to keep the two numbers disjoint.
+        metrics = getattr(self, "_finding_metrics", None) or {}
+        vuln_n = int(metrics.get("vulnerability_count") or 0) - hotspot_count
+        issue_parts = []
+        n = int(metrics.get("bug_count") or 0)
+        if n:
+            issue_parts.append(f"{n} bug")
+        if vuln_n > 0:
+            issue_parts.append(f"{vuln_n} vuln")
+        n = int(metrics.get("code_smell_count") or 0)
+        if n:
+            issue_parts.append(f"{n} smell")
+        if issue_parts:
+            rating_text += " · Issues: " + "/".join(issue_parts)
+        if hotspot_count:
+            rating_text += f" · {hotspot_count} security hotspot{'s' if hotspot_count != 1 else ''} need review"
+        if isinstance(gate, dict) and gate.get("status") in ("passed", "failed"):
+            if gate["status"] == "passed":
+                gate_text = "Quality gate: PASSED"
+            else:
+                gate_text = ("Quality gate: FAILED — "
+                             + describe_failure(gate))
+            markdown_text = (markdown_text or "") + (
+                f"\n\n<sub>{gate_text}{rating_text}</sub>")
+        elif rating_text:
+            markdown_text = (markdown_text or "") + (
+                f"\n\n<sub>{rating_text.strip(' ·')}</sub>")
 
         # Context-sources footer (showContextSources, default on): lists the
         # non-diff feeds that actually contributed to this run's prompt; ""
@@ -4300,6 +4420,10 @@ class PRReviewer:
         # header so reviewers can scan/filter by kind at a glance.
         category = re.sub(r"\s+", " ", str(issue.get("category") or "").strip().lower())[:24]
         category_tag = f" <sub>· {category}</sub>" if category else ""
+        # Security hotspot (Sonar parity): security finding the verifier could
+        # not confirm — flagged for human review, not counted as a bug.
+        hotspot_tag = " <sub>· security hotspot</sub>" \
+            if is_security_hotspot(issue) else ""
         # recommendation:false drops the "Prompt To Fix With AI" details block.
         recommendation_html = ""
         if show_recommendation:
@@ -4310,7 +4434,7 @@ class PRReviewer:
                 f"**{issue_header}**\n\n{content_formatted}{reasoning_html}{reproduction_html}\n\n---\n\n"
                 "For each issue above, determine whether it is valid and should be "
                 "fixed. If so, fix it directly.\n`````\n</details>")
-        body = (f"{badge_html}{sec_html} **{issue_header}**{category_tag}\n\n"
+        body = (f"{badge_html}{sec_html} **{issue_header}**{category_tag}{hotspot_tag}\n\n"
                 f"{content_formatted}{reasoning_html}{reproduction_html}{recommendation_html}{fix_prompt_html}")
         return {"body": body,
                 "relevant_file": relevant_file,

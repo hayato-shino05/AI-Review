@@ -163,6 +163,13 @@ function renderPrArtifact(prd, sorted, repo, pr) {
     const d = fmtDur(artifactRun.duration_s); if (d !== "—") metaBits.push(esc(d));
     const ts = runTs(artifactRun); if (ts) metaBits.push(esc(fmtClock(ts)));
     if (artifactRun.head_sha) metaBits.push(`<span class="mono faint" title="head sha">${esc(String(artifactRun.head_sha).slice(0, 7))}</span>`);
+    const ratings = artifactRun.ratings && typeof artifactRun.ratings === "object" ? artifactRun.ratings : null;
+    if (ratings) {
+      const r = q => String(ratings[q] || "").toUpperCase();
+      if (r("security") || r("reliability") || r("maintainability")) {
+        metaBits.push(`<span class="faint" title="${esc(t("art.ratings", { s: r("security") || "—", r: r("reliability") || "—", m: r("maintainability") || "—" }))}">Q ${esc([r("security"), r("reliability"), r("maintainability")].filter(Boolean).join("/"))}</span>`);
+      }
+    }
   }
   const staleInfo = prd.stale && typeof prd.stale === "object" ? prd.stale : null;
   /* File-scoped staleness is only computed for the newest run; an older
@@ -173,6 +180,14 @@ function renderPrArtifact(prd, sorted, repo, pr) {
     ? (staleInfo ? staleInfo.scope !== "none" : !!staleLegacy)
     : !!(artifactRun && meta && meta.head_sha && !artifactShaEq(artifactRun.head_sha, meta.head_sha));
   const movedClean = !!(isLatest && staleInfo && staleInfo.scope === "none");
+  const gateStatus = artifactRun ? String(artifactRun.gate_status || "") : "";
+  const gateBadge = gateStatus === "passed"
+    ? `<span class="art-badge art-gate-pass">${esc(t("art.gate.passed"))}</span>`
+    : gateStatus === "failed"
+      ? `<span class="art-badge art-gate-fail" title="${esc(String(artifactRun.gate_failed_count || 0))}">${esc(t("art.gate.failed"))}</span>`
+      : gateStatus === "skipped"
+        ? `<span class="art-badge">${esc(t("art.gate.skipped"))}</span>`
+        : "";
 
   /* ---- run selector + JSON export (panel head) ---- */
   let headExtra = "";
@@ -207,6 +222,7 @@ function renderPrArtifact(prd, sorted, repo, pr) {
           ${metaBits.length ? `<div class="art-meta">${metaBits.join('<span class="faint">·</span>')}</div>` : ""}
         </div>
         ${outdated ? `<span class="art-badge">${esc(t("art.outdated"))}</span>` : ""}
+        ${gateBadge}
       </div>
       ${outdated && artifactRun && meta && meta.head_sha ? `<div class="art-outdated-note faint">${esc(t("art.outdated.note", { sha: String(artifactRun.head_sha).slice(0, 7), head: String(meta.head_sha).slice(0, 7) }))}</div>` : ""}
       ${movedClean ? `<div class="art-outdated-note art-moved faint">${esc(t("art.moved"))}</div>` : ""}`;
@@ -260,6 +276,9 @@ function renderPrArtifact(prd, sorted, repo, pr) {
       ts: artifactRun.ts || null, model: artifactRun.model || "",
       head_sha: artifactRun.head_sha || "", score: scoreOk,
       verdict: verdict || null, duration_s: artifactRun.duration_s ?? null,
+      gate_status: artifactRun.gate_status || null,
+      gate_failed_count: artifactRun.gate_failed_count ?? null,
+      ratings: artifactRun.ratings || null,
     },
     stale: staleInfo || (outdated ? { scope: "unknown" } : { scope: "none" }),
     findings: items,

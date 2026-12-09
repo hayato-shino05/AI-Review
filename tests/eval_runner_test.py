@@ -683,3 +683,55 @@ class TestTokenGateMetric:
         assert "avg_tokens_per_case" in runner.GATE_METRICS
         direction, tol = runner.GATE_METRICS["avg_tokens_per_case"]
         assert direction == "max" and tol > 0
+
+
+class TestExtractQuality:
+    def test_full_payload(self):
+        structured = {
+            "quality_gate": {"status": "failed",
+                             "failed": [{"metric": "p0_count"},
+                                        {"metric": "score"}]},
+            "quality_ratings": {"security": "D", "reliability": "B",
+                                "maintainability": "C"},
+            "security_hotspots": 2,
+        }
+        out = runner._extract_quality(structured)
+        assert out["gate_status"] == "failed"
+        assert out["gate_failed"] == 2
+        assert out["ratings"] == {"security": "D", "reliability": "B",
+                                  "maintainability": "C"}
+        assert out["security_hotspots"] == 2
+
+    def test_partial_and_junk_dropped(self):
+        structured = {
+            "quality_gate": {"status": "BOGUS", "failed": "x"},
+            "quality_ratings": {"security": "Z", "reliability": None},
+            "security_hotspots": -1,
+        }
+        assert runner._extract_quality(structured) == {}
+
+    def test_non_dict_and_missing(self):
+        assert runner._extract_quality(None) == {}
+        assert runner._extract_quality("x") == {}
+        assert runner._extract_quality({}) == {}
+        assert runner._extract_quality({"quality_gate": "bad"}) == {}
+
+
+class TestAggregateQuality:
+    def test_rollup(self):
+        results = [
+            {"quality": {"gate_status": "passed", "security_hotspots": 1}},
+            {"quality": {"gate_status": "failed", "gate_failed": 2}},
+            {"quality": {"gate_status": "skipped"}},
+            {"quality": {"ratings": {"security": "A"}}},  # ratings only
+            {"quality": {}},
+            {},
+        ]
+        agg = runner._aggregate_quality(results)
+        assert agg == {"cases": 4, "gate_passed": 1, "gate_failed": 1,
+                       "gate_skipped": 1, "hotspots": 1}
+
+    def test_empty(self):
+        assert runner._aggregate_quality([]) == {
+            "cases": 0, "gate_passed": 0, "gate_failed": 0,
+            "gate_skipped": 0, "hotspots": 0}

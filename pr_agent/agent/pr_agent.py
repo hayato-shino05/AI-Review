@@ -520,6 +520,8 @@ async def _record_review_run(action: str, pr_url: str, tool, outcome: str,
             triage=triage,
             outdated=outdated,
             token_usage=token_usage,
+            gate=getattr(tool, "_quality_gate", None),
+            ratings=getattr(tool, "_quality_ratings", None),
         )
     except Exception as e:
         get_logger().warning(f"Review-run store recording failed: {type(e).__name__}: {e}")
