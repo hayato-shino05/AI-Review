@@ -1,5 +1,5 @@
 """Dashboard cookie-session auth: token sign/verify, login/logout/check
-endpoints, and the path-gating middleware."""
+endpoints, htpasswd verification, and the path-gating middleware."""
 
 import time
 
@@ -9,10 +9,17 @@ from fastapi.testclient import TestClient
 
 from pr_agent.servers import dashboard_auth as da
 
+try:
+    import crypt  # noqa: F401
+    _HAS_CRYPT = True
+except ImportError:
+    _HAS_CRYPT = False
+
 
 @pytest.fixture
 def client(monkeypatch):
     monkeypatch.setenv("AI_REVIEW_DASHBOARD_PASSWORD", "s3cret")
+    monkeypatch.delenv("AI_REVIEW_HTPASSWD", raising=False)
     app = FastAPI()
     app.include_router(da.router)
 
@@ -33,17 +40,16 @@ def client(monkeypatch):
 
 
 def test_token_roundtrip_and_tamper():
-    tok = da._issue_token("pw")
-    assert da._token_valid(tok, "pw")
-    assert not da._token_valid(tok, "other")
-    assert not da._token_valid(tok + "x", "pw")
-    assert not da._token_valid("garbage", "pw")
+    tok = da._issue_token()
+    assert da._token_valid(tok)
+    assert not da._token_valid(tok + "x")
+    assert not da._token_valid("garbage")
 
 
 def test_token_expired():
     exp = int(time.time()) - 10
-    tok = f"{exp}.{da._sign(exp, 'pw')}"
-    assert not da._token_valid(tok, "pw")
+    tok = f"{exp}.{da._sign(exp)}"
+    assert not da._token_valid(tok)
 
 
 def test_api_requires_auth(client):
@@ -86,8 +92,42 @@ def test_login_page_exempt(client):
     assert r.status_code != 302 or "login.html" not in r.headers.get("location", "")
 
 
+def test_nginx_check_endpoint_status(client):
+    assert client.get("/auth/check").status_code == 401
+    client.post("/auth/login", json={"password": "s3cret"})
+    assert client.get("/auth/check").status_code == 200
+
+
+def test_login_page_route(client):
+    r = client.get("/login")
+    assert r.status_code == 200
+    assert "text/html" in r.headers.get("content-type", "")
+
+
+@pytest.mark.skipif(not _HAS_CRYPT, reason="crypt module unavailable on this platform")
+def test_htpasswd_mode(monkeypatch, tmp_path):
+    hp = tmp_path / "htpasswd"
+    hp.write_text("admin:$apr1$testsalt$IMMCK6jfAiYFEkTxR7Kl4/\n", encoding="utf-8")
+    monkeypatch.setenv("AI_REVIEW_HTPASSWD", str(hp))
+    monkeypatch.delenv("AI_REVIEW_DASHBOARD_PASSWORD", raising=False)
+    assert da.auth_mode() == "htpasswd"
+    assert da._verify_htpasswd("admin", "hunter2")
+    assert not da._verify_htpasswd("admin", "wrong")
+    assert not da._verify_htpasswd("nobody", "hunter2")
+
+    app = FastAPI()
+    app.include_router(da.router)
+    c = TestClient(app)
+    r = c.post("/auth/login", json={"username": "admin", "password": "hunter2"})
+    assert r.status_code == 200
+    assert c.get("/auth/check").status_code == 200
+    c.cookies.clear()
+    assert c.get("/auth/check").status_code == 401
+
+
 def test_auth_disabled_without_password(monkeypatch):
     monkeypatch.delenv("AI_REVIEW_DASHBOARD_PASSWORD", raising=False)
+    monkeypatch.delenv("AI_REVIEW_HTPASSWD", raising=False)
     app = FastAPI()
     app.add_middleware(da.DashboardAuthMiddleware)
 
@@ -96,7 +136,6 @@ def test_auth_disabled_without_password(monkeypatch):
         return {"ok": True}
 
     c = TestClient(app)
-    # No password configured and no settings override → open.
-    if da._password():
-        pytest.skip("settings provide a dashboard password in this env")
+    if da.auth_mode() != "disabled":
+        pytest.skip("settings provide dashboard auth in this env")
     assert c.get("/api/dashboard/ping").status_code == 200

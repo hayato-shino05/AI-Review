@@ -10,7 +10,7 @@
     --bg: #000; --bg-raise: #111; --bg-sunken: #0a0a0a; --bg-hover: #161616;
     --line: #222; --line-strong: #333;
     --text: #fff; --text-1: #c9c9c9; --text-2: #8c8c8c; --text-3: #808080;
-    --accent: #fff; --accent-ink: #000; --err: #fff;
+    --accent: #fff; --accent-ink: #000;
     --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     --mono: "Geist Mono", ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
   }
@@ -33,15 +33,16 @@
   h1 { font-size: 16px; font-weight: 600; margin: 0 0 4px; }
   .note { color: var(--text-2); font-size: 12.5px; margin: 0 0 18px; }
   label { display: block; font-size: 12px; color: var(--text-2); margin-bottom: 6px; }
-  input[type=password] {
+  .field { margin-bottom: 12px; }
+  input {
     width: 100%; padding: 9px 11px; font: inherit; font-family: var(--mono); font-size: 13px;
     background: var(--bg-sunken); color: var(--text);
     border: 1px solid var(--line-strong); border-radius: 6px; outline: none;
     transition: border-color .15s;
   }
-  input[type=password]:focus { border-color: var(--text-3); }
+  input:focus { border-color: var(--text-3); }
   button {
-    width: 100%; margin-top: 14px; padding: 9px 0; font: inherit; font-weight: 600; font-size: 13px;
+    width: 100%; margin-top: 6px; padding: 9px 0; font: inherit; font-weight: 600; font-size: 13px;
     background: var(--accent); color: var(--accent-ink); border: 0; border-radius: 6px;
     cursor: pointer; transition: opacity .15s;
   }
@@ -60,36 +61,53 @@
       <span class="brand-sub">ops</span>
     </div>
     <h1>Sign in</h1>
-    <p class="note">Ops dashboard is protected. Enter the dashboard password to continue.</p>
-    <label for="pw">Password</label>
-    <input id="pw" name="password" type="password" required autofocus>
+    <p class="note">This console is protected. Sign in with your shared ops credentials.</p>
+    <div class="field">
+      <label for="user">Username</label>
+      <input id="user" name="username" type="text" autocomplete="username" required>
+    </div>
+    <div class="field">
+      <label for="pw">Password</label>
+      <input id="pw" name="password" type="password" autocomplete="current-password" required>
+    </div>
     <button id="btn" type="submit">Sign in</button>
     <div class="err" id="err" role="alert"></div>
-    <div class="foot">session · 7 days · httponly</div>
+    <div class="foot">session · 7 days · shared credentials</div>
   </form>
 <script>
 (function () {
-  // Deploy-prefix aware, same trick as boot.js but on pathname.
   var path = location.pathname;
-  var i = path.indexOf("/dashboard/");
-  var ROOT = i >= 0 ? path.slice(0, i + 1) : "/";
-  var API = ROOT + "api/dashboard";
+  // Served at /<prefix>/login or /<prefix>/dashboard/login.html — the auth
+  // API sits at /<prefix>/auth/* in both cases.
+  var m = path.match(/^(.*)\/dashboard\//);
+  var AUTH;
+  if (m) {
+    AUTH = m[1] + "/auth";
+  } else {
+    AUTH = path.replace(/\/login\/?$/, "") + "/auth";
+  }
+  var params = new URLSearchParams(location.search);
+  var next = params.get("next") || "";
+  // Open-redirect guard: only same-origin absolute paths.
+  if (!/^\/(?!\/)/.test(next)) next = "";
+
   var form = document.getElementById("login-form");
   var btn = document.getElementById("btn");
   var err = document.getElementById("err");
+  var user = document.getElementById("user");
   var pw = document.getElementById("pw");
   form.addEventListener("submit", function (e) {
     e.preventDefault();
     err.textContent = "";
     btn.disabled = true;
-    fetch(API + "/auth/login", {
+    fetch(AUTH + "/login", {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({ password: pw.value })
+      body: JSON.stringify({ username: user.value, password: pw.value })
     }).then(function (r) {
-      if (r.status === 401) { err.textContent = "wrong password"; btn.disabled = false; pw.select(); return null; }
+      if (r.status === 401) { err.textContent = "invalid credentials"; btn.disabled = false; pw.select(); return null; }
       if (!r.ok) { err.textContent = "login failed (" + r.status + ")"; btn.disabled = false; return null; }
-      location.href = ROOT + "dashboard/";
+      location.href = next || (m ? m[1] + "/dashboard/" : "/");
       return null;
     }).catch(function () {
       err.textContent = "network error";
