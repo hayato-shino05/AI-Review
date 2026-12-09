@@ -62,6 +62,29 @@ Protocol: `/atoz` — same contract as v3. Research target: SonarQube/SonarCloud
   into records/analytics; switched all three checks to set membership.
 - Tests: +3 quality_gate, +2 dashboard analytics. Suite: 1153 passed.
 
+## Round 3 — Review-output surfacing (delivered)
+
+- `pr_reviewer.py` imports `is_security_hotspot`; inline comment bodies
+  gain a `· security hotspot` sub-tag; `_prepare_pr_review` computes
+  `self._hotspot_count` from `finding_metrics`; footer appends
+  "· N security hotspot(s) need review"; structured snapshot gains
+  `security_hotspots`.
+- Tests: +4. Suite: 1154 passed.
+
+## Round 4 — Eval quality-gate rollup (delivered)
+
+- `evals/runner.py`: `_extract_quality` reads `quality_gate` /
+  `quality_ratings` / `security_hotspots` from the `--json-output`
+  structured payload → per-case `{gate_status, gate_failed, ratings,
+  security_hotspots}`.
+- `quality` key propagated through `_run_pipeline_review` returns
+  (timeout + success paths), `_run_case` result, and exception path.
+- `_aggregate_quality` → run-level `summary.quality`:
+  `{cases, gate_passed, gate_failed, gate_skipped, hotspots}` so
+  `evals/compare.py` and history JSON carry gate pass-rate across cases.
+- Tests: `TestExtractQuality` + `TestAggregateQuality` (+6). Suite:
+  1159 passed.
+
 ## Remaining SonarQube candidates (backlog)
 
 - ~~Issue taxonomy BUG/VULN/CODE_SMELL~~ done as derived metrics; visible

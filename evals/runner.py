@@ -298,6 +298,41 @@ def _extract_stage_tokens(structured) -> dict:
     return {}
 
 
+def _extract_quality(structured) -> dict:
+    """Quality-gate verdict, A-E ratings and hotspot count from the
+    pipeline's --json-output payload (``quality_gate`` /
+    ``quality_ratings`` / ``security_hotspots`` written by
+    ``_structured_review_snapshot``). {} when absent — the gate is opt-in
+    and older payloads simply do not carry the keys.
+    """
+    if not isinstance(structured, dict):
+        return {}
+    out = {}
+    gate = structured.get("quality_gate")
+    if isinstance(gate, dict):
+        status = str(gate.get("status") or "").strip().lower()
+        if status in ("passed", "failed", "skipped"):
+            out["gate_status"] = status
+            failed = gate.get("failed")
+            if isinstance(failed, list):
+                out["gate_failed"] = len(failed)
+    ratings = structured.get("quality_ratings")
+    if isinstance(ratings, dict):
+        clean = {
+            q: str(ratings[q])[:1].upper()
+            for q in ("security", "reliability", "maintainability")
+            if str(ratings.get(q) or "")[:1].upper()
+            in {"A", "B", "C", "D", "E"}
+        }
+        if clean:
+            out["ratings"] = clean
+    hotspots = structured.get("security_hotspots")
+    if isinstance(hotspots, int) and not isinstance(hotspots, bool) \
+            and hotspots > 0:
+        out["security_hotspots"] = hotspots
+    return out
+
+
 def _config_snapshot(corpus_path: Path, total_cases: int, *, dry_run: bool, no_llm: bool,
                      model: str | None = None, tier: str | None = None,
                      workers: int = 1) -> dict:
@@ -488,6 +523,7 @@ def _run_pipeline_review(case: dict, work_dir: Path, model: str | None = None) -
             "cost_usd": None,
             "run_details": {},
             "stage_tokens": {},
+            "quality": {},
         }
     duration = round(time.perf_counter() - start, 3)
 
@@ -539,6 +575,8 @@ def _run_pipeline_review(case: dict, work_dir: Path, model: str | None = None) -
         # Per-stage token breakdown; {} until pr_agent emits per-call records
         # (today only aggregate `usage` exists — see _extract_stage_tokens).
         "stage_tokens": _extract_stage_tokens(structured),
+        # Quality gate verdict / ratings / hotspots (opt-in feature).
+        "quality": _extract_quality(structured),
     }
 
 
@@ -945,6 +983,26 @@ def _aggregate_stage_tokens(results: list[dict]) -> dict:
     return agg
 
 
+def _aggregate_quality(results: list[dict]) -> dict:
+    """Run-level quality-gate rollup: how many cases produced each gate
+    status plus total security hotspots. ``cases`` counts only results
+    that carried a quality block at all."""
+    agg = {"cases": 0, "gate_passed": 0, "gate_failed": 0,
+           "gate_skipped": 0, "hotspots": 0}
+    for r in results:
+        q = r.get("quality")
+        if not isinstance(q, dict) or not q:
+            continue
+        agg["cases"] += 1
+        status = q.get("gate_status")
+        if status in ("passed", "failed", "skipped"):
+            agg[f"gate_{status}"] += 1
+        hotspots = q.get("security_hotspots")
+        if isinstance(hotspots, int) and not isinstance(hotspots, bool):
+            agg["hotspots"] += hotspots
+    return agg
+
+
 def _run_case(case: dict, work_dir: Path, model: str | None = None) -> dict:
     """Chạy 1 case end-to-end (pipeline review + judge) -> result row.
 
@@ -1001,6 +1059,7 @@ def _run_case(case: dict, work_dir: Path, model: str | None = None) -> dict:
             "cost_usd": pipeline.get("cost_usd"),
             "run_details": pipeline.get("run_details") or {},
             "stage_tokens": pipeline.get("stage_tokens") or {},
+            "quality": pipeline.get("quality") or {},
             "tier": _case_tier(case),
         }
     except Exception as exc:  # noqa: BLE001
@@ -1024,6 +1083,7 @@ def _run_case(case: dict, work_dir: Path, model: str | None = None) -> dict:
             "cost_usd": None,
             "run_details": {},
             "stage_tokens": {},
+            "quality": {},
             "tier": _case_tier(case),
         }
     # stderr only: stdout must stay pure JSON summary for downstream parsers.
@@ -1102,6 +1162,7 @@ def run_all(
             "tokens": _aggregate_tokens([]),
             "avg_tokens_per_case": None,
             "stage_tokens": {},
+            "quality": {},
             "results": [],
         }
         print(json.dumps(summary, ensure_ascii=False, indent=2))
@@ -1185,6 +1246,7 @@ def run_all(
         "tokens": tokens_agg,
         "avg_tokens_per_case": avg_tokens,
         "stage_tokens": stage_agg,
+        "quality": _aggregate_quality(results),
         "config": _config_snapshot(
             corpus_path, len(cases), dry_run=dry_run, no_llm=False,
             model=model, tier=tier, workers=workers,
