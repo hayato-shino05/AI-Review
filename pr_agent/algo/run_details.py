@@ -7,6 +7,7 @@ copied into ``asyncio`` child tasks while still referencing the same mutable
 stay isolated between concurrent requests.
 """
 
+import contextlib
 import time
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -16,6 +17,36 @@ from typing import Optional
 _run_details: ContextVar[Optional["RunDetails"]] = ContextVar(
     "pr_agent_run_details", default=None
 )
+
+# Stage label for AI calls recorded outside any ``stage_scope`` block.
+DEFAULT_STAGE = "other"
+_current_stage: ContextVar[str] = ContextVar(
+    "pr_agent_current_stage", default=""
+)
+
+
+def set_current_stage(name: str | None):
+    """Label subsequently recorded AI calls with ``name``; returns a reset token."""
+    return _current_stage.set(name or "")
+
+
+def reset_current_stage(token) -> None:
+    _current_stage.reset(token)
+
+
+@contextlib.contextmanager
+def stage_scope(name: str):
+    """Attribute AI calls awaited inside the block to stage ``name``.
+
+    ContextVar semantics apply: ``asyncio`` children created inside the block
+    (e.g. a ``gather`` fan-out) inherit the label, and the previous label is
+    restored on exit.
+    """
+    token = set_current_stage(name)
+    try:
+        yield
+    finally:
+        reset_current_stage(token)
 
 
 @dataclass
@@ -67,6 +98,10 @@ class RunDetails:
     # default, returned normally anyway. Without this a caller cannot tell a run that published
     # nothing because it failed from one that had nothing to say.
     command_failed: bool = False
+    # Per-stage token aggregates keyed by the label set via ``stage_scope``
+    # (``DEFAULT_STAGE`` when unset). Each bucket mirrors the scalar counters
+    # above plus a ``calls`` count, so evals can break usage down by phase.
+    stage_usage: dict[str, dict] = field(default_factory=dict)
 
     @property
     def duration_seconds(self) -> float:
@@ -84,6 +119,18 @@ class RunDetails:
     def has_cache_usage(self) -> bool:
         return self.cache_read_tokens > 0 or self.cache_creation_tokens > 0
 
+    def stage_token_breakdown(self) -> dict[str, dict]:
+        """Per-stage aggregates for JSON output and run records.
+
+        Returns a fresh dict of bucket copies so callers cannot mutate the
+        collector; empty when no AI call has been recorded yet.
+        """
+        return {
+            stage: dict(bucket)
+            for stage, bucket in self.stage_usage.items()
+            if bucket.get("calls")
+        }
+
     @property
     def cost_status(self) -> str:
         """Return whether every, some, or none of the successful calls were priced."""
@@ -98,6 +145,7 @@ def init_run_details() -> RunDetails:
     """Install a fresh collector for the current run and return it."""
     details = RunDetails()
     _run_details.set(details)
+    _current_stage.set("")
     return details
 
 
@@ -178,25 +226,29 @@ def _read_cache_token_field(usage, public_name: str, private_name: str) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
 
+def _usage_token_counts(usage) -> dict[str, int]:
+    """Extract the five tracked counters from a litellm usage object or dict."""
+    prompt_tokens = _read_token_field(usage, "prompt_tokens")
+    completion_tokens = _read_token_field(usage, "completion_tokens")
+    return {
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+        "total_tokens": _read_token_field(usage, "total_tokens")
+        or (prompt_tokens + completion_tokens),
+        "cache_read_tokens": _read_cache_token_field(
+            usage, "cache_read_input_tokens", "_cache_read_input_tokens"),
+        "cache_creation_tokens": _read_cache_token_field(
+            usage, "cache_creation_input_tokens", "_cache_creation_input_tokens"),
+    }
+
+
 def add_token_usage(usage) -> None:
     """Accumulate token counts from a litellm usage object or dict."""
     details = get_run_details()
     if details is None or usage is None:
         return
-    prompt_tokens = _read_token_field(usage, "prompt_tokens")
-    completion_tokens = _read_token_field(usage, "completion_tokens")
-    total_tokens = _read_token_field(usage, "total_tokens") or (
-        prompt_tokens + completion_tokens
-    )
-    details.prompt_tokens += prompt_tokens
-    details.completion_tokens += completion_tokens
-    details.total_tokens += total_tokens
-    details.cache_read_tokens += _read_cache_token_field(
-        usage, "cache_read_input_tokens", "_cache_read_input_tokens"
-    )
-    details.cache_creation_tokens += _read_cache_token_field(
-        usage, "cache_creation_input_tokens", "_cache_creation_input_tokens"
-    )
+    for key, value in _usage_token_counts(usage).items():
+        setattr(details, key, getattr(details, key) + value)
 
 
 def _as_decimal_cost(cost_usd) -> Decimal | None:
@@ -224,8 +276,22 @@ def record_ai_call(usage=None, model: str | None = None, cost_usd=None) -> None:
     if details is None:
         return
     details.num_ai_calls += 1
+    stage = _current_stage.get() or DEFAULT_STAGE
+    bucket = details.stage_usage.get(stage)
+    if bucket is None:
+        bucket = details.stage_usage[stage] = {
+            "calls": 0,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "cache_read_tokens": 0,
+            "cache_creation_tokens": 0,
+        }
+    bucket["calls"] += 1
     if usage is not None:
-        add_token_usage(usage)
+        for key, value in _usage_token_counts(usage).items():
+            setattr(details, key, getattr(details, key) + value)
+            bucket[key] += value
     cost = _as_decimal_cost(cost_usd)
     if cost is not None:
         details.total_cost_usd += cost

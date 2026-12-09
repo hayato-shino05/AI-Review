@@ -75,7 +75,7 @@ from pr_agent.algo.review_finding_state import (
 from pr_agent.algo.review_json_output import review_json_output_path, write_review_json_output
 from pr_agent.algo.review_merge import all_key_issues, chunk_hit_findings_limit, merge_review_chunks
 from pr_agent.algo.review_run_store import compute_review_score, score_verdict
-from pr_agent.algo.run_details import get_run_details, init_run_details, record_command_failure, record_model_used
+from pr_agent.algo.run_details import get_run_details, init_run_details, record_command_failure, record_model_used, stage_scope
 from pr_agent.algo.severity import classify_issue_severity
 from pr_agent.algo.setting_utils import normalize_setting_list
 from pr_agent.algo.run_output import (
@@ -2367,19 +2367,20 @@ class PRReviewer:
                 return
             vars_ = getattr(self, "vars", None) or {}
             pr = getattr(getattr(self, "git_provider", None), "pr", None)
-            result = _business_logic.collect_business_logic_findings(
-                diff_text,
-                repo_context=vars_.get("repo_context", "") or "",
-                existing_findings=issues,
-                title=_redact_prompt_text(getattr(pr, "title", "") or ""),
-                description=getattr(self, "pr_description", "") or "",
-                # extra_instructions carries the response-language directive
-                # appended by pr_agent.py, so pass findings match the primary
-                # review's language convention.
-                extra_instructions=vars_.get("extra_instructions", "") or "",
-                ai_handler=getattr(self, "ai_handler", None),
-                config=get_settings().pr_reviewer,
-            )
+            with stage_scope("business_logic"):
+                result = _business_logic.collect_business_logic_findings(
+                    diff_text,
+                    repo_context=vars_.get("repo_context", "") or "",
+                    existing_findings=issues,
+                    title=_redact_prompt_text(getattr(pr, "title", "") or ""),
+                    description=getattr(self, "pr_description", "") or "",
+                    # extra_instructions carries the response-language directive
+                    # appended by pr_agent.py, so pass findings match the primary
+                    # review's language convention.
+                    extra_instructions=vars_.get("extra_instructions", "") or "",
+                    ai_handler=getattr(self, "ai_handler", None),
+                    config=get_settings().pr_reviewer,
+                )
             new_findings = getattr(result, "findings", None) or []
             if not new_findings:
                 if getattr(result, "error", None):
@@ -2445,13 +2446,14 @@ class PRReviewer:
                 get_logger().warning(f"Verifier repo context skipped: {type(e).__name__}: {e}")
             if extra_context:
                 self._mark_context_source("cross-file context")
-            result = verify_findings(
-                issues,
-                self.patches_diff,
-                ai_handler=self.ai_handler,
-                config=get_settings().pr_reviewer,
-                extra_context=extra_context or None,
-            )
+            with stage_scope("verify"):
+                result = verify_findings(
+                    issues,
+                    self.patches_diff,
+                    ai_handler=self.ai_handler,
+                    config=get_settings().pr_reviewer,
+                    extra_context=extra_context or None,
+                )
             review["key_issues_to_review"] = result.kept
             self._propagate_verification_metadata(issues, result)
             self._apply_finding_confidence_gating(issues, result, review)
@@ -3609,12 +3611,13 @@ class PRReviewer:
                 f"The complete packed review diff does not fit the token limit for {model}"
             )
 
-        response, finish_reason = await self.ai_handler.chat_completion(
-            model=model,
-            temperature=get_settings().config.temperature,
-            system=fitted.system_prompt,
-            user=fitted.user_prompt,
-        )
+        with stage_scope("review"):
+            response, finish_reason = await self.ai_handler.chat_completion(
+                model=model,
+                temperature=get_settings().config.temperature,
+                system=fitted.system_prompt,
+                user=fitted.user_prompt,
+            )
 
         return response
 
@@ -3786,6 +3789,34 @@ class PRReviewer:
             raise FallbackEligibleError(f"{source} did not contain a non-empty review mapping")
         return data
 
+    def _structured_review_snapshot(self, data: dict) -> dict:
+        """Deep-copied review payload plus usage/coverage metadata for sinks."""
+        # Deep-copy the data: dict(data) is shallow, so structured_data["review"]
+        # would alias data["review"], which is mutated right below (key reordering).
+        # Hand implementers an isolated snapshot, since the hook is provider-neutral
+        # and a provider that defers serialization would observe the mutation.
+        structured_data = copy.deepcopy(data)
+        details = get_run_details()
+        usage = {}
+        if details is not None and details.has_token_usage:
+            usage = {
+                "prompt_tokens": details.prompt_tokens,
+                "completion_tokens": details.completion_tokens,
+                "total_tokens": details.total_tokens,
+            }
+        structured_data["usage"] = usage
+        # Per-stage token breakdown for evals/runner._extract_stage_tokens;
+        # omitted entirely when no stage recorded a call.
+        stage_tokens = details.stage_token_breakdown() if details is not None else {}
+        if stage_tokens:
+            structured_data["stage_tokens"] = stage_tokens
+        # The lists the review coverage footer shows, for a consumer that never sees the comment.
+        structured_data["coverage"] = {
+            "files_not_reviewed": list(self.remaining_files_list or []),
+            "files_partially_reviewed": list(self.partial_files_list or []),
+        }
+        return structured_data
+
     def _prepare_pr_review(self) -> str:
         """
         Prepare the PR review by processing the AI prediction and generating a markdown-formatted text that summarizes
@@ -3839,25 +3870,7 @@ class PRReviewer:
 
         structured_publisher = getattr(self.git_provider, "publish_structured_review", None)
         if callable(structured_publisher) or review_json_output_path.get():
-            # Deep-copy the data: dict(data) is shallow, so structured_data["review"]
-            # would alias data["review"], which is mutated right below (key reordering).
-            # Hand implementers an isolated snapshot, since the hook is provider-neutral
-            # and a provider that defers serialization would observe the mutation.
-            structured_data = copy.deepcopy(data)
-            details = get_run_details()
-            usage = {}
-            if details is not None and details.has_token_usage:
-                usage = {
-                    "prompt_tokens": details.prompt_tokens,
-                    "completion_tokens": details.completion_tokens,
-                    "total_tokens": details.total_tokens,
-                }
-            structured_data["usage"] = usage
-            # The lists the review coverage footer shows, for a consumer that never sees the comment.
-            structured_data["coverage"] = {
-                "files_not_reviewed": list(self.remaining_files_list or []),
-                "files_partially_reviewed": list(self.partial_files_list or []),
-            }
+            structured_data = self._structured_review_snapshot(data)
             self._structured_review_data = structured_data
             if callable(structured_publisher):
                 structured_publisher(structured_data)

@@ -474,6 +474,40 @@ def test_record_token_usage_skips_uncoercible_values(memory_dir):
     assert "cost_usd" not in record
 
 
+def test_record_stores_stage_tokens(memory_dir):
+    record = rrs.record_review_run(
+        "o/r", 1, command="review", outcome="success",
+        token_usage={
+            "prompt_tokens": 13, "completion_tokens": 7, "total_tokens": 20,
+            "stage_tokens": {
+                "review": {"calls": 1, "prompt_tokens": 10,
+                           "completion_tokens": 5, "total_tokens": 15},
+                "verify": {"calls": 2, "prompt_tokens": 3,
+                           "completion_tokens": 2, "total_tokens": 5,
+                           "unexpected": "dropped"},
+            },
+        },
+    )
+    assert record["stage_tokens"]["review"]["total_tokens"] == 15
+    assert record["stage_tokens"]["review"]["calls"] == 1
+    assert "unexpected" not in record["stage_tokens"]["verify"]
+    run = _records(memory_dir)[0]
+    assert run["stage_tokens"]["verify"]["prompt_tokens"] == 3
+    # Old records without the key still parse and simply lack it.
+    rrs.record_review_run("o/r", 2, command="review", outcome="success")
+    runs = _records(memory_dir)
+    assert "stage_tokens" not in runs[1]
+
+
+def test_record_omits_stage_tokens_when_absent_or_malformed(memory_dir):
+    for bad in (None, {}, "nope", {"s": "not-a-dict"}, {"s": {}}):
+        record = rrs.record_review_run(
+            "o/r", 1, command="review", outcome="success",
+            token_usage={"prompt_tokens": 1, "stage_tokens": bad},
+        )
+        assert "stage_tokens" not in record, bad
+
+
 def test_record_score_clamped_on_store(memory_dir):
     record = rrs.record_review_run(
         "o/r", 1, command="review", outcome="success", score=99.0,

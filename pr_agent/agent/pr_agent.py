@@ -494,6 +494,11 @@ async def _record_review_run(action: str, pr_url: str, tool, outcome: str,
                 }
                 if details.known_cost_call_count and details.total_cost_usd > 0:
                     token_usage["cost_usd"] = float(details.total_cost_usd)
+                # Per-stage breakdown rides inside token_usage; the store lifts
+                # it onto the run record as a dict (not an int field).
+                stage_tokens = details.stage_token_breakdown()
+                if stage_tokens:
+                    token_usage["stage_tokens"] = stage_tokens
                 if not any(token_usage.values()):
                     token_usage = None
             except Exception:

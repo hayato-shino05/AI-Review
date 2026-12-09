@@ -104,6 +104,15 @@ TOKEN_USAGE_INT_FIELDS = ("prompt_tokens", "completion_tokens",
                           "cache_read_tokens", "cache_creation_tokens",
                           "total_tokens")
 
+# ``token_usage["stage_tokens"]`` carries a per-stage breakdown
+# ``{stage_name: {calls, prompt_tokens, ...}}`` lifted onto the run record as
+# a dict. Whitelisted value keys keep the JSONL line predictable; stage count
+# and name length are bounded like every other free-ish field.
+STAGE_TOKEN_VALUE_KEYS = ("calls", "prompt_tokens", "completion_tokens",
+                          "total_tokens", "cache_read_tokens",
+                          "cache_creation_tokens")
+MAX_STAGE_TOKEN_STAGES = 32
+
 # Compact static-triage payload bounds for the run record.
 TRIAGE_MAX_ITEMS = 10
 TRIAGE_TITLE_CHARS = 140
@@ -658,6 +667,22 @@ def _bound_record_size(record: dict) -> None:
         record["pr"] = record["pr"][:_MAX_TEXT_FIELD_CHARS]
 
 
+def _coerce_stage_token_entry(entry) -> dict:
+    """Keep only whitelisted int-coercible counters from a stage bucket."""
+    if not isinstance(entry, dict):
+        return {}
+    out = {}
+    for key in STAGE_TOKEN_VALUE_KEYS:
+        value = entry.get(key)
+        if value is None or isinstance(value, bool):
+            continue
+        try:
+            out[key] = int(value)
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
 def _build_run_record(
     repo: str,
     pr,
@@ -736,6 +761,17 @@ def _build_run_record(
                 record["cost_usd"] = round(float(cost), 6)
             except (TypeError, ValueError):
                 pass
+        stage_tokens = token_usage.get("stage_tokens")
+        if isinstance(stage_tokens, dict) and stage_tokens:
+            coerced = {}
+            for stage, entry in stage_tokens.items():
+                if len(coerced) >= MAX_STAGE_TOKEN_STAGES:
+                    break
+                clean = _coerce_stage_token_entry(entry)
+                if clean:
+                    coerced[str(stage)[:_MAX_TEXT_FIELD_CHARS] or "unknown"] = clean
+            if coerced:
+                record["stage_tokens"] = coerced
     _bound_record_size(record)
     return record
 
@@ -795,8 +831,10 @@ def record_review_run(
     metric ``{"rate", "resolved", "total"}`` from
     ``pr_reviewer.compute_outdated_rate`` — all optional and omitted when
     empty. ``token_usage`` is an optional dict with the
-    :data:`TOKEN_USAGE_INT_FIELDS` counters plus ``cost_usd``; only the keys
-    present and coercible are stored, so records without usage keep their
+    :data:`TOKEN_USAGE_INT_FIELDS` counters plus ``cost_usd`` and an optional
+    ``stage_tokens`` mapping (``{stage: {calls, prompt_tokens, ...}}``) stored
+    verbatim under ``record["stage_tokens"]``; only the keys present and
+    coercible are stored, so records without usage keep their
     shape. ``path`` overrides the runs file location (tests). Returns the
     recorded dict, or None when the write failed.
 

@@ -318,4 +318,7 @@ judge secrets chain, systemd nightly eval timer).
 
 - Cliproxy management IP-ban (brute-force lockout, in-memory) cleared via
   `systemctl restart cliproxyapi`; management endpoints healthy (401 key-required, not 403).
+- Permanent fix: `trusted-proxies: [127.0.0.1]` in `/opt/CLIProxyAPI/config.yaml` — CPA
+  now honors nginx `X-Forwarded-For`, so bans key on the real client IP instead of the
+  shared `127.0.0.1` bucket (one user's failed key attempts no longer lock out everyone).
 - `ai-review-eval.timer` live: daily 03:00 UTC `runner.py --check-baseline`.
