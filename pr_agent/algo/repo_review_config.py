@@ -142,6 +142,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from pr_agent.algo.quality_gate import sanitize_conditions
 from pr_agent.log import get_logger
 
 # Shino JSON candidates first so `.shino-review.json` always wins over a
@@ -465,6 +466,27 @@ def _sanitize(data: dict) -> dict:
             name[:_PRE_MERGE_CHECK_NAME_MAX]
             for name in pre_merge[:_PRE_MERGE_CHECKS_MAX]
         ]
+
+    # qualityGate (SonarQube-inspired): {"enabled": bool,
+    # "conditions": [{"metric","op","value"}], "ignoreSmallPrs":
+    # {"maxHunks": int}}. Conditions use error-predicate semantics — the gate
+    # fails when any evaluates true. Sanitized by quality_gate module rules.
+    gate = data.get("qualityGate")
+    if isinstance(gate, dict):
+        gate_out: dict = {}
+        if isinstance(gate.get("enabled"), bool):
+            gate_out["enabled"] = gate["enabled"]
+        conditions = sanitize_conditions(gate.get("conditions"))
+        if conditions:
+            gate_out["conditions"] = conditions
+        small = gate.get("ignoreSmallPrs")
+        if isinstance(small, dict):
+            max_hunks = small.get("maxHunks")
+            if isinstance(max_hunks, (int, float)) and not isinstance(max_hunks, bool) \
+                    and 0 < max_hunks <= 10000:
+                gate_out["ignoreSmallPrs"] = {"maxHunks": int(max_hunks)}
+        if gate_out:
+            cfg["qualityGate"] = gate_out
 
     # tools: static-triage per-tool toggles {"ruff": false, ...}; only boolean
     # values survive. An empty/absent map is dropped — it would mean "current

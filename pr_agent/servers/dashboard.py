@@ -704,7 +704,7 @@ _RUNS_TAIL_LINES = 500
 _RUNS_TAIL_BYTES = 512 * 1024
 _RUN_TEXT_FIELDS = ("ts", "repo", "pr", "level", "trigger", "command",
                     "outcome", "model", "error", "head_sha", "author",
-                    "verdict")
+                    "verdict", "gate_status")
 _RUN_COUNT_FIELDS = ("findings_count", "p0_count", "p1_count", "p2_count",
                      "p3_count")
 _RUN_TOKEN_FIELDS = ("prompt_tokens", "completion_tokens",
@@ -858,6 +858,8 @@ def _normalize_run(d: dict) -> dict:
     rec["triage"] = _sanitize_triage(d.get("triage"))
     rec["outdated"] = _sanitize_outdated(d.get("outdated"))
     rec["stage_tokens"] = _sanitize_stage_tokens(d.get("stage_tokens"))
+    rec["gate_failed_count"] = _coerce_int(d.get("gate_failed_count"))
+    rec["ratings"] = _sanitize_ratings(d.get("ratings"))
     # Keep the documented field order stable for consumers.
     return {
         "ts": rec["ts"], "repo": rec["repo"], "pr": rec["pr"],
@@ -879,6 +881,9 @@ def _normalize_run(d: dict) -> dict:
         "total_tokens": rec["total_tokens"],
         "cost_usd": rec["cost_usd"],
         "stage_tokens": rec["stage_tokens"],
+        "gate_status": rec["gate_status"],
+        "gate_failed_count": rec["gate_failed_count"],
+        "ratings": rec["ratings"],
     }
 
 
@@ -886,6 +891,21 @@ _STAGE_TOKEN_VALUE_KEYS = ("calls", "prompt_tokens", "completion_tokens",
                            "total_tokens", "cache_read_tokens",
                            "cache_creation_tokens")
 _MAX_STAGE_TOKEN_STAGES = 32
+
+
+_RATING_KEYS = ("security", "reliability", "maintainability")
+
+
+def _sanitize_ratings(v) -> dict | None:
+    """Whitelist the A-E quality ratings stored on run records."""
+    if not isinstance(v, dict):
+        return None
+    out = {}
+    for k in _RATING_KEYS:
+        r = str(v.get(k) or "")[:1].upper()
+        if r in "ABCDE":
+            out[k] = r
+    return out or None
 
 
 def _sanitize_stage_tokens(v) -> dict | None:

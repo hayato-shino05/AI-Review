@@ -240,6 +240,20 @@ resolve_fixed_review_threads_max=20 # cap on thread resolutions per run; 0 disab
 # success with a findings summary, failure on review error. Best-effort; a
 # status-write failure never affects the review. GitHub only.
 review_status_check_enabled=false
+# Quality gate (SonarQube-inspired, default off): evaluate deterministic
+# pass/fail conditions over the surviving findings (severity counts,
+# security count, merge-readiness score). Per-repo override via
+# .shino-review.json "qualityGate" {"enabled","conditions","ignoreSmallPrs"}.
+# A failed gate is appended to the review footer, can fail the commit status
+# description, and blocks auto-approve. Conditions are error predicates —
+# the gate fails when any evaluates true (e.g. {"metric":"p0_count",
+# "op":">","value":0}). Enabled with no conditions uses the built-in preset
+# (p0_count>0 or score<3.0).
+quality_gate_enabled=false
+# Fudge factor (0=off): skip gate evaluation when the diff has at most this
+# many hunks — Sonar's ignoreSmallChanges equivalent. Per-repo override via
+# qualityGate.ignoreSmallPrs.maxHunks.
+quality_gate_ignore_small_max_hunks=0
 # Outdated-rate footer (P1-7, default off): append the resolved-fraction
 # metric to the published review. The OUTDATED_RATE log line is emitted either way.
 outdated_rate_footer_enabled=false

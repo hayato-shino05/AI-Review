@@ -74,6 +74,9 @@ from pr_agent.algo.review_finding_state import (
 )
 from pr_agent.algo.review_json_output import review_json_output_path, write_review_json_output
 from pr_agent.algo.review_merge import all_key_issues, chunk_hit_findings_limit, merge_review_chunks
+from pr_agent.algo.quality_gate import (compute_ratings, describe_failure,
+                                        evaluate_gate, gate_enabled,
+                                        resolve_conditions, should_skip_small)
 from pr_agent.algo.review_run_store import compute_review_score, score_verdict
 from pr_agent.algo.run_details import get_run_details, init_run_details, record_command_failure, record_model_used, stage_scope
 from pr_agent.algo.severity import classify_issue_severity
@@ -1511,8 +1514,15 @@ class PRReviewer:
             else:
                 total, blocking = _review_status_findings_summary(
                     getattr(self, "_review_status_findings", None))
-                state = "success"
-                description = _review_status_description(total, blocking)
+                gate = getattr(self, "_quality_gate", None)
+                if isinstance(gate, dict) and gate.get("status") == "failed":
+                    # Sonar semantics: a failed quality gate fails the check.
+                    state = "failure"
+                    description = ("Quality gate failed: "
+                                   + describe_failure(gate))[:130]
+                else:
+                    state = "success"
+                    description = _review_status_description(total, blocking)
             if publisher(state=state, context=_REVIEW_STATUS_CONTEXT, description=description) is not True:
                 get_logger().warning(
                     f"Commit status '{_REVIEW_STATUS_CONTEXT}' was not accepted "
@@ -1630,6 +1640,9 @@ class PRReviewer:
         findings_block = self._auto_approve_findings_block(max_rank=max_rank)
         if findings_block is not None:
             return findings_block
+        gate = getattr(self, "_quality_gate", None)
+        if isinstance(gate, dict) and gate.get("status") == "failed":
+            return "quality gate failed"
         now = datetime.datetime.now(datetime.timezone.utc)
         if _auto_approve_rate_limited(_read_auto_approve_state(), repo, now):
             return f"rate limit: repo {repo} approved within the last hour"
@@ -3240,6 +3253,26 @@ class PRReviewer:
         except Exception:
             return 0
 
+    def _evaluate_quality_gate(self, issues) -> dict | None:
+        """SonarQube-style deterministic gate over the verified findings.
+
+        Returns None when the gate is disabled (global
+        ``pr_reviewer.quality_gate_enabled`` or repo ``qualityGate.enabled``
+        override); otherwise the evaluate_gate result dict, including a
+        ``"skipped"`` status for tiny diffs under ignoreSmallPrs.
+        """
+        repo_cfg = self._repo_review_config()
+        section = get_settings().pr_reviewer
+        if not gate_enabled(repo_cfg, section):
+            return None
+        num_hunks = self._pr_size_hunks()
+        if should_skip_small(repo_cfg, section, num_hunks):
+            return {"status": "skipped", "reason": "small_pr",
+                    "failed": [], "metrics": {}}
+        conditions = resolve_conditions(repo_cfg.get("qualityGate"))
+        return evaluate_gate(issues, score=self._merge_readiness_score,
+                             conditions=conditions)
+
     def _verification_skipped_for_tiny_pr(self) -> bool:
         """``pr_reviewer.tiny_pr_hunks_threshold`` > 0 skips the verifier LLM pass
         on diffs smaller than the threshold (default 0 = disabled).
@@ -3899,6 +3932,12 @@ class PRReviewer:
             "files_not_reviewed": list(self.remaining_files_list or []),
             "files_partially_reviewed": list(self.partial_files_list or []),
         }
+        gate = getattr(self, "_quality_gate", None)
+        if gate:
+            structured_data["quality_gate"] = gate
+        ratings = getattr(self, "_quality_ratings", None)
+        if ratings:
+            structured_data["quality_ratings"] = ratings
         return structured_data
 
     def _prepare_pr_review(self) -> str:
@@ -3951,6 +3990,19 @@ class PRReviewer:
         except Exception:
             self._merge_readiness_score = None
             self._merge_readiness_factors = []
+
+        # Quality gate (SonarQube-inspired): deterministic pass/fail over the
+        # same verified finding list, plus A-E quality ratings. Best-effort;
+        # a gate failure annotates the review but never blocks it here —
+        # enforcement is opt-in via commit status / auto-approve gates.
+        try:
+            self._quality_gate = self._evaluate_quality_gate(
+                (data.get("review") or {}).get("key_issues_to_review"))
+            self._quality_ratings = compute_ratings(
+                (data.get("review") or {}).get("key_issues_to_review"))
+        except Exception:
+            self._quality_gate = None
+            self._quality_ratings = None
 
         structured_publisher = getattr(self.git_provider, "publish_structured_review", None)
         if callable(structured_publisher) or review_json_output_path.get():
@@ -4107,6 +4159,28 @@ class PRReviewer:
             markdown_text = (markdown_text or "") + (
                 f"\n\n<sub>Merge readiness score: "
                 f"{self._merge_readiness_score:.1f}/5{verdict_text}{factor_hint}</sub>")
+
+        # Quality gate + ratings footer (SonarQube-inspired): rendered whenever
+        # a gate result or ratings exist — gate is opt-in, ratings are free.
+        gate = getattr(self, "_quality_gate", None)
+        ratings = getattr(self, "_quality_ratings", None)
+        rating_text = ""
+        if isinstance(ratings, dict) and ratings:
+            rating_text = (" · Quality: " + " / ".join(
+                f"{q[:3].capitalize()} {ratings[q]}"
+                for q in ("security", "reliability", "maintainability")
+                if ratings.get(q)))
+        if isinstance(gate, dict) and gate.get("status") in ("passed", "failed"):
+            if gate["status"] == "passed":
+                gate_text = "Quality gate: PASSED"
+            else:
+                gate_text = ("Quality gate: FAILED — "
+                             + describe_failure(gate))
+            markdown_text = (markdown_text or "") + (
+                f"\n\n<sub>{gate_text}{rating_text}</sub>")
+        elif rating_text:
+            markdown_text = (markdown_text or "") + (
+                f"\n\n<sub>{rating_text.strip(' ·')}</sub>")
 
         # Context-sources footer (showContextSources, default on): lists the
         # non-diff feeds that actually contributed to this run's prompt; ""
