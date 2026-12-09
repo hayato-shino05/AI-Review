@@ -159,6 +159,29 @@ def apply_evidence_cap(result: Dict[str, Any], ground_truth: str) -> Dict[str, A
     return result
 
 
+# Rough chars-per-token ratio used ONLY when the gateway omits `usage` from
+# the chat-completions response (cli-proxy-api does not always return it).
+# Estimates are flagged "estimated": true so consumers never mistake them for
+# provider-reported billing data.
+CHARS_PER_TOKEN_ESTIMATE = 4
+
+
+def _estimate_usage(prompt: str, completion: str) -> Dict[str, Any]:
+    """Local chars/4 token estimate for one judge call.
+
+    Never presented as real usage: the returned dict always carries
+    ``estimated: True``.
+    """
+    prompt_tokens = max(1, len(prompt or "") // CHARS_PER_TOKEN_ESTIMATE)
+    completion_tokens = max(1, len(completion or "") // CHARS_PER_TOKEN_ESTIMATE)
+    return {
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+        "total_tokens": prompt_tokens + completion_tokens,
+        "estimated": True,
+    }
+
+
 def _extract_json(text: str) -> Dict[str, Any]:
     """Bóc tách JSON an toàn từ phản hồi của model (xử lý markdown fence, text bao quanh)."""
     text_clean = text.strip()
@@ -223,10 +246,16 @@ def judge(ground_truth: str, review_output: str, model: str = PRIMARY_MODEL) -> 
             result["actionability"] = float(result.get("actionability", 0))
             result["hallucination_penalty"] = float(result.get("hallucination_penalty", 0))
             result["verdict"] = str(result.get("verdict", "FAIL")).upper()
-            # Provider-reported token usage for this judge call (may be absent
-            # on streaming/partial responses); surfaced per-case by runner.py.
-            if isinstance(data.get("usage"), dict):
-                result["_usage"] = data["usage"]
+            # Provider-reported token usage for this judge call. The
+            # cli-proxy-api gateway frequently omits `usage` even on
+            # non-streaming responses, so fall back to a flagged local
+            # estimate rather than recording null — consumers check
+            # usage.get("estimated") to tell the difference.
+            usage = data.get("usage")
+            if isinstance(usage, dict):
+                result["_usage"] = usage
+            else:
+                result["_usage"] = _estimate_usage(prompt, content)
             return apply_evidence_cap(result, ground_truth)
         except Exception as exc:
             last_error = str(exc)

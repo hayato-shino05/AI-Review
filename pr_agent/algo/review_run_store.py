@@ -19,6 +19,7 @@ and never interrupts a review.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
@@ -657,6 +658,110 @@ def _bound_record_size(record: dict) -> None:
         record["pr"] = record["pr"][:_MAX_TEXT_FIELD_CHARS]
 
 
+def _build_run_record(
+    repo: str,
+    pr,
+    *,
+    command: str,
+    level: str = "",
+    trigger: str = "command",
+    outcome: str,
+    findings: dict | None = None,
+    finding_details: list | None = None,
+    duration_s: float = 0.0,
+    model: str = "",
+    error: str | None = None,
+    head_sha: str = "",
+    score: float | None = None,
+    author: str = "",
+    triage: dict | None = None,
+    outdated: dict | None = None,
+    token_usage: dict | None = None,
+) -> dict:
+    """Build the run-record dict shared by the sync and async entry points.
+
+    Pure CPU work (no file I/O); callers own persistence and error handling.
+    """
+    findings = findings or {}
+    record = {
+        "ts": _now_iso(),
+        "repo": repo or "",
+        "pr": pr,
+        "command": command or "",
+        "level": level or "",
+        "trigger": trigger or "command",
+        "outcome": outcome,
+        "findings_count": int(findings.get("findings_count") or 0),
+        "p0_count": int(findings.get("p0_count") or 0),
+        "p1_count": int(findings.get("p1_count") or 0),
+        "p2_count": int(findings.get("p2_count") or 0),
+        "p3_count": int(findings.get("p3_count") or 0),
+        "duration_s": round(float(duration_s or 0.0), 3),
+        "model": model or "",
+        "error": (error or None) and str(error)[:200] or None,
+        "head_sha": head_sha or "",
+        "findings": _coerce_finding_details(finding_details),
+    }
+    # Optional enrichment fields: omitted entirely when absent so older
+    # records and non-review commands keep their shape.
+    if score is not None:
+        try:
+            record["score"] = round(
+                max(0.0, min(SCORE_BASE, float(score))), 1)
+        except (TypeError, ValueError):
+            pass
+    verdict = score_verdict(record.get("score"),
+                            int(findings.get("p0_count") or 0))
+    if verdict:
+        record["verdict"] = verdict
+    author_text = _clip_text(author, _MAX_TEXT_FIELD_CHARS)
+    if author_text:
+        record["author"] = author_text
+    if isinstance(triage, dict) and triage:
+        record["triage"] = triage
+    if isinstance(outdated, dict) and outdated:
+        record["outdated"] = outdated
+    if isinstance(token_usage, dict):
+        for key in TOKEN_USAGE_INT_FIELDS:
+            value = token_usage.get(key)
+            if value is None or isinstance(value, bool):
+                continue
+            try:
+                record[key] = int(value)
+            except (TypeError, ValueError):
+                continue
+        cost = token_usage.get("cost_usd")
+        if cost is not None and not isinstance(cost, bool):
+            try:
+                record["cost_usd"] = round(float(cost), 6)
+            except (TypeError, ValueError):
+                pass
+    _bound_record_size(record)
+    return record
+
+
+def _persist_run_record(target: Path, record: dict, repo: str, pr) -> None:
+    """Locked append+cap, then the failure-alert state update.
+
+    Runs entirely on the caller's thread. ``_lock`` is a ``threading.Lock``
+    acquired inside whichever thread invokes this, so it still serializes the
+    JSONL append/cap against synchronous callers when the async entry point
+    offloads the call via ``asyncio.to_thread``. The alert update keeps its
+    own fail-open guard: it must never turn a successful append into a
+    reported failure.
+    """
+    with _lock:
+        _append_run_line(target, record)
+        _cap_runs_file(target)
+    try:
+        _note_alert_outcome(
+            repo, pr, record["command"], record["outcome"], record["error"])
+    except Exception as e:
+        get_logger().warning(
+            f"Failed to update review-failure alert state: {type(e).__name__}: {e}"
+        )
+
+
 def record_review_run(
     repo: str,
     pr,
@@ -694,73 +799,65 @@ def record_review_run(
     present and coercible are stored, so records without usage keep their
     shape. ``path`` overrides the runs file location (tests). Returns the
     recorded dict, or None when the write failed.
+
+    Synchronous callers (webhook handlers, tests) use this directly; callers
+    already on the event loop should use :func:`record_review_run_async`.
     """
     try:
-        findings = findings or {}
-        record = {
-            "ts": _now_iso(),
-            "repo": repo or "",
-            "pr": pr,
-            "command": command or "",
-            "level": level or "",
-            "trigger": trigger or "command",
-            "outcome": outcome,
-            "findings_count": int(findings.get("findings_count") or 0),
-            "p0_count": int(findings.get("p0_count") or 0),
-            "p1_count": int(findings.get("p1_count") or 0),
-            "p2_count": int(findings.get("p2_count") or 0),
-            "p3_count": int(findings.get("p3_count") or 0),
-            "duration_s": round(float(duration_s or 0.0), 3),
-            "model": model or "",
-            "error": (error or None) and str(error)[:200] or None,
-            "head_sha": head_sha or "",
-            "findings": _coerce_finding_details(finding_details),
-        }
-        # Optional enrichment fields: omitted entirely when absent so older
-        # records and non-review commands keep their shape.
-        if score is not None:
-            try:
-                record["score"] = round(
-                    max(0.0, min(SCORE_BASE, float(score))), 1)
-            except (TypeError, ValueError):
-                pass
-        verdict = score_verdict(record.get("score"),
-                                int(findings.get("p0_count") or 0))
-        if verdict:
-            record["verdict"] = verdict
-        author_text = _clip_text(author, _MAX_TEXT_FIELD_CHARS)
-        if author_text:
-            record["author"] = author_text
-        if isinstance(triage, dict) and triage:
-            record["triage"] = triage
-        if isinstance(outdated, dict) and outdated:
-            record["outdated"] = outdated
-        if isinstance(token_usage, dict):
-            for key in TOKEN_USAGE_INT_FIELDS:
-                value = token_usage.get(key)
-                if value is None or isinstance(value, bool):
-                    continue
-                try:
-                    record[key] = int(value)
-                except (TypeError, ValueError):
-                    continue
-            cost = token_usage.get("cost_usd")
-            if cost is not None and not isinstance(cost, bool):
-                try:
-                    record["cost_usd"] = round(float(cost), 6)
-                except (TypeError, ValueError):
-                    pass
-        _bound_record_size(record)
-        target = path or runs_path()
-        with _lock:
-            _append_run_line(target, record)
-            _cap_runs_file(target)
-        try:
-            _note_alert_outcome(repo, pr, record["command"], outcome, record["error"])
-        except Exception as e:
-            get_logger().warning(
-                f"Failed to update review-failure alert state: {type(e).__name__}: {e}"
-            )
+        record = _build_run_record(
+            repo, pr, command=command, level=level, trigger=trigger,
+            outcome=outcome, findings=findings,
+            finding_details=finding_details, duration_s=duration_s,
+            model=model, error=error, head_sha=head_sha, score=score,
+            author=author, triage=triage, outdated=outdated,
+            token_usage=token_usage)
+        _persist_run_record(path or runs_path(), record, repo, pr)
+        return record
+    except Exception as e:
+        get_logger().warning(
+            f"Failed to record review run: {type(e).__name__}: {e}"
+        )
+        return None
+
+
+async def record_review_run_async(
+    repo: str,
+    pr,
+    *,
+    command: str,
+    level: str = "",
+    trigger: str = "command",
+    outcome: str,
+    findings: dict | None = None,
+    finding_details: list | None = None,
+    duration_s: float = 0.0,
+    model: str = "",
+    error: str | None = None,
+    head_sha: str = "",
+    score: float | None = None,
+    author: str = "",
+    triage: dict | None = None,
+    outdated: dict | None = None,
+    token_usage: dict | None = None,
+    path: Path | None = None,
+) -> dict | None:
+    """Async twin of :func:`record_review_run` for callers on the event loop.
+
+    Builds the identical record, then offloads the locked JSONL append/cap
+    and the alert-state file update to a worker thread via
+    ``asyncio.to_thread`` so review completion does not block the loop. Same
+    never-raises contract and return value as the sync version.
+    """
+    try:
+        record = _build_run_record(
+            repo, pr, command=command, level=level, trigger=trigger,
+            outcome=outcome, findings=findings,
+            finding_details=finding_details, duration_s=duration_s,
+            model=model, error=error, head_sha=head_sha, score=score,
+            author=author, triage=triage, outdated=outdated,
+            token_usage=token_usage)
+        await asyncio.to_thread(
+            _persist_run_record, path or runs_path(), record, repo, pr)
         return record
     except Exception as e:
         get_logger().warning(

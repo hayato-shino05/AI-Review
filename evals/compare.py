@@ -111,16 +111,52 @@ def summarize_run(data: dict, label: str | None = None,
     }
 
 
+def _pct_delta(value, baseline) -> float | None:
+    """Relative change of `value` vs `baseline`; None when either side is
+    missing or the baseline is zero (a % of zero is undefined)."""
+    v = _num(value)
+    b = _num(baseline)
+    if v is None or b is None or b == 0:
+        return None
+    return (v - b) / b
+
+
 def compare_runs(rows: list[dict]) -> list[dict]:
-    """Identity pass-through kept as the aggregation seam for tests/consumers:
-    rows arrive already summarized; ordering is input order (callers sort)."""
-    return list(rows)
+    """Annotate each summarized row with deltas vs the FIRST row (baseline).
+
+    Adds ``delta_tokens_pct`` / ``delta_cost_pct`` (relative change vs the
+    baseline run's total_tokens / cost_usd) and ``delta_pass_rate``
+    (absolute pass-rate difference, as a fraction — render as percentage
+    points). The baseline row itself gets None deltas. Rows are copied, not
+    mutated; input order is preserved (callers sort before calling).
+    """
+    out = []
+    base = rows[0] if rows else {}
+    for i, r in enumerate(rows):
+        row = dict(r)
+        if i == 0:
+            row["delta_tokens_pct"] = None
+            row["delta_cost_pct"] = None
+            row["delta_pass_rate"] = None
+        else:
+            row["delta_tokens_pct"] = _pct_delta(
+                r.get("total_tokens"), base.get("total_tokens"))
+            row["delta_cost_pct"] = _pct_delta(
+                r.get("cost_usd"), base.get("cost_usd"))
+            bp, rp = _num(base.get("pass_rate")), _num(r.get("pass_rate"))
+            row["delta_pass_rate"] = (
+                rp - bp if bp is not None and rp is not None else None
+            )
+        out.append(row)
+    return out
 
 
 def to_markdown(rows: list[dict]) -> str:
+    # ASCII-only headers: stdout may be a cp1252 console on Windows.
     header = ("| Run | Model | Cases | Pass rate | Recall | Judge | "
-              "Avg tokens | Avg duration | Cost | Flaky |")
-    sep = "|" + "---|" * 10
+              "Avg tokens | Avg duration | Cost | Flaky | "
+              "dTokens | dCost | dPass |")
+    sep = "|" + "---|" * 13
     lines = [header, sep]
     for r in rows:
         def fmt_pct(v):
@@ -138,12 +174,22 @@ def to_markdown(rows: list[dict]) -> str:
         def fmt_judge(v):
             return "-" if v is None else f"{v:.2f}"
 
+        def fmt_delta_pct(v):
+            return "-" if v is None else f"{v * 100:+.1f}%"
+
+        def fmt_delta_pp(v):
+            # pass-rate delta is an absolute difference -> percentage points
+            return "-" if v is None else f"{v * 100:+.0f}pp"
+
         lines.append(
             f"| {r.get('label') or '-'} | {r.get('model') or '-'} | "
             f"{fmt_num(r.get('cases'))} | {fmt_pct(r.get('pass_rate'))} | "
             f"{fmt_pct(r.get('recall_rate'))} | {fmt_judge(r.get('judge_score'))} | "
             f"{fmt_num(r.get('avg_tokens'))} | {fmt_dur(r.get('avg_duration_s'))} | "
-            f"{fmt_cost(r.get('cost_usd'))} | {fmt_num(r.get('flaky_count'))} |"
+            f"{fmt_cost(r.get('cost_usd'))} | {fmt_num(r.get('flaky_count'))} | "
+            f"{fmt_delta_pct(r.get('delta_tokens_pct'))} | "
+            f"{fmt_delta_pct(r.get('delta_cost_pct'))} | "
+            f"{fmt_delta_pp(r.get('delta_pass_rate'))} |"
         )
     return "\n".join(lines)
 

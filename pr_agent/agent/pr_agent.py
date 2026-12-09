@@ -421,8 +421,8 @@ def _tool_pr_author(tool) -> str:
     return ""
 
 
-def _record_review_run(action: str, pr_url: str, tool, outcome: str,
-                       error: str | None, details) -> None:
+async def _record_review_run(action: str, pr_url: str, tool, outcome: str,
+                             error: str | None, details) -> None:
     """Append the finished run to the structured store; never raises."""
     try:
         repo, pr = review_run_store.parse_repo_pr(pr_url)
@@ -498,7 +498,7 @@ def _record_review_run(action: str, pr_url: str, tool, outcome: str,
                     token_usage = None
             except Exception:
                 token_usage = None
-        review_run_store.record_review_run(
+        await review_run_store.record_review_run_async(
             repo,
             pr,
             command=action,
@@ -691,8 +691,8 @@ class PRAgent:
             # without this it would be invisible or, worse, miscounted.
             if review_run_store.parse_repo_pr(pr_url)[0]:
                 init_run_details()
-                _record_review_run(action, pr_url, None, "failure",
-                                   "unknown_command", get_run_details())
+                await _record_review_run(action, pr_url, None, "failure",
+                                         "unknown_command", get_run_details())
             return False
 
         # Only after validation: an unknown action is arbitrary user input and
@@ -761,7 +761,7 @@ class PRAgent:
             _record_token_metrics(action, _git_provider)
             if propagate_tool_errors is not None:
                 settings.set("CONFIG.PROPAGATE_TOOL_ERRORS", previous_propagation)
-            _record_review_run(action, pr_url, run_tool, run_outcome, run_error, details)
+            await _record_review_run(action, pr_url, run_tool, run_outcome, run_error, details)
 
     async def handle_request(
         self, pr_url, request, notify=None, propagate_tool_errors: bool | None = None

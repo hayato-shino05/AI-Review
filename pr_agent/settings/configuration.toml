@@ -44,7 +44,7 @@ repo_context_files = ["AGENTS.md"] # Repository-relative files (e.g. AGENTS.md, 
 # reads, and the resolved default branch head on GitHub, so a default-branch push invalidates
 # cached content within the TTL. Providers without commit resolution key on a branch name or None.
 repo_context_from_default_branch = true # Read repo context files from the repository default branch (trusts only default-branch content). Set to false to read from the PR target branch instead.
-repo_context_max_lines = 500 # Maximum total rendered lines for repo context, including wrapper tags
+repo_context_max_lines = 300 # Maximum total rendered lines for repo context, including wrapper tags
 repo_context_max_glob_matches = 20 # Maximum number of files one repo_context_files glob entry (e.g. "docs/adr/*.md") expands to, in name order; each match is one file fetch. A repository's .pr_agent.toml may set it, comment arguments cannot. Clamped to 100. Matches still share the repo_context_max_lines budget.
 repo_context_sibling_repos = [] # Host-only list of approved sibling repository identifiers (GitHub owner/repo, GitLab group/project or numeric ID strings) that repo_context_files sibling entries may select. On GitHub and GitLab, this also approves repositories for cross-repository issue and ticket context. Empty disables sibling reads. Approve only repositories whose content may be disclosed in consuming PRs, because the actor check bounds who triggers a read, not who chose the target or where the output lands. Repository settings and comment arguments cannot change this list. Canonical identities and owning namespaces are checked after resolution
 repo_context_max_sibling_files = 5 # Maximum number of sibling-repository files fetched per repo-context build. The fetch count is bounded separately from repo_context_max_lines so selected sibling files cannot trigger an unbounded number of cross-repository calls; sibling files still compete for the repo_context_max_lines budget. Host-only (cannot be raised by a repository's .pr_agent.toml or a comment command) and clamped to a hard ceiling of 20 fetches per build.
@@ -312,6 +312,14 @@ finding_verification_enabled=true
 finding_verification_batch_size=15 # findings per verification call
 finding_verification_timeout_seconds=120 # timeout per verification call
 finding_verification_total_timeout_seconds=180 # wall-clock cap across all verification batches
+# Tiny-PR fast path: when the diff contains fewer hunks than this threshold, skip
+# the second-pass finding-verification LLM call (a tiny diff's findings are cheap
+# to re-check by eye). 0 (default) disables the gate. repo_context and all other
+# review stages are unaffected; a diff with no hunks never qualifies.
+tiny_pr_hunks_threshold=0
+# Line numbers in the review prompt's diff-hunk format (~15% larger prompt).
+# Keep true (default): findings cite start_line/end_line against this numbering.
+include_line_numbers=true
 # Verifier prompt framing: "current" (default), "reflector", "repo", or "evidence".
 # "evidence" requires CONFIRMED to rest on direct proof in the shown code and
 # DROPS INSUFFICIENT_EVIDENCE findings — higher precision on speculative
@@ -447,7 +455,7 @@ enable_pr_description=true # adds a section with an AI-generated summary of the 
 final_update_message = true
 enable_help_text=false
 enable_help_comment=false
-enable_pr_diagram=true # adds a section with a diagram of the PR changes
+enable_pr_diagram=false # adds a section with a diagram of the PR changes (extra model call; opt in)
 pr_diagram_direction='adaptive' # 'adaptive', 'LR', 'TD'. 'adaptive' picks the direction from the shape of the diagram
 pr_diagram_direction_threshold=5 # with 'adaptive', a chain longer than this many nodes is drawn top-down
 # describe as comment
@@ -924,7 +932,7 @@ uri = "./lancedb"
 # See https://github.com/The-PR-Agent/pr-agent/issues/2384
 enabled = true
 paths = ["/opt/AI-Review/skills", "skills"] # directories to scan recursively for "*/SKILL.md"; supports ~ and $VAR
-max_skills_tokens = 8000 # token budget for the combined skills_context block
+max_skills_tokens = 4000 # token budget for the combined skills_context block
 
 [artifacts]
 # Enable artifact injection into tool prompts (off by default; auto-enabled when artifact_path input is set)

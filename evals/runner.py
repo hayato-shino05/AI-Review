@@ -152,14 +152,25 @@ _RUN_DETAILS_MODEL_RE = re.compile(r"^- Models?:\s*(.+?)\s*$", re.MULTILINE)
 _RUN_DETAILS_COST_RE = re.compile(
     r"Estimated API cost:\s*(?:<\s*)?\$?(\d+(?:\.\d+)?)", re.MULTILINE
 )
+# Additional footer lines emitted by show_run_details (run_output.py):
+#   "- Tokens: 12,340 in / 1,205 out / 13,545 total"
+#   "- AI calls: 3"
+#   "- Time cost: 12.3s"
+_RUN_DETAILS_TOKENS_RE = re.compile(r"^- Tokens:\s*(.+?)\s*$", re.MULTILINE)
+_RUN_DETAILS_TOKEN_PART_RE = re.compile(r"([\d,]+)\s*(in|out|total)")
+_RUN_DETAILS_AI_CALLS_RE = re.compile(r"^- AI calls:\s*(\d+)\s*$", re.MULTILINE)
+_RUN_DETAILS_TIME_RE = re.compile(r"^- Time cost:\s*([\d.]+)s", re.MULTILINE)
 
 
 def _parse_run_details(text: str) -> dict:
-    """Extract model + estimated cost from the run-details markdown footer.
+    """Extract model, token totals, AI-call count, time cost and estimated
+    cost from the run-details markdown footer.
 
     ``<$$0.01`` (unpriced/rounded-to-zero cost) records the displayed 0.01 —
-    an upper bound, not an exact figure. Returns {} keys absent when the
-    footer was not emitted (e.g. older pipeline or flag disabled).
+    an upper bound, not an exact figure. Token/AI-call/time keys are absent
+    when the footer was not emitted or the provider reported no usage.
+    Returns {} keys absent when the footer was not emitted (e.g. older
+    pipeline or flag disabled).
     """
     out: dict = {}
     if not text:
@@ -175,7 +186,115 @@ def _parse_run_details(text: str) -> dict:
             out["cost_usd"] = float(c.group(1))
         except ValueError:
             pass
+    t = _RUN_DETAILS_TOKENS_RE.search(text)
+    if t:
+        tokens = {}
+        for value, label in _RUN_DETAILS_TOKEN_PART_RE.findall(t.group(1)):
+            try:
+                tokens[{"in": "prompt_tokens", "out": "completion_tokens",
+                        "total": "total_tokens"}[label]] = int(value.replace(",", ""))
+            except ValueError:
+                pass
+        if tokens:
+            out["tokens"] = tokens
+    calls = _RUN_DETAILS_AI_CALLS_RE.search(text)
+    if calls:
+        out["ai_calls"] = int(calls.group(1))
+    tm = _RUN_DETAILS_TIME_RE.search(text)
+    if tm:
+        try:
+            out["time_cost_seconds"] = float(tm.group(1))
+        except ValueError:
+            pass
     return out
+
+
+# --- Per-stage token breakdown ---------------------------------------------
+# pr_agent's --json-output currently exposes only AGGREGATE usage
+# (pr_reviewer.py writes structured_data["usage"] = {prompt, completion,
+# total} summed over every AI call) and the run-details footer prints the
+# same totals plus an "AI calls" count — no per-call/per-stage records.
+# _extract_stage_tokens is the parsing side of result["stage_tokens"]: it
+# recognises a breakdown if a future/alternate pipeline emits one, and
+# returns {} (never fabricated zeros) when none is present.
+
+_STAGE_NAME_KEYS = ("stage", "name", "stage_name", "call", "label")
+_STAGE_TOKEN_KEYS = {
+    "prompt_tokens": ("prompt_tokens", "input_tokens", "prompt"),
+    "completion_tokens": ("completion_tokens", "output_tokens", "completion"),
+    "total_tokens": ("total_tokens", "tokens"),
+}
+_STAGE_CONTAINER_KEYS = ("stage_tokens", "stage_usage", "stages", "ai_calls", "calls")
+
+
+def _stage_token_entry(record: dict) -> dict | None:
+    """Normalise one per-stage record to {prompt, completion, total} tokens."""
+    if not isinstance(record, dict):
+        return None
+    entry = {}
+    for canonical, aliases in _STAGE_TOKEN_KEYS.items():
+        for key in aliases:
+            value = record.get(key)
+            if isinstance(value, bool):
+                continue
+            if isinstance(value, (int, float)):
+                entry[canonical] = int(value)
+                break
+            if isinstance(value, dict):  # nested usage object
+                inner = value.get(canonical) or value.get(key)
+                if isinstance(inner, (int, float)) and not isinstance(inner, bool):
+                    entry[canonical] = int(inner)
+                    break
+    if not entry:
+        return None
+    if "total_tokens" not in entry:
+        entry["total_tokens"] = entry.get("prompt_tokens", 0) + entry.get(
+            "completion_tokens", 0)
+    return entry
+
+
+def _extract_stage_tokens(structured) -> dict:
+    """Per-stage token breakdown from the pipeline's --json-output payload.
+
+    Accepts either a mapping ``{stage_name: {tokens...}|number}`` or a list
+    of records carrying a stage name plus token counts, under any of
+    ``stage_tokens``/``stage_usage``/``stages``/``ai_calls``/``calls``.
+    Returns {} when the payload has no breakdown — an empty dict means
+    "not reported", NOT "zero tokens spent".
+    """
+    if not isinstance(structured, dict):
+        return {}
+    for key in _STAGE_CONTAINER_KEYS:
+        container = structured.get(key)
+        if isinstance(container, dict):
+            out = {}
+            for stage, value in container.items():
+                if isinstance(value, dict):
+                    entry = _stage_token_entry(value)
+                elif isinstance(value, (int, float)) and not isinstance(value, bool):
+                    entry = {"total_tokens": int(value)}
+                else:
+                    entry = None
+                if entry is not None:
+                    out[str(stage)] = entry
+            if out:
+                return out
+        elif isinstance(container, list):
+            out = {}
+            for record in container:
+                if not isinstance(record, dict):
+                    continue
+                entry = _stage_token_entry(record)
+                if entry is None:
+                    continue
+                stage = next(
+                    (str(record[k]) for k in _STAGE_NAME_KEYS if record.get(k)),
+                    f"call_{len(out) + 1}",
+                )
+                out[stage] = entry
+            if out:
+                return out
+    return {}
 
 
 def _config_snapshot(corpus_path: Path, total_cases: int, *, dry_run: bool, no_llm: bool,
@@ -366,6 +485,8 @@ def _run_pipeline_review(case: dict, work_dir: Path, model: str | None = None) -
             "error": f"subprocess timeout ({CASE_TIMEOUT_SECONDS}s)",
             "model": None,
             "cost_usd": None,
+            "run_details": {},
+            "stage_tokens": {},
         }
     duration = round(time.perf_counter() - start, 3)
 
@@ -411,6 +532,12 @@ def _run_pipeline_review(case: dict, work_dir: Path, model: str | None = None) -
         # can differ from the requested `model` when the fallback chain fired.
         "model": run_details.get("model") or model,
         "cost_usd": run_details.get("cost_usd"),
+        # Full parsed run-details footer (tokens totals, ai_calls, time cost)
+        # for consumers that want more than model/cost.
+        "run_details": run_details,
+        # Per-stage token breakdown; {} until pr_agent emits per-call records
+        # (today only aggregate `usage` exists — see _extract_stage_tokens).
+        "stage_tokens": _extract_stage_tokens(structured),
     }
 
 
@@ -475,8 +602,13 @@ def _judge_tolerant(ground_truth: str, review_output: str) -> dict:
             # this fallback duplicates judge.py's transport, not its logic).
             jm.apply_evidence_cap(result, ground_truth)
             result["_judge_transport"] = "tolerant-fallback"
-            if isinstance(data.get("usage"), dict):
-                result["_usage"] = data["usage"]
+            # Same usage policy as judge.judge(): real `usage` when the gateway
+            # returns it, otherwise a flagged chars/4 estimate (never null).
+            usage = data.get("usage")
+            if isinstance(usage, dict):
+                result["_usage"] = usage
+            else:
+                result["_usage"] = jm._estimate_usage(prompt, content)
             return result
         except Exception as exc:  # noqa: BLE001
             last_error = str(exc)
@@ -837,6 +969,8 @@ def _run_case(case: dict, work_dir: Path, model: str | None = None) -> dict:
             ),
             "model": pipeline.get("model") or model,
             "cost_usd": pipeline.get("cost_usd"),
+            "run_details": pipeline.get("run_details") or {},
+            "stage_tokens": pipeline.get("stage_tokens") or {},
             "tier": _case_tier(case),
         }
     except Exception as exc:  # noqa: BLE001
@@ -858,6 +992,8 @@ def _run_case(case: dict, work_dir: Path, model: str | None = None) -> dict:
             "judge_cached": False,
             "model": model,
             "cost_usd": None,
+            "run_details": {},
+            "stage_tokens": {},
             "tier": _case_tier(case),
         }
     # stderr only: stdout must stay pure JSON summary for downstream parsers.

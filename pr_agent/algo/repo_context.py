@@ -1,7 +1,9 @@
 import fnmatch
 import re
+import threading
 import time
-from collections import OrderedDict
+from collections import OrderedDict, deque
+from concurrent.futures import ThreadPoolExecutor
 from html import escape
 
 from pr_agent.algo.setting_utils import _as_bool_setting
@@ -39,30 +41,36 @@ class _RepoContextCache:
         self._max_size = max(1, int(max_size))
         self._ttl_seconds = max(0, int(ttl_seconds))
         self._entries = OrderedDict()
+        # Repo-context file fetches now run on worker threads, so the
+        # process-level caches must tolerate concurrent get/setitem.
+        self._lock = threading.Lock()
 
     def copy(self):
         cache = type(self)(max_size=self._max_size, ttl_seconds=self._ttl_seconds)
-        cache._entries = self._entries.copy()
+        with self._lock:
+            cache._entries = self._entries.copy()
         return cache
 
     def get(self, key, default=None):
-        entry = self._entries.get(key)
-        if entry is None:
-            return default
+        with self._lock:
+            entry = self._entries.get(key)
+            if entry is None:
+                return default
 
-        value, expires_at = entry
-        if expires_at <= time.monotonic():
-            del self._entries[key]
-            return default
+            value, expires_at = entry
+            if expires_at <= time.monotonic():
+                del self._entries[key]
+                return default
 
-        self._entries.move_to_end(key)
-        return value
+            self._entries.move_to_end(key)
+            return value
 
     def __setitem__(self, key, value):
-        self._entries[key] = (value, time.monotonic() + self._ttl_seconds)
-        self._entries.move_to_end(key)
-        while len(self._entries) > self._max_size:
-            self._entries.popitem(last=False)
+        with self._lock:
+            self._entries[key] = (value, time.monotonic() + self._ttl_seconds)
+            self._entries.move_to_end(key)
+            while len(self._entries) > self._max_size:
+                self._entries.popitem(last=False)
 
 
 _repo_context_process_cache = _RepoContextCache()
@@ -399,6 +407,70 @@ def _get_repo_file_content_cached(git_provider, state, file_path, from_default_b
     return content
 
 
+# Upper bound on concurrent provider file fetches during a repo-context build.
+# Each in-flight entry is one API call; the cap keeps a long repo_context_files
+# list from stampeding the provider while still overlapping round-trips.
+_REPO_FILE_FETCH_MAX_INFLIGHT = 8
+
+
+def _prepare_local_fetch_state(git_provider, state, from_default_branch) -> None:
+    """Resolve the per-file cache key/ref on the caller thread before submit.
+
+    ``_get_repo_file_content_cached`` resolves ``state.repo_file_cache_key``
+    and ``state.context_ref`` lazily on first use; doing that inside worker
+    threads would race, so the one-time resolution happens here while the
+    loader still runs single-threaded.
+    """
+    if state.repo_file_cache_key is _REPO_FILE_CACHE_UNSET:
+        state.repo_file_cache_key = _repo_file_cache_repo_key(git_provider)
+    if (state.repo_file_cache_key is not None
+            and state.context_ref is _REPO_FILE_CACHE_UNSET):
+        _file_cache_ref(git_provider, state, from_default_branch)
+
+
+def _fetch_repo_context_file(git_provider, state, from_default_branch, kind, key):
+    """Worker-thread fetch for one repo-context file (sibling or local)."""
+    if kind == "sibling":
+        repo_id, file_path = key
+        return git_provider.get_sibling_repo_file_content(repo_id, file_path)
+    return _get_repo_file_content_cached(
+        git_provider, state, key, from_default_branch)
+
+
+def _repo_context_fetch_result(state, kind, key, future):
+    """Resolve one completed fetch into a ``(label, content)`` pair or None.
+
+    Applies exactly the sequential loader's error handling — a failed fetch
+    flags ``state.had_fetch_error`` and logs, an empty/missing file only logs
+    at debug — so one bad file never aborts the rest and the rendered output
+    is unchanged.
+    """
+    label = f"{key[0]}/{key[1]}" if kind == "sibling" else key
+    try:
+        content = future.result()
+    except Exception as e:
+        state.had_fetch_error = True
+        if kind == "sibling":
+            repo_id, file_path = key
+            # A sibling fetch can fail after the provider resolved ids, so keep
+            # the full traceback; a flat warning hides which request failed.
+            get_logger().exception(
+                f"Failed to load sibling repo context file: {repo_id}:{file_path}"
+            )
+        else:
+            get_logger().warning(
+                f"Failed to load repo context file: {key}",
+                artifact={"error": str(e)})
+        return None
+    if not content:
+        get_logger().debug(f"Repo context file is empty or missing: {label}")
+        return None
+    if isinstance(content, bytes):
+        content = content.decode("utf-8", errors="replace")
+    state.had_content = True
+    return label, str(content).rstrip()
+
+
 def _iter_repo_context_files(
     git_provider, context_files: list, from_default_branch: bool | None = None, *, state=None
 ):
@@ -413,103 +485,114 @@ def _iter_repo_context_files(
     sibling_fetch_attempts = 0
     seen_sibling_pairs = set()
     seen_local_paths = set()
-    for entry in context_files:
-        if isinstance(entry, list):
-            for alternative in entry:
-                if not isinstance(alternative, str):
+    # File fetches run on a bounded worker pool instead of one serial API call
+    # per file. ``pending`` holds (kind, key, future) in submission order and
+    # results are consumed strictly oldest-first, so the yield order, the
+    # sibling-fetch cap, dedup sets, and per-file error handling are identical
+    # to the sequential loader. At most _REPO_FILE_FETCH_MAX_INFLIGHT fetches
+    # are in flight, which bounds the lookahead past the line-budget stop —
+    # files beyond it may be fetched (and cached) but are never rendered and
+    # never affect had_fetch_error/had_content.
+    executor = ThreadPoolExecutor(
+        max_workers=_REPO_FILE_FETCH_MAX_INFLIGHT,
+        thread_name_prefix="repo-context-fetch",
+    )
+    pending = deque()
+
+    def _drain_oldest():
+        kind, key, future = pending.popleft()
+        result = _repo_context_fetch_result(state, kind, key, future)
+        return result
+
+    try:
+        for entry in context_files:
+            if isinstance(entry, list):
+                for alternative in entry:
+                    if not isinstance(alternative, str):
+                        get_logger().warning(
+                            "Ignoring repo context alternative: alternatives must be local file paths",
+                            artifact={"entry": alternative},
+                        )
+                        continue
+                    found_content = False
+                    for label, content in _iter_repo_context_files(
+                        git_provider, [alternative], from_default_branch, state=state
+                    ):
+                        found_content = True
+                        if label not in seen_local_paths:
+                            seen_local_paths.add(label)
+                            yield label, content
+                    if found_content:
+                        break
+                continue
+            repo_id, file_path = _parse_repo_context_file_entry(entry)
+            if not file_path:
+                if isinstance(entry, str) and not entry.strip():
+                    get_logger().warning("Skipping invalid repo context file path", artifact={"file_path": entry})
+                else:
                     get_logger().warning(
-                        "Ignoring repo context alternative: alternatives must be local file paths",
-                        artifact={"entry": alternative},
+                        "Ignoring malformed repo context entry (expected a local file path or a "
+                        "{'repo_id': ..., 'file_path': ...} sibling entry)",
+                        artifact={"entry": entry},
+                    )
+                continue
+            if repo_id is not None:
+                if not _provider_supports_sibling_repo_context(git_provider):
+                    get_logger().warning(
+                        f"{type(git_provider).__name__} does not support sibling repository context; "
+                        f"skipping {repo_id}:{file_path}"
                     )
                     continue
-                found_content = False
-                for label, content in _iter_repo_context_files(
-                    git_provider, [alternative], from_default_branch, state=state
-                ):
-                    found_content = True
-                    if label not in seen_local_paths:
-                        seen_local_paths.add(label)
-                        yield label, content
-                if found_content:
-                    break
-            continue
-        repo_id, file_path = _parse_repo_context_file_entry(entry)
-        if not file_path:
-            if isinstance(entry, str) and not entry.strip():
-                get_logger().warning("Skipping invalid repo context file path", artifact={"file_path": entry})
+                sibling_pair = (repo_id, file_path)
+                if sibling_pair in seen_sibling_pairs:
+                    # Duplicate entries must not consume the fetch cap (or the rendered budget):
+                    # fetch each unique sibling file once and let the cap bound the real work.
+                    get_logger().debug(f"Skipping duplicate sibling repo context file: {repo_id}:{file_path}")
+                    continue
+                seen_sibling_pairs.add(sibling_pair)
+                if sibling_fetch_attempts >= max_siblings:
+                    get_logger().warning(
+                        f"Stopping repo context at {max_siblings} sibling fetch attempt(s) ("
+                        f"config.repo_context_max_sibling_files); skipping {repo_id}:{file_path}"
+                    )
+                    continue
+                sibling_fetch_attempts += 1
+                kind, key = "sibling", sibling_pair
             else:
-                get_logger().warning(
-                    "Ignoring malformed repo context entry (expected a local file path or a "
-                    "{'repo_id': ..., 'file_path': ...} sibling entry)",
-                    artifact={"entry": entry},
-                )
-            continue
-        if repo_id is not None:
-            if not _provider_supports_sibling_repo_context(git_provider):
-                get_logger().warning(
-                    f"{type(git_provider).__name__} does not support sibling repository context; "
-                    f"skipping {repo_id}:{file_path}"
-                )
-                continue
-            sibling_pair = (repo_id, file_path)
-            if sibling_pair in seen_sibling_pairs:
-                # Duplicate entries must not consume the fetch cap (or the rendered budget):
-                # fetch each unique sibling file once and let the cap bound the real work.
-                get_logger().debug(f"Skipping duplicate sibling repo context file: {repo_id}:{file_path}")
-                continue
-            seen_sibling_pairs.add(sibling_pair)
-            if sibling_fetch_attempts >= max_siblings:
-                get_logger().warning(
-                    f"Stopping repo context at {max_siblings} sibling fetch attempt(s) ("
-                    f"config.repo_context_max_sibling_files); skipping {repo_id}:{file_path}"
-                )
-                continue
-            sibling_fetch_attempts += 1
-            try:
-                content = git_provider.get_sibling_repo_file_content(repo_id, file_path)
-            except Exception:
-                state.had_fetch_error = True
-                # A sibling fetch can fail after the provider resolved ids, so keep the full
-                # traceback; a flat warning hides which request failed and why.
-                get_logger().exception(
-                    f"Failed to load sibling repo context file: {repo_id}:{file_path}"
-                )
-                continue
-            # Render the file under its sibling path so the model sees where it came from.
-            label = f"{repo_id}/{file_path}"
-        else:
-            if file_path in seen_local_paths:
-                get_logger().debug(f"Skipping duplicate local repo context file: {file_path}")
-                continue
-            seen_local_paths.add(file_path)
-            if isinstance(entry, str) and _SIBLING_REPO_SEPARATOR in entry:
-                # A ':' inside a plain local path used to read as a sibling entry. Structured
-                # {"repo_id", "file_path"} dicts are the only sibling form now, so hint at the
-                # migration instead of silently splitting on ':'.
-                get_logger().warning(
-                    "repo context file path contains ':' and is read as a local file; use a "
-                    "structured {'repo_id': ..., 'file_path': ...} entry in repo_context_files to "
-                    "load a sibling repository file",
-                    artifact={"file_path": entry},
-                )
-            try:
-                content = _get_repo_file_content_cached(
-                    git_provider, state, file_path, from_default_branch)
-            except Exception as e:
-                state.had_fetch_error = True
-                get_logger().warning(f"Failed to load repo context file: {file_path}", artifact={"error": str(e)})
-                continue
-            label = file_path
-
-        if not content:
-            get_logger().debug(f"Repo context file is empty or missing: {label}")
-            continue
-
-        if isinstance(content, bytes):
-            content = content.decode("utf-8", errors="replace")
-
-        state.had_content = True
-        yield label, str(content).rstrip()
+                if file_path in seen_local_paths:
+                    get_logger().debug(f"Skipping duplicate local repo context file: {file_path}")
+                    continue
+                seen_local_paths.add(file_path)
+                if isinstance(entry, str) and _SIBLING_REPO_SEPARATOR in entry:
+                    # A ':' inside a plain local path used to read as a sibling entry. Structured
+                    # {"repo_id", "file_path"} dicts are the only sibling form now, so hint at the
+                    # migration instead of silently splitting on ':'.
+                    get_logger().warning(
+                        "repo context file path contains ':' and is read as a local file; use a "
+                        "structured {'repo_id': ..., 'file_path': ...} entry in repo_context_files to "
+                        "load a sibling repository file",
+                        artifact={"file_path": entry},
+                    )
+                _prepare_local_fetch_state(git_provider, state, from_default_branch)
+                kind, key = "local", file_path
+            # Keep the in-flight window bounded: when it is full, block on the
+            # oldest fetch and yield its result before submitting the next.
+            while len(pending) >= _REPO_FILE_FETCH_MAX_INFLIGHT:
+                result = _drain_oldest()
+                if result is not None:
+                    yield result
+            pending.append((kind, key, executor.submit(
+                _fetch_repo_context_file, git_provider, state,
+                from_default_branch, kind, key)))
+        while pending:
+            result = _drain_oldest()
+            if result is not None:
+                yield result
+    finally:
+        # cancel_futures drops queued-but-unstarted fetches when the consumer
+        # stops early (e.g. the line budget); already-running fetches finish
+        # harmlessly and only populate the per-file content cache.
+        executor.shutdown(wait=False, cancel_futures=True)
 
 
 def _load_repo_context_files(

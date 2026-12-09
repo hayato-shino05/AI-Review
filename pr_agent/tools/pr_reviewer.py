@@ -278,6 +278,15 @@ def _as_bool(value) -> bool:
     return False
 
 
+def _review_include_line_numbers() -> bool:
+    """``pr_reviewer.include_line_numbers`` (default on): line numbers in the
+    review prompt's diff-hunk format. Accepts string booleans from env overrides."""
+    value = get_settings().pr_reviewer.get("include_line_numbers", True)
+    if isinstance(value, str):
+        return _as_bool(value)
+    return bool(value)
+
+
 def _redact_prompt_text(value):
     """Redact secret-shaped content in untrusted prompt variables.
 
@@ -1025,7 +1034,7 @@ class PRReviewer:
             "enable_custom_labels": get_settings().config.enable_custom_labels,
             "is_ai_metadata": is_ai_metadata,
             "diff_hunk_format": render_diff_hunk_format(
-                include_line_numbers=True,
+                include_line_numbers=_review_include_line_numbers(),
                 include_ai_metadata=is_ai_metadata,
             ),
             "related_tickets": get_settings().get('related_tickets', []),
@@ -2404,6 +2413,8 @@ class PRReviewer:
                 return
             if not _finding_verification_enabled(get_settings().pr_reviewer):
                 return
+            if self._verification_skipped_for_tiny_pr():
+                return
             extra_context = ""
             try:
                 from pr_agent.algo.crossfile_context import collect_crossfile_context
@@ -3142,6 +3153,28 @@ class PRReviewer:
             return len(re.findall(r"(?m)^@@", diff))
         except Exception:
             return 0
+
+    def _verification_skipped_for_tiny_pr(self) -> bool:
+        """``pr_reviewer.tiny_pr_hunks_threshold`` > 0 skips the verifier LLM pass
+        on diffs smaller than the threshold (default 0 = disabled).
+
+        Only the finding-verification stage is skipped; repo_context and every
+        other review stage are unaffected. A diff with no hunks never qualifies,
+        so a diff-fetch failure cannot silently skip verification of real findings.
+        """
+        try:
+            threshold = int(get_settings().pr_reviewer.get("tiny_pr_hunks_threshold", 0) or 0)
+        except (TypeError, ValueError):
+            threshold = 0
+        if threshold <= 0:
+            return False
+        num_hunks = self._pr_size_hunks()
+        if 0 < num_hunks < threshold:
+            get_logger().info(
+                "Skipping finding verification for tiny PR",
+                artifact={"hunks": num_hunks, "tiny_pr_hunks_threshold": threshold})
+            return True
+        return False
 
     def _repo_slug_for_settings(self) -> str:
         try:

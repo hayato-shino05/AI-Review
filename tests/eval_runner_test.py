@@ -547,3 +547,99 @@ class TestJudgeRetryClassification:
         res = runner._judge_with_retry("gt", "ro")
         assert res["verdict"] == "PASS"
         assert state["n"] == 2
+
+
+class TestParseRunDetailsExtended:
+    def test_tokens_ai_calls_time_cost(self):
+        md = (
+            "review\n\n- Model: m/x\n"
+            "- Tokens: 12,340 in / 1,205 out / 13,545 total\n"
+            "- Time cost: 12.3s\n"
+            "- AI calls: 3\n"
+            "- Estimated API cost: $0.0042 USD\n"
+        )
+        d = runner._parse_run_details(md)
+        assert d["tokens"] == {
+            "prompt_tokens": 12340,
+            "completion_tokens": 1205,
+            "total_tokens": 13545,
+        }
+        assert d["ai_calls"] == 3
+        assert d["time_cost_seconds"] == 12.3
+        assert d["cost_usd"] == 0.0042
+
+    def test_partial_token_line(self):
+        d = runner._parse_run_details("- Tokens: 500 total\n")
+        assert d["tokens"] == {"total_tokens": 500}
+
+    def test_no_token_lines(self):
+        d = runner._parse_run_details("- Model: m/x\n- AI calls: 2\n")
+        assert "tokens" not in d
+        assert d["ai_calls"] == 2
+
+
+class TestExtractStageTokens:
+    def test_aggregate_usage_is_not_a_breakdown(self):
+        # Today's --json-output shape: aggregate usage only -> {} (honest).
+        structured = {"review": {}, "usage": {"prompt_tokens": 10,
+                                              "completion_tokens": 5,
+                                              "total_tokens": 15}}
+        assert runner._extract_stage_tokens(structured) == {}
+
+    def test_dict_form(self):
+        structured = {"stage_tokens": {
+            "prep": {"prompt_tokens": 100, "completion_tokens": 10},
+            "review": {"total_tokens": 500},
+            "summarize": 42,
+        }}
+        out = runner._extract_stage_tokens(structured)
+        assert out["prep"]["total_tokens"] == 110
+        assert out["review"]["total_tokens"] == 500
+        assert out["summarize"] == {"total_tokens": 42}
+
+    def test_list_form_with_stage_names(self):
+        structured = {"ai_calls": [
+            {"stage": "diff_prep", "prompt_tokens": 10, "completion_tokens": 2},
+            {"name": "main_review", "tokens": 300},
+            {"prompt_tokens": "not-a-number"},  # no usable numbers -> skipped
+            "garbage",
+        ]}
+        out = runner._extract_stage_tokens(structured)
+        assert out["diff_prep"]["total_tokens"] == 12
+        assert out["main_review"]["total_tokens"] == 300
+        # non-numeric and non-dict records contribute nothing
+        assert len(out) == 2
+        assert all(isinstance(v, dict) for v in out.values())
+
+    def test_empty_and_non_dict_inputs(self):
+        assert runner._extract_stage_tokens(None) == {}
+        assert runner._extract_stage_tokens("x") == {}
+        assert runner._extract_stage_tokens({}) == {}
+        assert runner._extract_stage_tokens({"stage_tokens": {}}) == {}
+
+
+class TestRunCaseStageTokens:
+    def test_result_carries_stage_tokens_and_run_details(self, tmp_path, monkeypatch):
+        pipe = _pipeline({"review": {"key_issues_to_review": []}})
+        pipe["stage_tokens"] = {"prep": {"total_tokens": 7}}
+        pipe["run_details"] = {"ai_calls": 2, "tokens": {"total_tokens": 9}}
+        monkeypatch.setattr(runner, "_run_pipeline_review",
+                            lambda case, work_dir, model=None: pipe)
+        monkeypatch.setattr(runner, "_score_case",
+                            lambda case, pipeline: ({"verdict": "PASS",
+                                                     "overall": 5.0}, "PASS", 5.0))
+        case = {"id": "C-1", "severity": "P1", "ground_truth": BUG_GT}
+        result = runner._run_case(case, tmp_path)
+        assert result["stage_tokens"] == {"prep": {"total_tokens": 7}}
+        assert result["run_details"]["ai_calls"] == 2
+
+    def test_missing_keys_default_empty(self, tmp_path, monkeypatch):
+        # Older/mocked pipeline dicts without the new keys still work.
+        monkeypatch.setattr(runner, "_run_pipeline_review",
+                            lambda case, work_dir, model=None: _pipeline(None))
+        monkeypatch.setattr(runner, "_score_case",
+                            lambda case, pipeline: ({"error": "x"}, "FAIL", 0.0))
+        case = {"id": "C-2", "severity": "P1", "ground_truth": BUG_GT}
+        result = runner._run_case(case, tmp_path)
+        assert result["stage_tokens"] == {}
+        assert result["run_details"] == {}

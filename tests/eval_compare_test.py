@@ -2,6 +2,8 @@
 
 import json
 
+import pytest
+
 from evals import compare
 
 
@@ -141,3 +143,73 @@ class TestMain:
         bad = tmp_path / "bad.json"
         bad.write_text("not json", encoding="utf-8")
         assert compare.main([str(bad)]) == 2
+
+
+class TestCompareRunsDeltas:
+    def _rows(self):
+        base = compare.summarize_run(_run(
+            [{"case_id": "a", "verdict": "PASS",
+              "token_usage": {"total_tokens": 1000}, "cost_usd": 0.01}],
+            config={"model": "m/base"}))
+        other = compare.summarize_run(_run(
+            [{"case_id": "a", "verdict": "FAIL",
+              "token_usage": {"total_tokens": 1500}, "cost_usd": 0.005}],
+            config={"model": "m/other"}))
+        return [base, other]
+
+    def test_deltas_vs_first_run(self):
+        rows = compare.compare_runs(self._rows())
+        assert rows[0]["delta_tokens_pct"] is None
+        assert rows[0]["delta_cost_pct"] is None
+        assert rows[0]["delta_pass_rate"] is None
+        assert rows[1]["delta_tokens_pct"] == pytest.approx(0.5)
+        assert rows[1]["delta_cost_pct"] == pytest.approx(-0.5)
+        # pass rate 1.0 -> 0.0 => -1.0 absolute (rendered as -100pp)
+        assert rows[1]["delta_pass_rate"] == pytest.approx(-1.0)
+
+    def test_missing_baseline_metrics_give_none(self):
+        no_tokens = compare.summarize_run(_run(
+            [{"case_id": "a", "verdict": "PASS"}], config={"model": "m/x"}))
+        with_tokens = compare.summarize_run(_run(
+            [{"case_id": "a", "verdict": "PASS",
+              "token_usage": {"total_tokens": 100}}], config={"model": "m/y"}))
+        rows = compare.compare_runs([no_tokens, with_tokens])
+        assert rows[1]["delta_tokens_pct"] is None
+        assert rows[1]["delta_cost_pct"] is None
+        assert rows[1]["delta_pass_rate"] == 0.0
+
+    def test_zero_baseline_cost_gives_none(self):
+        base = compare.summarize_run(_run(
+            [{"case_id": "a", "verdict": "PASS"}], config={"model": "m/x"}))
+        other = compare.summarize_run(_run(
+            [{"case_id": "a", "verdict": "PASS", "cost_usd": 0.01}],
+            config={"model": "m/y"}))
+        rows = compare.compare_runs([base, other])
+        assert rows[1]["delta_cost_pct"] is None  # baseline cost missing/0
+
+    def test_input_rows_not_mutated(self):
+        rows = self._rows()
+        snapshot = [dict(r) for r in rows]
+        compare.compare_runs(rows)
+        assert rows == snapshot
+
+
+class TestMarkdownDeltas:
+    def test_delta_columns_rendered(self):
+        base = compare.summarize_run(_run(
+            [{"case_id": "a", "verdict": "PASS",
+              "token_usage": {"total_tokens": 1000}, "cost_usd": 0.01}],
+            config={"model": "m/base"}))
+        other = compare.summarize_run(_run(
+            [{"case_id": "a", "verdict": "FAIL",
+              "token_usage": {"total_tokens": 2000}, "cost_usd": 0.005}],
+            config={"model": "m/other"}))
+        md = compare.to_markdown(compare.compare_runs([base, other]))
+        lines = md.splitlines()
+        assert "dTokens" in lines[0] and "dCost" in lines[0]
+        assert "dPass" in lines[0]
+        # baseline row: dashes; second row: +100.0% tokens, -50.0% cost, -100pp pass
+        assert lines[2].count("|") == 14
+        assert "+100.0%" in lines[3]
+        assert "-50.0%" in lines[3]
+        assert "-100pp" in lines[3]
