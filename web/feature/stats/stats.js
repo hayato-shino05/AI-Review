@@ -288,6 +288,24 @@ function renderStatsData(d) {
             `<span class="vchip">${esc(c.category)} · ${fmtNum(c.count)}</span>`).join("")}</div>` : ""))
     : "";
 
+  // quality gate + A-E ratings (SonarQube parity): only rendered once run
+  // records carry gate_status/ratings — absent on older backends.
+  const q = (d && d.quality) || null;
+  const ratingDist = q && q.ratings ? Object.entries(q.ratings).map(([qual, dist]) => {
+    const letters = Object.entries(dist || {}).map(([L, n]) => `${L}·${fmtNum(n)}`).join(" ");
+    return letters ? `<span class="vchip" title="${esc(qual)}">${esc(qual.slice(0, 3))} ${esc(letters)}</span>` : "";
+  }).join("") : "";
+  const quality = q
+    ? panel(t("stats.quality"), t("tip.stats_quality"),
+      `<div class="stats" style="border-bottom:0">
+        ${stat(t("stats.gate_pass"), q.pass_rate != null ? fmtPct(q.pass_rate) : "—",
+          `${fmtNum(q.passed)}/${fmtNum(q.evaluated)}`)}
+        ${stat(t("stats.gate_failed"), fmtNum(q.failed))}
+        ${q.skipped ? stat(t("stats.gate_skipped"), fmtNum(q.skipped)) : ""}
+      </div>` +
+      (ratingDist ? `<div style="display:flex;gap:8px;flex-wrap:wrap;padding:8px 0 2px">${ratingDist}</div>` : ""))
+    : "";
+
   const cmds = Array.isArray(d.per_command) ? d.per_command : [];
   const outs = Array.isArray(d.per_outcome) ? d.per_outcome : [];
   const errs = Array.isArray(d.top_errors) ? d.top_errors : [];
@@ -338,7 +356,7 @@ function renderStatsData(d) {
   return kpis +
     panel(t("an.findings"), "", findingsBody) +
     perDay + (tk ? tokenUsagePanel(tk) : "") +
-    `${perRepo}${perModel}${perAuthor}${resolution}${acceptance}${tail}`;
+    `${perRepo}${perModel}${perAuthor}${resolution}${acceptance}${quality}${tail}`;
 }
 
 /* ---------- Stats: all-findings table + CSV export ---------- */

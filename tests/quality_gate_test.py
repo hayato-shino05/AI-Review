@@ -76,6 +76,50 @@ def test_finding_metrics_counts_severities_and_security():
     assert metrics["security_count"] == 1
 
 
+def test_finding_metrics_issue_types_and_hotspots():
+    issues = [
+        # Confirmed security -> vulnerability, not hotspot.
+        _issue("[P1] security: hardcoded api key", "exposes credential",
+               category="security") | {"verification": {"verdict": "CONFIRMED"}},
+        # Unconfirmed-by-verifier security -> vulnerability + hotspot.
+        _issue("[P2] possible token leak in log", "security concern",
+               category="security") | {"verification": {"verdict": "UNCERTAIN"}},
+        # Security finding never verified -> vulnerability, not hotspot.
+        _issue("[P1] security: sql injection", "taint reaches query",
+               category="security"),
+        _issue("[P1] crash on null input", "panic in handler", category="bug"),
+        _issue("nit: rename variable", "minor style", category="style"),
+    ]
+    metrics = qg.finding_metrics(issues)["metrics"]
+    assert metrics["vulnerability_count"] == 3
+    assert metrics["bug_count"] == 1
+    assert metrics["code_smell_count"] == 1
+    assert metrics["hotspot_count"] == 1
+    assert metrics["total_findings"] == 5
+
+
+def test_issue_type_mapping():
+    assert qg.issue_type({"category": "bug"}, is_security=True) == "vulnerability"
+    assert qg.issue_type({"category": "security"}, is_security=False) == "vulnerability"
+    assert qg.issue_type({"category": "bug"}, is_security=False) == "bug"
+    assert qg.issue_type({"category": "edge_case"}, is_security=False) == "bug"
+    assert qg.issue_type({"category": "performance"}, is_security=False) == "code_smell"
+    assert qg.issue_type({"category": "style"}, is_security=False) == "code_smell"
+    assert qg.issue_type({}, is_security=False) == "code_smell"
+
+
+def test_gate_condition_on_hotspot_count():
+    issues = [
+        _issue("[P2] possible token leak", "security concern",
+               category="security") | {"verification": {"verdict": "UNCERTAIN"}},
+    ]
+    conditions = [{"metric": "hotspot_count", "op": ">", "value": 0}]
+    result = qg.evaluate_gate(issues, score=None, conditions=conditions)
+    assert result["status"] == "failed"
+    assert result["failed"][0]["metric"] == "hotspot_count"
+    assert result["metrics"]["hotspot_count"] == 1
+
+
 def test_compute_ratings_maps_worst_severity_per_quality():
     issues = [
         _issue("[P1] security vulnerability: token leak", category="security"),

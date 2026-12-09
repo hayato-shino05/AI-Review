@@ -903,7 +903,7 @@ def _sanitize_ratings(v) -> dict | None:
     out = {}
     for k in _RATING_KEYS:
         r = str(v.get(k) or "")[:1].upper()
-        if r in "ABCDE":
+        if r in {"A", "B", "C", "D", "E"}:
             out[k] = r
     return out or None
 
@@ -1475,6 +1475,44 @@ async def analytics(compact: bool = False):
         for c, n in sorted(category_counts.items(),
                            key=lambda kv: (-kv[1], kv[0]))[:12]]
 
+    # Quality gate + ratings analytics (SonarQube parity): pass/fail/skip
+    # counts over evaluated runs, a per-day gate trend, and the A-E rating
+    # distribution per software quality. Absent fields -> quality=None.
+    gate_counts: Counter = Counter()
+    rating_counts = {q: Counter() for q in
+                     ("security", "reliability", "maintainability")}
+    gate_by_day: dict[str, dict] = {}
+    for r in runs:
+        gs = str(r.get("gate_status") or "").strip().lower()
+        if gs in ("passed", "failed", "skipped"):
+            gate_counts[gs] += 1
+            d = _run_date(r.get("ts"))
+            if d:
+                slot = gate_by_day.setdefault(
+                    d, {"passed": 0, "failed": 0, "skipped": 0})
+                slot[gs] += 1
+        ratings = r.get("ratings")
+        if isinstance(ratings, dict):
+            for q, counter in rating_counts.items():
+                letter = str(ratings.get(q) or "").strip().upper()[:1]
+                if letter in {"A", "B", "C", "D", "E"}:
+                    counter[letter] += 1
+    gate_evaluated = gate_counts["passed"] + gate_counts["failed"]
+    quality = None
+    if gate_counts or any(rating_counts[q] for q in rating_counts):
+        quality = {
+            "evaluated": gate_evaluated,
+            "passed": gate_counts["passed"],
+            "failed": gate_counts["failed"],
+            "skipped": gate_counts["skipped"],
+            "pass_rate": (round(gate_counts["passed"] / gate_evaluated, 4)
+                          if gate_evaluated else None),
+            "per_day": [{"date": d, **gate_by_day[d]}
+                        for d in sorted(gate_by_day)],
+            "ratings": {q: dict(sorted(rating_counts[q].items()))
+                        for q in rating_counts if rating_counts[q]},
+        }
+
     # Reaction learnings (R1.5): 👍/👎 signals captured from bot review
     # comments, counted per repo. kind="reaction" records only; other
     # learning kinds are feedback text, not votes.
@@ -1774,6 +1812,7 @@ async def analytics(compact: bool = False):
         },
         "acceptance_trend": acceptance_trend,
         "findings_by_category": findings_by_category,
+        "quality": quality,
         "reactions": reactions,
         "time": time.time(),
     }

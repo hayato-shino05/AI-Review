@@ -27,7 +27,38 @@ from pr_agent.algo.severity import classify_issue_severity
 CONDITION_METRICS = frozenset({
     "p0_count", "p1_count", "p2_count", "p3_count",
     "total_findings", "security_count", "score",
+    # Sonar issue-type counts + security hotspots (review-pending security).
+    "bug_count", "vulnerability_count", "code_smell_count",
+    "hotspot_count",
 })
+
+# SonarQube issue types derived deterministically from the finding category
+# and security flag: vulnerability (security), bug (defect), code_smell
+# (everything else — style, docs, performance, edge-case hardening).
+_ISSUE_TYPE_BY_CATEGORY = {
+    "bug": "bug",
+    "edge_case": "bug",
+}
+
+
+def issue_type(issue: dict, is_security: bool) -> str:
+    "Map a finding to its Sonar-style issue type."""
+    category = str((issue or {}).get("category") or "").strip().lower()
+    if is_security or "security" in category:
+        return "vulnerability"
+    return _ISSUE_TYPE_BY_CATEGORY.get(category, "code_smell")
+
+
+def _hotspot_verdict(issue: dict) -> bool:
+    """True when the verifier saw this security finding and did NOT confirm.
+
+    Absent verification (verifier off/skipped) keeps the benefit of the
+    doubt — the finding stays a vulnerability, not a hotspot.
+    """
+    verification = (issue or {}).get("verification")
+    if not isinstance(verification, dict):
+        return False
+    return str(verification.get("verdict") or "").upper() != "CONFIRMED"
 
 # Sonar-style operators; both symbolic and word forms accepted.
 _OPS = {
@@ -88,6 +119,8 @@ def finding_metrics(issues: Iterable[Any] | None) -> dict:
     metrics = {
         "p0_count": 0, "p1_count": 0, "p2_count": 0, "p3_count": 0,
         "total_findings": 0, "security_count": 0,
+        "bug_count": 0, "vulnerability_count": 0,
+        "code_smell_count": 0, "hotspot_count": 0,
     }
     quality_rank = {"security": 0, "reliability": 0, "maintainability": 0}
     for issue in issues or []:
@@ -109,6 +142,13 @@ def finding_metrics(issues: Iterable[Any] | None) -> dict:
             "security" in str(issue.get("category") or "").lower()
         if is_security:
             metrics["security_count"] += 1
+        # Sonar issue type + hotspot: a security finding the verifier
+        # explicitly failed to CONFIRM is a Security Hotspot — surfaced for
+        # human review rather than counted as a proven vulnerability.
+        itype = issue_type(issue, is_security)
+        metrics[f"{itype}_count"] += 1
+        if itype == "vulnerability" and _hotspot_verdict(issue):
+            metrics["hotspot_count"] += 1
         rank = _SEVERITY_RANK.get(p_code, 2)
         category = str(issue.get("category") or "").strip().lower()
         quality = CATEGORY_QUALITY.get(category, "maintainability")

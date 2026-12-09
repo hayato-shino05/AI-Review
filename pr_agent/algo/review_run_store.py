@@ -782,7 +782,7 @@ def _build_run_record(
     if isinstance(ratings, dict) and ratings:
         clean = {q: str(ratings[q])[:1].upper()
                  for q in ("security", "reliability", "maintainability")
-                 if str(ratings.get(q) or "")[:1].upper() in "ABCDE"}
+                 if str(ratings.get(q) or "")[:1].upper() in {"A", "B", "C", "D", "E"}}
         if clean:
             record["ratings"] = clean
     _bound_record_size(record)

@@ -44,11 +44,31 @@ Protocol: `/atoz` — same contract as v3. Research target: SonarQube/SonarCloud
   JSON export fields; i18n EN/VI; CSS `.art-gate-pass/-fail`.
 - Tests: `tests/quality_gate_test.py` (16 tests). Suite: 1148 passed.
 
+## Round 2 — Issue taxonomy + Security Hotspots + gate analytics (delivered)
+
+- `quality_gate.py`: `issue_type()` maps findings to Sonar types —
+  `vulnerability` (security flag/category), `bug` (bug/edge_case),
+  `code_smell` (rest). New condition metrics `bug_count`,
+  `vulnerability_count`, `code_smell_count`, `hotspot_count`.
+- Security Hotspots: security finding with an explicit non-CONFIRMED
+  verifier verdict counts as `hotspot_count` (needs human review);
+  absent verification keeps benefit of the doubt.
+- `dashboard.py` analytics: `quality` block — gate evaluated/passed/
+  failed/skipped + pass_rate + per-day trend + A-E rating distribution
+  per quality. `_normalize_run` already exposes the fields.
+- Stats UI: "Quality gate" panel (pass rate, failed, skipped + rating
+  distribution vchips), i18n EN/VI.
+- Bugfix: `"" in "ABCDE"` is True in Python — empty rating letters leaked
+  into records/analytics; switched all three checks to set membership.
+- Tests: +3 quality_gate, +2 dashboard analytics. Suite: 1153 passed.
+
 ## Remaining SonarQube candidates (backlog)
 
-- Issue taxonomy BUG/VULN/CODE_SMELL + likelihood/impact/effort fields.
-- Security Hotspots concept (needs-review-not-bug findings).
-- New-code vs overall measures (per-file/per-rule frequency dashboards).
+- ~~Issue taxonomy BUG/VULN/CODE_SMELL~~ done as derived metrics; visible
+  per-finding type badge in markdown/footer still open.
+- Security Hotspots done as gate metric; dedicated hotspot section in
+  review output still open.
+- New-code vs overall measures — partially via per-day gate trend.
 - Coverage/duplication/complexity — NOT portable without external tools
   (deterministic-only constraint from research).
 
