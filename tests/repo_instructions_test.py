@@ -172,3 +172,66 @@ class TestAttachRepoInstructions:
         reviewer._attach_repo_instructions()
         assert reviewer.vars["repo_context"] == ""
         assert provider.fetch_calls == []
+
+
+class TestDirInstructionsBlock:
+    def test_per_directory_first_candidate_wins(self):
+        from pr_agent.tools.pr_reviewer import _dir_instructions_block
+        fetch = _fetch({
+            "src/api/AGENTS.md": "api rules",
+            "src/api/.shino-review.md": "shino wins",
+            "src/web/CLAUDE.md": "web rules",
+        })
+        block = _dir_instructions_block(fetch, ["src/api/handler.py", "src/web/app.js"])
+        assert "shino wins" in block
+        assert "api rules" not in block
+        assert "web rules" in block
+        assert "### src/api/.shino-review.md" in block
+        assert "### src/web/CLAUDE.md" in block
+        assert block.startswith("=== DIRECTORY INSTRUCTIONS")
+        assert block.rstrip().endswith("=== END DIRECTORY INSTRUCTIONS ===")
+
+    def test_root_level_files_skipped(self):
+        from pr_agent.tools.pr_reviewer import _dir_instructions_block
+        # "main.py" has no directory -> no dir instructions even if fetch would return content
+        fetch = _fetch({"AGENTS.md": "root rules"})
+        assert _dir_instructions_block(fetch, ["main.py"]) == ""
+
+    def test_max_dirs_cap(self):
+        from pr_agent.tools.pr_reviewer import _dir_instructions_block
+        files = {f"d{i}/AGENTS.md": f"rules {i}" for i in range(10)}
+        fetch = _fetch(files)
+        paths = [f"d{i}/f.py" for i in range(10)]
+        block = _dir_instructions_block(fetch, paths, max_dirs=3)
+        assert block.count("### d") == 3
+
+    def test_total_chars_cap(self):
+        from pr_agent.tools.pr_reviewer import _dir_instructions_block
+        fetch = _fetch({f"d{i}/AGENTS.md": "x" * 1500 for i in range(6)})
+        paths = [f"d{i}/f.py" for i in range(6)]
+        block = _dir_instructions_block(fetch, paths, max_chars=2000)
+        assert len(block) < 3000
+
+    def test_fetch_errors_silent(self):
+        from pr_agent.tools.pr_reviewer import _dir_instructions_block
+        def boom(path):
+            raise RuntimeError("down")
+        assert _dir_instructions_block(boom, ["a/b.py"]) == ""
+        assert _dir_instructions_block(None, ["a/b.py"]) == ""
+        assert _dir_instructions_block(_fetch({}), ["a/b.py"], enabled=False) == ""
+
+    def test_attach_includes_dir_block_and_is_idempotent(self):
+        provider = _FakeProvider({
+            "AGENTS.md": "root rules",
+            "pkg/AGENTS.md": "pkg rules",
+        })
+        reviewer = _reviewer(provider)
+        reviewer.git_provider.get_pr_file_paths = lambda: ["pkg/mod.py"]
+        reviewer._attach_repo_instructions()
+        ctx = reviewer.vars["repo_context"]
+        assert "root rules" in ctx
+        assert "pkg rules" in ctx
+        assert "=== DIRECTORY INSTRUCTIONS" in ctx
+        reviewer._attach_repo_instructions()
+        assert ctx.count("=== DIRECTORY INSTRUCTIONS") == 1
+        assert reviewer.vars["repo_context"].count("=== DIRECTORY INSTRUCTIONS") == 1
