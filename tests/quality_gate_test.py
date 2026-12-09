@@ -283,3 +283,24 @@ def test_sanitize_quality_gate_drops_empty_and_bad_shapes():
         "enabled": False,
         "ignoreSmallPrs": {"maxHunks": -3}}})
     assert cfg["qualityGate"] == {"enabled": False}
+
+
+def test_hotspot_findings_rows_and_limit():
+    hotspot = (_issue("[P2] possible token leak", "security concern",
+                      category="security")
+               | {"verification": {"verdict": "UNCERTAIN"},
+                  "relevant_file": "app/auth.py", "start_line": 42})
+    confirmed = (_issue("[P1] security: hardcoded key", "exposes credential",
+                        category="security")
+                 | {"verification": {"verdict": "CONFIRMED"},
+                    "relevant_file": "app/config.py", "start_line": 7})
+    bug = _issue("[P1] crash on null", "panic", category="bug")
+    rows = qg.hotspot_findings([hotspot, confirmed, bug, "junk", None])
+    assert rows == [{"file": "app/auth.py", "line": 42,
+                     "header": "[P2] possible token leak"}]
+
+    many = [dict(hotspot, relevant_file=f"f{i}.py") for i in range(15)]
+    assert len(qg.hotspot_findings(many)) == 10
+    assert len(qg.hotspot_findings(many, limit=3)) == 3
+    assert qg.hotspot_findings([]) == []
+    assert qg.hotspot_findings(None) == []

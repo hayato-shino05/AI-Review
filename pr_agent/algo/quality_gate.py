@@ -187,6 +187,30 @@ def compute_ratings(issues: Iterable[Any] | None) -> dict[str, str]:
             for q, r in quality_rank.items()}
 
 
+def hotspot_findings(issues: Iterable[Any] | None,
+                     limit: int = 10) -> list[dict]:
+    """Compact ``{file, line, header}`` rows for Security Hotspot surfacing.
+
+    Only findings ``is_security_hotspot`` accepts are listed; ``limit``
+    caps the rendered section while ``hotspot_count`` in
+    ``finding_metrics`` still reports the true total.
+    """
+    out: list[dict] = []
+    for issue in issues or []:
+        if not isinstance(issue, dict) or not is_security_hotspot(issue):
+            continue
+        header, _ = _header_content(issue)
+        file = str(issue.get("relevant_file") or issue.get("file") or "")
+        try:
+            line = int(issue.get("start_line") or issue.get("line") or 0)
+        except (TypeError, ValueError):
+            line = 0
+        out.append({"file": file, "line": line, "header": header[:120]})
+        if len(out) >= limit:
+            break
+    return out
+
+
 def _num(value: Any) -> float | None:
     if isinstance(value, bool) or value is None:
         return None

@@ -76,7 +76,8 @@ from pr_agent.algo.review_json_output import review_json_output_path, write_revi
 from pr_agent.algo.review_merge import all_key_issues, chunk_hit_findings_limit, merge_review_chunks
 from pr_agent.algo.quality_gate import (compute_ratings, describe_failure,
                                         evaluate_gate, finding_metrics,
-                                        gate_enabled, is_security_hotspot,
+                                        gate_enabled, hotspot_findings,
+                                        is_security_hotspot,
                                         resolve_conditions, should_skip_small)
 from pr_agent.algo.review_run_store import compute_review_score, score_verdict
 from pr_agent.algo.run_details import get_run_details, init_run_details, record_command_failure, record_model_used, stage_scope
@@ -4003,12 +4004,17 @@ class PRReviewer:
         try:
             self._quality_gate = self._evaluate_quality_gate(gate_issues)
             self._quality_ratings = compute_ratings(gate_issues)
+            self._finding_metrics = \
+                finding_metrics(gate_issues)["metrics"]
             self._hotspot_count = int(
-                finding_metrics(gate_issues)["metrics"].get("hotspot_count") or 0)
+                self._finding_metrics.get("hotspot_count") or 0)
+            self._hotspot_findings = hotspot_findings(gate_issues)
         except Exception:
             self._quality_gate = None
             self._quality_ratings = None
+            self._finding_metrics = {}
             self._hotspot_count = 0
+            self._hotspot_findings = []
 
         structured_publisher = getattr(self.git_provider, "publish_structured_review", None)
         if callable(structured_publisher) or review_json_output_path.get():
@@ -4166,6 +4172,22 @@ class PRReviewer:
                 f"\n\n<sub>Merge readiness score: "
                 f"{self._merge_readiness_score:.1f}/5{verdict_text}{factor_hint}</sub>")
 
+        # Security Hotspots section (Sonar parity): security findings the
+        # verifier could not confirm, listed for human review. Collapsed by
+        # default; the footer count still reports the true total.
+        hotspot_count = int(getattr(self, "_hotspot_count", 0) or 0)
+        hotspot_rows = getattr(self, "_hotspot_findings", None) or []
+        if hotspot_rows:
+            hotspot_lines = "\n".join(
+                f"- `{h.get('file') or '?'}`"
+                + (f":{h['line']}" if h.get("line") else "")
+                + (f" — {h['header']}" if h.get("header") else "")
+                for h in hotspot_rows)
+            markdown_text = (markdown_text or "") + (
+                f"\n\n<details><summary>⚠️ Security hotspots "
+                f"({hotspot_count}) — need human review</summary>\n\n"
+                f"{hotspot_lines}\n</details>")
+
         # Quality gate + ratings footer (SonarQube-inspired): rendered whenever
         # a gate result or ratings exist — gate is opt-in, ratings are free.
         gate = getattr(self, "_quality_gate", None)
@@ -4176,7 +4198,21 @@ class PRReviewer:
                 f"{q[:3].capitalize()} {ratings[q]}"
                 for q in ("security", "reliability", "maintainability")
                 if ratings.get(q)))
-        hotspot_count = int(getattr(self, "_hotspot_count", 0) or 0)
+        # Sonar issue-type mix: bug / vulnerability / code smell counts.
+        # Hotspots are counted inside vulnerability_count upstream, so they
+        # are subtracted here to keep the two numbers disjoint.
+        metrics = getattr(self, "_finding_metrics", None) or {}
+        issue_parts = []
+        for key, label in (("bug_count", "bug"),
+                           ("code_smell_count", "smell")):
+            n = int(metrics.get(key) or 0)
+            if n:
+                issue_parts.append(f"{n} {label}")
+        vuln_n = int(metrics.get("vulnerability_count") or 0) - hotspot_count
+        if vuln_n > 0:
+            issue_parts.append(f"{vuln_n} vuln")
+        if issue_parts:
+            rating_text += " · Issues: " + "/".join(issue_parts)
         if hotspot_count:
             rating_text += f" · {hotspot_count} security hotspot{'s' if hotspot_count != 1 else ''} need review"
         if isinstance(gate, dict) and gate.get("status") in ("passed", "failed"):

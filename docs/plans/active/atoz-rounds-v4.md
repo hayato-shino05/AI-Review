@@ -85,12 +85,27 @@ Protocol: `/atoz` — same contract as v3. Research target: SonarQube/SonarCloud
 - Tests: `TestExtractQuality` + `TestAggregateQuality` (+6). Suite:
   1159 passed.
 
+## Round 5 — Hotspot section + issue-type footer + closeout (delivered)
+
+- `quality_gate.py`: `hotspot_findings()` — compact `{file, line, header}`
+  rows for hotspot surfacing (limit-capped; `hotspot_count` metric still
+  reports the true total).
+- `pr_reviewer.py`: `_prepare_pr_review` stores `_finding_metrics` +
+  `_hotspot_findings`; review body gains a collapsible
+  "⚠️ Security hotspots (N) — need human review" `<details>` section
+  (`file:line — header` rows, cap 10); footer gains Sonar issue-type mix
+  `· Issues: N bug/N vuln/N smell` (hotspots subtracted from vuln count
+  to keep numbers disjoint).
+- README quality-gate bullet documents hotspot section + issue mix.
+- Tests: +1 quality_gate (`test_hotspot_findings_rows_and_limit`).
+  Suite: 1160 passed.
+
 ## Remaining SonarQube candidates (backlog)
 
 - ~~Issue taxonomy BUG/VULN/CODE_SMELL~~ done as derived metrics; visible
   per-finding type badge in markdown/footer still open.
-- Security Hotspots done as gate metric; dedicated hotspot section in
-  review output still open.
+- ~~Security Hotspots~~ done: gate metric + inline tag + dedicated
+  collapsible section + footer count.
 - New-code vs overall measures — partially via per-day gate trend.
 - Coverage/duplication/complexity — NOT portable without external tools
   (deterministic-only constraint from research).
