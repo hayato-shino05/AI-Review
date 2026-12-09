@@ -3,9 +3,9 @@
 
 /* ---------- keyboard shortcuts ---------- */
 const SECTION_KEYS = { "1": "overview", "2": "reviews", "3": "stats", "4": "eval",
-                       "5": "benchmark", "6": "logs", "7": "settings" };
+                       "5": "benchmark", "6": "wiki", "7": "scan", "8": "logs", "9": "settings" };
 const G_KEYS = { o: "overview", r: "reviews", s: "stats", e: "eval",
-                 b: "benchmark", l: "logs", t: "settings" };
+                 b: "benchmark", w: "wiki", c: "scan", l: "logs", t: "settings" };
 let _gPending = false, _gTimer = null;
 
 function goSection(name) {
@@ -30,7 +30,7 @@ function kbdRows() {
     ["⌘K / Ctrl K", t("pal.open")],
     ["?", t("kbd.help_toggle")],
     ["/", t("kbd.filter_focus")],
-    ["1 – 6", t("kbd.tabs")],
+    ["1 – 9", t("kbd.tabs")],
     ["G + letter", t("kbd.go")],
     ["J / K · Enter", t("kbd.inbox_nav")],
     ["R", t("act.refresh")],
