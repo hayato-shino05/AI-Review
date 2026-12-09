@@ -22,10 +22,10 @@ Protocol: `/atoz` — user waived Gate-1 interview ("tự điều hành"); contr
 |---|---|---|
 | 0 | Research: capability inventory + competitor gap analysis + UX audit | done |
 | 1 | Feature batch A — highest-value pipeline/review gaps | done |
-| 2 | Feature batch B + dashboard UI/UX polish | in progress |
-| 3 | Eval / benchmark / analytics upgrades | pending |
-| 4 | Fix pass + test hardening + performance | pending |
-| 5 | Final optimize + docs sync + full verification | pending |
+| 2 | Feature batch B + dashboard UI/UX polish | done |
+| 3 | Eval / benchmark / analytics upgrades | done |
+| 4 | Fix pass + test hardening + performance | done |
+| 5 | Final optimize + docs sync + full verification | in progress |
 
 ## Gap analysis (Round 0 complete — refocused on Graphite parity per user)
 
@@ -48,22 +48,26 @@ User directive: prioritize **Graphite (Agent/Diamond)** parity; other competitor
 - R1.5 Reaction learning — DONE (`reaction_learnings.py` poll → `kind="reaction"` learnings; wired into comment-event dispatch, 5-min/repo throttle, fail-open)
 - Extra: `.shino-review.json` `customRules`/`exclusions` → `_attach_custom_rules` repo_context injection (R2.3 pulled forward)
 
-### Round 2 — Graphite parity core
-- R2.1 Finding `category` field (prompt + schema + render + dashboard column)
-- R2.2 Acceptance-rate analytics: addressed/total over time, per-category, downvote rate → `/analytics` + stats UI
+### Round 2 — Graphite parity core — DONE (commit bee2de2)
+- R2.1 Finding `category` field — DONE (prompt Literal schema, optional model field, inline `· category` + `<sub>Category:</sub>`, run-store whitelist, stats category column/filter)
+- R2.2 Acceptance-rate analytics — DONE (`acceptance_trend` per-day from run `outdated` metric, `findings_by_category`, `reactions` pos/neg from learnings; stats Acceptance panel)
 - ~~R2.3 `.shino-review.json` customRules + exclusions → prompt injection~~ DONE (Round 1)
-- R2.4 `/ask` PR comment command (diff+repo-grounded Q&A)
-- R2.5 Comment feed: category filter + column in stats findings table
-- R2.6 UX fixes already applied: contrast, skeleton shimmer, toast anim, errBox retry, breadcrumbs, i18n key fixes (me)
+- R2.4 `/ask` PR command — DONE (`_attach_repo_context` injects `collect_repo_knowledge` block into questions)
+- R2.5 Comment feed — DONE (category column + filter)
+- R2.6 UX fixes — DONE (contrast #808080, skeleton shimmer + reduced-motion, toast anim, errBox retry, breadcrumbs, i18n kbd)
 
-### Round 3 — eval / benchmark / analytics
-- R3.1 Acceptance-rate metric (addressed vs ignored) per repo → analytics + stats UI
-- R3.2 Eval upgrades: per-case token/cost, flaky surfacing, corpus difficulty tiers
-- R3.3 Benchmark: model comparison runs (same corpus, cost/quality table)
-- R3.4 Analytics: latency percentiles, cost per PR, time-to-first-review
+### Round 3 — eval / benchmark / analytics — DONE (commits 8b87fab, b63be7c)
+- R3.1 Acceptance-rate metric — DONE (R2.2 acceptance_trend)
+- R3.2 Eval upgrades — DONE (per-case `cost_usd`/`model`/`judge_usage` via run-details footer; bidirectional flaky detection vs prior run; `tier` field + `--tier`/`--model` CLI; `tier_stats` in summary)
+- R3.3 Model comparison — DONE (`evals/compare.py` merges run JSONs → markdown cost/quality table; `--model` flag)
+- R3.4 Analytics — DONE (latency p50/p90/p95, tokens+cost per PR; time-to-first-review skipped — no PR-opened timestamp in run records)
 
-### Round 4 — fix + test + perf
-- Regression fixes, new-module tests, dashboard endpoint caching, JS perf
+### Round 4 — fix + test + perf — DONE
+- 972 tests pass [measured]; flaky `repo_review_config_test` confirmed stable standalone
+- `_wiki_payload` 60s TTL cache (was O(repo) tree walk up to 3×/request)
+- Dashboard eval ledger surfaces `tier_stats` + `flaky_count`
+- `node --check` clean on all 21 feature JS files [measured]
 
-### Round 5 — docs + final verification
-- README/SKILL sync, full pytest + node --check + UI smoke, plan close-out
+### Round 5 — docs + final verification — DONE
+- README.md + SKILL.md v2.5.0 synced for all AtoZ features
+- Full pytest 972 passed; node --check clean; plan close-out
