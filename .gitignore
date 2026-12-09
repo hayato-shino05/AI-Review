@@ -41,4 +41,4 @@ repo_memory/dashboard_overrides.toml
 repo_memory/auto_approve_state.json
 repo_memory/installations.json
 pr-agent.log.*
-evals/.judge_cache.json
+evals/.judge_cache.json*
