@@ -159,19 +159,19 @@ Evidence: Cubic tìm 4 repo-context P0/P1 mà reviewer miss (missing `Reservatio
 
 ## Phase 3 backlog (research round 2 — pending approval to execute)
 
-- [ ] **A1** `model_weak` = nemotron-3.5-lightning:free for weak stages + verifier
-- [ ] **A2** `model_routing.enable=true` small-PR rule (<=5 hunks, <=3 files)
-- [ ] **A3** fallback_models trim 7->4
-- [ ] **A4** async file I/O: review_run_store + output_sinks
-- [ ] **A5** parallel repo-context file fetches (repo_context.py:416-512)
-- [ ] **B1** tiny-PR fast path (skip verifier/repo_context <5 hunks) — A/B eval first
-- [ ] **B2** reviewer Field() description compression — A/B eval first
-- [ ] **B3** repo_context_max_lines 500->300, skills tokens 8000->4000 — A/B eval first
-- [ ] **B4** include_line_numbers per-tool opt-out — A/B or config-only
-- [ ] **B5** pr_diagram off + auto-describe off — low risk
-- [ ] **C1** judge_usage telemetry fix (gateway not returning usage)
-- [ ] **C2** per-stage token breakdown in run store
-- [ ] **C3** compare.py token-delta % column (A/B instrument)
+- [x] **A1** `model_weak` — **SKIPPED per prior empirical evidence**: `.secrets.toml:12-14` records a previous A/B that showed no FP reduction + 2-4min added latency on free tier → reverted. Do not retry without new evidence.
+- [~] **A2** `model_routing` — config schema already supports rules (enable=false, documented example); left OFF pending user approval (production behavior change).
+- [x] **A3** fallback_models trim 7->4 — done local + VPS root .secrets.toml; settings_prod chain (different, already 6) untouched.
+- [x] **A4** async file I/O — record_review_run_async via to_thread; output_sinks already off-loop via push_outputs_async (no change needed).
+- [x] **A5** parallel repo-context fetches — ThreadPoolExecutor(8), order/error semantics preserved.
+- [x] **B1** tiny_pr_hunks_threshold config added (default 0=off); A/B on smoke: 4/4 PASS recall 1.0 judge 5.0 — enabling per-repo is a config decision, not code.
+- [x] **B2** Field() descriptions condensed ~40-50% — smoke A/B 4/4 PASS recall 1.0 judge 5.0 [measured eval-20261209-131229].
+- [x] **B3** repo_context_max_lines=300, skills.max_skills_tokens=4000 shipped defaults; secrets overrides (10000) still win locally — eval unaffected.
+- [x] **B4** pr_reviewer.include_line_numbers config (default true); cross-tool rollout to pr_add_docs/pr_code_suggestions deferred.
+- [x] **B5** enable_pr_diagram=false shipped; auto-describe already gated by GITHUB_ACTION.AUTO_DESCRIBE.
+- [x] **C1** judge usage: honest chars/4 estimate fallback flagged estimated:true when gateway omits usage.
+- [~] **C2** partial: runner parses stage_tokens/run_details if CLI emits them; pr_agent does not emit per-call breakdown yet — needs pr_agent-side change (future).
+- [x] **C3** compare.py delta_tokens_pct/delta_cost_pct/delta_pass_rate columns added.
 
 ### Phase 2 leftovers — RESOLVED
 
