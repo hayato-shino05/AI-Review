@@ -4,13 +4,13 @@ import hmac
 import re
 import secrets
 import time
-from collections import defaultdict
+from collections import defaultdict, deque
 from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 
 from pr_agent.algo.setting_utils import normalize_setting_list
 from pr_agent.config_loader import get_settings
@@ -125,6 +125,50 @@ def basic_auth_matches(credentials, username, password) -> bool:
     user_ok = secrets.compare_digest(credentials.username.encode("utf-8"), str(username).encode("utf-8"))
     pass_ok = secrets.compare_digest(credentials.password.encode("utf-8"), str(password).encode("utf-8"))
     return user_ok and pass_ok
+
+
+_WEBHOOK_RATE_WINDOW_SECONDS = 60.0
+_WEBHOOK_RATE_MAX_TRACKED_IPS = 10_000
+_webhook_rate_hits: dict[str, deque] = {}
+
+
+def _webhook_rate_limit_per_minute() -> int:
+    """Configured per-IP webhook intake limit; 0 or negative disables it."""
+    raw = get_settings().get("config.webhook_rate_limit_per_minute", 120)
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return 120
+
+
+async def webhook_rate_limit(request: Request) -> None:
+    """FastAPI dependency: 429 once a client IP exceeds the per-minute limit.
+
+    In-memory sliding window per worker process — no external dependency. It
+    runs before signature/token checks, so it also sheds unauthenticated
+    floods cheaply; legitimate providers stay far below the default limit.
+    """
+    limit = _webhook_rate_limit_per_minute()
+    if limit <= 0:
+        return
+    client = request.client
+    ip = client.host if client is not None else "unknown"
+    now = time.monotonic()
+    hits = _webhook_rate_hits.get(ip)
+    if hits is None:
+        if len(_webhook_rate_hits) >= _WEBHOOK_RATE_MAX_TRACKED_IPS:
+            cutoff = now - _WEBHOOK_RATE_WINDOW_SECONDS
+            for stale_ip in [k for k, v in _webhook_rate_hits.items()
+                             if not v or v[-1] <= cutoff]:
+                _webhook_rate_hits.pop(stale_ip, None)
+        hits = _webhook_rate_hits[ip] = deque()
+    cutoff = now - _WEBHOOK_RATE_WINDOW_SECONDS
+    while hits and hits[0] <= cutoff:
+        hits.popleft()
+    if len(hits) >= limit:
+        get_logger().warning("Webhook rate limit exceeded", artifact={"client_ip": ip})
+        raise HTTPException(status_code=429, detail="Rate limit exceeded")
+    hits.append(now)
 
 
 class RateLimitExceeded(Exception):

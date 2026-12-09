@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import uvicorn
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from starlette.background import BackgroundTasks
 from starlette.middleware import Middleware
 from starlette_context import context
@@ -56,6 +56,7 @@ from pr_agent.servers.utils import (
     push_trigger_slot,
     shared_should_process_pr_logic,
     verify_signature,
+    webhook_rate_limit,
 )
 from pr_agent.telemetry.prometheus import attach_metrics_endpoint, prometheus_metrics_enabled
 
@@ -129,8 +130,7 @@ async def _dispatch_coalesced(key: str, invoke):
             for stale in [k for k, e in _pr_review_locks.items()
                           if e["refs"] == 0 and not e["active"]]:
                 _pr_review_locks.pop(stale, None)
-        entry = {"refs": 0, "active": False, "latest": None}
-        _pr_review_locks[key] = entry
+        entry = _pr_review_locks.setdefault(key, {"refs": 0, "active": False, "latest": None})
     entry["refs"] += 1
     try:
         if entry["active"]:
@@ -231,7 +231,7 @@ async def _review_execution_slot(api_url: str = ""):
             cond.notify_all()
 
 
-@router.post("/api/v1/github_webhooks")
+@router.post("/api/v1/github_webhooks", dependencies=[Depends(webhook_rate_limit)])
 async def handle_github_webhooks(background_tasks: BackgroundTasks, request: Request, response: Response):
     """
     Receives and processes incoming GitHub webhook requests.
@@ -256,7 +256,7 @@ async def handle_github_webhooks(background_tasks: BackgroundTasks, request: Req
     return {}
 
 
-@router.post("/api/v1/marketplace_webhooks")
+@router.post("/api/v1/marketplace_webhooks", dependencies=[Depends(webhook_rate_limit)])
 async def handle_marketplace_webhooks(request: Request, response: Response):
     # Marketplace webhooks do not carry the same x-hub-signature-256 header as
     # PR webhooks, so they bypass the signature check in get_body. The handler
@@ -334,7 +334,10 @@ def _find_agent_parent_comment(api_url: str, comment_id: int):
 # per interval whenever a comment event arrives. 5 minutes bounds API cost —
 # reaction learnings are slow-moving signals, not real-time state.
 _REACTION_POLL_INTERVAL_S = 300.0
-_reaction_poll_last: dict[str, float] = {}
+# Timestamps are only meaningful for a few poll intervals; the TTL dict evicts
+# repos that stop sending comment events instead of growing without bound.
+_reaction_poll_last = DefaultDictWithTimeout(
+    float, ttl=3600, update_key_time_on_get=False)
 
 
 def _poll_reaction_learnings(body: dict[str, Any]) -> None:
@@ -1403,7 +1406,6 @@ async def _dispatch_request(body: dict[str, Any], event: str, action: str):
             return {}
 
     if 'check_run' in body:  # handle failed checks
-        # get_logger().debug(f'Request body', artifact=body, event=event) # added inside handle_checks
         pass
     # handle submitted pull request reviews
     elif event == 'pull_request_review' and action == 'submitted':

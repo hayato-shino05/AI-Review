@@ -7,7 +7,7 @@ import os
 from datetime import datetime
 
 import uvicorn
-from fastapi import APIRouter, Request, status
+from fastapi import APIRouter, Depends, Request, status
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from gitlab.exceptions import GitlabGetError
@@ -34,6 +34,7 @@ from pr_agent.servers.utils import (
     payload_log_summary,
     push_trigger_slot,
     shared_should_process_pr_logic,
+    webhook_rate_limit,
 )
 from pr_agent.telemetry.prometheus import attach_metrics_endpoint, prometheus_metrics_enabled
 
@@ -346,7 +347,7 @@ async def authenticate_gitlab_webhook(request: Request, log_context: dict):
     return None
 
 
-@router.post("/webhook")
+@router.post("/webhook", dependencies=[Depends(webhook_rate_limit)])
 async def gitlab_webhook(background_tasks: BackgroundTasks, request: Request):
     start_time = datetime.now()
     context["settings"] = copy.deepcopy(global_settings)

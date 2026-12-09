@@ -13,7 +13,7 @@ import time
 import jwt
 import requests
 import uvicorn
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, Depends, Request, Response
 from starlette.background import BackgroundTasks
 from starlette.middleware import Middleware
 from starlette.responses import JSONResponse
@@ -36,6 +36,7 @@ from pr_agent.servers.utils import (
     payload_log_summary,
     push_trigger_slot,
     shared_should_process_pr_logic,
+    webhook_rate_limit,
 )
 
 setup_logger(fmt=LoggingFormat.JSON, level=get_settings().get("CONFIG.LOG_LEVEL", "DEBUG"))
@@ -340,7 +341,7 @@ def _verify_webhook_jwt(input_jwt: str, request: Request) -> tuple[str, str] | N
     return client_key, shared_secret
 
 
-@router.post("/webhook")
+@router.post("/webhook", dependencies=[Depends(webhook_rate_limit)])
 async def handle_github_webhooks(background_tasks: BackgroundTasks, request: Request):
     app_name = get_settings().get("CONFIG.APP_NAME", "Unknown")
     log_context = {"server_type": "bitbucket_app", "app_name": app_name}
@@ -419,7 +420,7 @@ async def handle_github_webhooks(background_tasks: BackgroundTasks, request: Req
 async def handle_webhook_health(request: Request, response: Response):
     return "Webhook server online!"
 
-@router.post("/installed")
+@router.post("/installed", dependencies=[Depends(webhook_rate_limit)])
 async def handle_installed_webhooks(request: Request, response: Response):
     get_logger().info("handle_installed_webhooks")
     try:
@@ -506,7 +507,7 @@ async def handle_installed_webhooks(request: Request, response: Response):
         get_logger().error(f"Failed to register user: secret provider failure ({type(e).__name__})")
         return JSONResponse({"error": "Unable to register user"}, status_code=500)
 
-@router.post("/uninstalled")
+@router.post("/uninstalled", dependencies=[Depends(webhook_rate_limit)])
 async def handle_uninstalled_webhooks(request: Request, response: Response):
     get_logger().info("handle_uninstalled_webhooks")
 
