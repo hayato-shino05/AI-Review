@@ -4,6 +4,29 @@
 /* ---------- Diff browser ---------- */
 
 const _openDiffFiles = new Set();  // repo|pr|filename — survives the 20s re-poll
+const _prPatchCache = new Map();   // "repo|pr" -> Promise<Map<filename, patch> | null>
+
+// The initial /pr fetch uses ?patches=summary (no patch text). The first file
+// expand lazy-fetches the full payload once; the cached promise makes every
+// later expand — including after re-polls — resolve instantly.
+function ensurePrPatches(repo, pr) {
+  const key = repo + "|" + pr;
+  let p = _prPatchCache.get(key);
+  if (!p) {
+    p = api(`/pr?repo=${encodeURIComponent(repo)}&pr=${encodeURIComponent(pr)}`)
+      .then(prd => {
+        const m = new Map();
+        const files = prd && Array.isArray(prd.files) ? prd.files : [];
+        for (const f of files) {
+          if (f && f.filename != null && typeof f.patch === "string") m.set(f.filename, f.patch);
+        }
+        return m;
+      })
+      .catch(() => null);
+    _prPatchCache.set(key, p);
+  }
+  return p;
+}
 
 function parsePatchRows(patch) {
   const rows = [];
@@ -111,7 +134,18 @@ function renderPrFiles(prd, repo, pr) {
     const open = () => {
       body.hidden = false;
       row.classList.add("open");
-      if (!body.dataset.rendered) { mountDiffBody(body, f.patch); body.dataset.rendered = "1"; }
+      if (!body.dataset.rendered) {
+        body.dataset.rendered = "1";
+        if (f.patch != null) {
+          mountDiffBody(body, f.patch);
+        } else {
+          body.innerHTML = skel(3);
+          ensurePrPatches(repo, pr).then(map => {
+            if (map === null) { body.innerHTML = errBox(t("err.api")); return; }
+            mountDiffBody(body, map.get(f.filename) || "");
+          });
+        }
+      }
       _openDiffFiles.add(key);
     };
     const close = () => {
@@ -132,7 +166,7 @@ async function loadReviewDetail(repo, pr) {
   const [a, runs, prd, paused] = await Promise.all([
     api("/activity").catch(() => null),
     fetchRuns(`?repo=${encodeURIComponent(repo)}&pr=${encodeURIComponent(pr)}&limit=100`),
-    api(`/pr?repo=${encodeURIComponent(repo)}&pr=${encodeURIComponent(pr)}`).catch(() => null),
+    api(`/pr?repo=${encodeURIComponent(repo)}&pr=${encodeURIComponent(pr)}&patches=summary`).catch(() => null),
     fetchPaused(),
   ]);
   if (paused !== null) _rvPaused = paused;

@@ -24,6 +24,7 @@ không post/comment lên GitHub). Mọi thứ khác là code production nguyên 
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import hashlib
 import json
 import os
@@ -31,6 +32,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -177,7 +179,8 @@ def _parse_run_details(text: str) -> dict:
 
 
 def _config_snapshot(corpus_path: Path, total_cases: int, *, dry_run: bool, no_llm: bool,
-                     model: str | None = None, tier: str | None = None) -> dict:
+                     model: str | None = None, tier: str | None = None,
+                     workers: int = 1) -> dict:
     """Arm/config metadata recorded in every history file so runs stay
     comparable across corpus/model/verifier changes. Consumers (dashboard
     _eval_summary, alert.py) only read named top-level fields, so this extra
@@ -198,6 +201,8 @@ def _config_snapshot(corpus_path: Path, total_cases: int, *, dry_run: bool, no_l
         snap["model"] = model
     if tier:
         snap["tier"] = tier
+    if workers and workers > 1:
+        snap["workers"] = workers
     # Ensemble/verifier passes are env-driven; record when set.
     for env_key in ("SHINO_REVIEW_PASSES", "EVAL_CASE_TIMEOUT_SECONDS"):
         val = os.environ.get(env_key)
@@ -571,6 +576,10 @@ def _judge_with_retry(ground_truth: str, review_output: str) -> dict:
 # JUDGE_CACHE_MAX_ENTRIES with oldest-first eviction (LRU touch on hit).
 JUDGE_CACHE_PATH = BASE_DIR / ".judge_cache.json"
 JUDGE_CACHE_MAX_ENTRIES = 500
+# Guards the load-modify-store cycle in _judge_with_cache: parallel --workers
+# runs share this file across threads and tmp+rename alone cannot merge
+# concurrent additions (last writer would silently drop the other's keys).
+_JUDGE_CACHE_LOCK = threading.Lock()
 
 
 def _judge_cache_key(ground_truth: str, review_output: str) -> str:
@@ -608,24 +617,32 @@ def _store_judge_cache(cache: dict) -> None:
 
 def _judge_with_cache(ground_truth: str, review_output: str) -> dict:
     """_judge_with_retry + disk cache. Cache hits return the stored verdict
-    with ``judge_cached: True`` and no ``_usage`` (no tokens were spent)."""
+    with ``judge_cached: True`` and no ``_usage`` (no tokens were spent).
+
+    The LLM call itself runs outside the lock; only cache read-modify-write
+    is serialized, and the write path re-reads the file so concurrent
+    writers merge instead of clobbering each other's entries.
+    """
     key = _judge_cache_key(ground_truth, review_output)
-    cache = _load_judge_cache()
-    hit = cache.get(key)
-    if isinstance(hit, dict):
-        cache.pop(key)
-        cache[key] = hit  # LRU touch so hot entries survive eviction
-        _store_judge_cache(cache)
-        result = dict(hit)
-        result["judge_cached"] = True
-        result.pop("_usage", None)
-        return result
+    with _JUDGE_CACHE_LOCK:
+        cache = _load_judge_cache()
+        hit = cache.get(key)
+        if isinstance(hit, dict):
+            cache.pop(key)
+            cache[key] = hit  # LRU touch so hot entries survive eviction
+            _store_judge_cache(cache)
+            result = dict(hit)
+            result["judge_cached"] = True
+            result.pop("_usage", None)
+            return result
     result = _judge_with_retry(ground_truth, review_output)
     stored = dict(result)
     stored.pop("_usage", None)
     stored.pop("judge_cached", None)
-    cache[key] = stored
-    _store_judge_cache(cache)
+    with _JUDGE_CACHE_LOCK:
+        cache = _load_judge_cache()
+        cache[key] = stored
+        _store_judge_cache(cache)
     return result
 
 
@@ -766,6 +783,114 @@ def _aggregate_tokens(results: list[dict]) -> dict:
     return agg
 
 
+def _run_case(case: dict, work_dir: Path, model: str | None = None) -> dict:
+    """Chạy 1 case end-to-end (pipeline review + judge) -> result row.
+
+    Dùng chung cho đường tuần tự và --workers song song. Mọi exception bất
+    ngờ của 1 case trở thành result FAIL trung thực để không làm chết cả run
+    (quan trọng khi nhiều case chạy trong ThreadPoolExecutor).
+    """
+    case_start = time.perf_counter()
+    try:
+        pipeline = _run_pipeline_review(case, work_dir, model=model)
+
+        if pipeline["error"]:
+            # Pipeline that fails to produce a review is an honest FAIL:
+            # the bot did not catch the P1 / did report on the clean case.
+            scores = {
+                "error": pipeline["error"],
+                "stderr_tail": pipeline["stderr_tail"],
+                "pipeline_duration_seconds": pipeline["duration"],
+            }
+            verdict = "FAIL"
+            overall = 0.0
+        else:
+            scores, verdict, overall = _score_case(case, pipeline)
+
+        usage = {}
+        if isinstance(pipeline["structured"], dict):
+            usage = pipeline["structured"].get("usage") or {}
+
+        result = {
+            "case_id": case["id"],
+            "severity": case.get("severity"),
+            "bug_class": case.get("bug_class"),
+            "tags": case.get("tags"),
+            "verdict": verdict,
+            "overall": overall,
+            "scores": scores,
+            "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+            "pipeline_error": pipeline["error"],
+            "pipeline_duration_seconds": pipeline["duration"],
+            "case_duration_seconds": round(time.perf_counter() - case_start, 3),
+            "token_usage": usage,
+            "judge_usage": scores.get("_usage") if isinstance(scores, dict) else None,
+            "judge_skipped": (
+                scores.get("judge") == "skipped_clean"
+                if isinstance(scores, dict)
+                else False
+            ),
+            "judge_cached": (
+                bool(scores.get("judge_cached"))
+                if isinstance(scores, dict)
+                else False
+            ),
+            "model": pipeline.get("model") or model,
+            "cost_usd": pipeline.get("cost_usd"),
+            "tier": _case_tier(case),
+        }
+    except Exception as exc:  # noqa: BLE001
+        result = {
+            "case_id": case.get("id"),
+            "severity": case.get("severity"),
+            "bug_class": case.get("bug_class"),
+            "tags": case.get("tags"),
+            "verdict": "FAIL",
+            "overall": 0.0,
+            "scores": {"error": f"case runner exception: {exc}"},
+            "pipeline": "pr_agent/cli.py review (plain-diff provider)",
+            "pipeline_error": str(exc),
+            "pipeline_duration_seconds": None,
+            "case_duration_seconds": round(time.perf_counter() - case_start, 3),
+            "token_usage": {},
+            "judge_usage": None,
+            "judge_skipped": False,
+            "judge_cached": False,
+            "model": model,
+            "cost_usd": None,
+            "tier": _case_tier(case),
+        }
+    # stderr only: stdout must stay pure JSON summary for downstream parsers.
+    print(
+        f"[eval] {result['case_id']}: {result['verdict']} "
+        f"({result['case_duration_seconds']}s)",
+        file=sys.stderr,
+    )
+    return result
+
+
+def _aggregate_p1_fp(results: list[dict]) -> tuple[int, int, int]:
+    """(total_p1, caught_p1, fp_cases) tính từ result rows — tách khỏi vòng
+    lặp chạy case để aggregation giống hệt nhau ở cả 2 chế độ workers."""
+    total_p1 = sum(1 for r in results if r.get("severity") == "P1")
+    caught_p1 = sum(
+        1
+        for r in results
+        if r.get("severity") == "P1" and r.get("verdict") == "PASS"
+    )
+    # Clean cases are marked severity "none" (CLEAN-CODE-01, FP-XSS-01,
+    # CLEAN-GO-01, CLEAN-PY-01, ...). Previously only the literal id
+    # CLEAN-CODE-01 counted, so clean cases in the hard corpus were
+    # invisible to the false-positive metric.
+    fp_cases = sum(
+        1
+        for r in results
+        if str(r.get("severity") or "").strip().lower() in ("", "none")
+        and r.get("verdict") != "PASS"
+    )
+    return total_p1, caught_p1, fp_cases
+
+
 def run_all(
     dry_run: bool = False,
     no_llm: bool = False,
@@ -773,6 +898,7 @@ def run_all(
     corpus_path: Path = DEFAULT_CORPUS_PATH,
     tier: str | None = None,
     model: str | None = None,
+    workers: int = 1,
 ) -> dict:
     corpus_key = _corpus_key_for_path(corpus_path)
     run_at = datetime.now(timezone.utc).isoformat()
@@ -798,7 +924,7 @@ def run_all(
             "all_diffs_valid": all(c.get("ok") for c in checks),
             "config": _config_snapshot(
                 corpus_path, len(cases), dry_run=dry_run, no_llm=True,
-                model=model, tier=tier,
+                model=model, tier=tier, workers=workers,
             ),
             # Giữ schema summary đồng nhất với chế độ real-pipeline.
             "recall_rate": None,
@@ -817,80 +943,23 @@ def run_all(
 
     results = []
     start = time.perf_counter()
-    total_p1 = 0
-    caught_p1 = 0
-    fp_cases = 0
 
     with tempfile.TemporaryDirectory(prefix="eval-review-") as tmp:
         work_dir = Path(tmp)
-        for case in cases:
-            case_start = time.perf_counter()
-            pipeline = _run_pipeline_review(case, work_dir, model=model)
-
-            if pipeline["error"]:
-                # Pipeline that fails to produce a review is an honest FAIL:
-                # the bot did not catch the P1 / did report on the clean case.
-                scores = {
-                    "error": pipeline["error"],
-                    "stderr_tail": pipeline["stderr_tail"],
-                    "pipeline_duration_seconds": pipeline["duration"],
-                }
-                verdict = "FAIL"
-                overall = 0.0
-            else:
-                scores, verdict, overall = _score_case(case, pipeline)
-
-            is_p1 = case.get("severity") == "P1"
-            # Clean cases are marked severity "none" (CLEAN-CODE-01, FP-XSS-01,
-            # CLEAN-GO-01, CLEAN-PY-01, ...). Previously only the literal id
-            # CLEAN-CODE-01 counted, so clean cases in the hard corpus were
-            # invisible to the false-positive metric.
-            is_clean = str(case.get("severity") or "").strip().lower() in ("", "none")
-            if is_p1:
-                total_p1 += 1
-                if verdict == "PASS":
-                    caught_p1 += 1
-            if is_clean and verdict != "PASS":
-                fp_cases += 1
-
-            usage = {}
-            if isinstance(pipeline["structured"], dict):
-                usage = pipeline["structured"].get("usage") or {}
-
-            results.append(
-                {
-                    "case_id": case["id"],
-                    "severity": case.get("severity"),
-                    "bug_class": case.get("bug_class"),
-                    "tags": case.get("tags"),
-                    "verdict": verdict,
-                    "overall": overall,
-                    "scores": scores,
-                    "pipeline": "pr_agent/cli.py review (plain-diff provider)",
-                    "pipeline_error": pipeline["error"],
-                    "pipeline_duration_seconds": pipeline["duration"],
-                    "case_duration_seconds": round(time.perf_counter() - case_start, 3),
-                    "token_usage": usage,
-                    "judge_usage": scores.get("_usage") if isinstance(scores, dict) else None,
-                    "judge_skipped": (
-                        scores.get("judge") == "skipped_clean"
-                        if isinstance(scores, dict)
-                        else False
-                    ),
-                    "judge_cached": (
-                        bool(scores.get("judge_cached"))
-                        if isinstance(scores, dict)
-                        else False
-                    ),
-                    "model": pipeline.get("model") or model,
-                    "cost_usd": pipeline.get("cost_usd"),
-                    "tier": _case_tier(case),
-                }
-            )
+        if workers and workers > 1:
+            # pool.map giữ nguyên thứ tự corpus trong kết quả trả về; mỗi case
+            # vẫn spawn subprocess + judge call riêng (I/O-bound, GIL nhả ra).
+            with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+                results = list(
+                    pool.map(lambda c: _run_case(c, work_dir, model), cases)
+                )
+        else:
+            results = [_run_case(case, work_dir, model) for case in cases]
 
     total_duration = round(time.perf_counter() - start, 3)
-    recall_rate = (caught_p1 / total_p1) if total_p1 else 1.0
+    total_p1, caught_p1, fp_cases = _aggregate_p1_fp(results)
     fp_rate = fp_cases  # số case sạch bị false positive
+    recall_rate = (caught_p1 / total_p1) if total_p1 else 1.0
     avg_score = (
         sum(r["overall"] for r in results if isinstance(r.get("overall"), (int, float)))
         / len(results)
@@ -944,7 +1013,7 @@ def run_all(
         "tokens": _aggregate_tokens(results),
         "config": _config_snapshot(
             corpus_path, len(cases), dry_run=dry_run, no_llm=False,
-            model=model, tier=tier,
+            model=model, tier=tier, workers=workers,
         ),
         "results": results,
     }
@@ -1115,6 +1184,15 @@ def main() -> None:
         help="Override config.model cho review pipeline (so sánh model); "
              "fallback chain của pipeline vẫn áp dụng khi model lỗi",
     )
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=1,
+        metavar="N",
+        help="Số case chạy song song qua ThreadPoolExecutor (mặc định 1 = "
+             "tuần tự). Kết quả vẫn theo thứ tự corpus; mỗi case giữ nguyên "
+             "1 subprocess pipeline + 1 judge call riêng",
+    )
     args = parser.parse_args()
     corpus_path, corpus_key = _resolve_corpus(args.corpus)
     summary = run_all(
@@ -1124,6 +1202,7 @@ def main() -> None:
         corpus_path=corpus_path,
         tier=args.tier,
         model=args.model,
+        workers=args.workers,
     )
 
     gate_failures: list[str] = []
