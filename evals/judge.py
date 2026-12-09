@@ -167,6 +167,7 @@ def judge(ground_truth: str, review_output: str, model: str = PRIMARY_MODEL) -> 
         "temperature": 0,
     }
     last_error: str = ""
+    last_exc: Exception | None = None
     candidates = (
         model,
         "openrouter/nvidia/nemotron-3.5-super-vl:free",
@@ -198,4 +199,7 @@ def judge(ground_truth: str, review_output: str, model: str = PRIMARY_MODEL) -> 
             return apply_evidence_cap(result, ground_truth)
         except Exception as exc:
             last_error = str(exc)
-    raise RuntimeError(f"Judge gọi 9Router thất bại (cả primary và fallback): {last_error}")
+            last_exc = exc
+    raise RuntimeError(
+        f"Judge gọi 9Router thất bại (cả primary và fallback): {last_error}"
+    ) from last_exc

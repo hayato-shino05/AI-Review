@@ -3,26 +3,46 @@
 
 /* ---------- Stats ---------- */
 async function renderStatsView() {
+  _stFull = null; _stSig = "";   // fresh mount — force the render branch
   view.innerHTML = head(t("page.stats"), t("page.stats.note")) +
     `<div id="st-body">${skel(6)}</div>`;
   pollTimer = pollEvery(loadStatsView, 30000);
   loadStatsView();
 }
 
+/* Compact analytics covers KPIs/trends; the detail tables (per_repo,
+   per_author, per_model, findings_by_file) come from the full payload,
+   fetched only when the compact signature changes. */
+let _stFull = null, _stSig = "";
+
 async function loadStatsView() {
   const host = $("#st-body"); if (!host) return;
   let d = null;
-  try { d = await api("/analytics"); } catch (e) { d = null; }
+  try { d = await api("/analytics?compact=true"); } catch (e) { d = null; }
   if (!d) {
     setConn("err");
     host.innerHTML = errBox(t("err.stats")) + empty(t("stats.empty"));
     return;
   }
   setConn("ok");
-  host.innerHTML = renderStatsData(d) + statsFindingsPanel() +
-    `<div id="st-memory">${skel(3)}</div>`;
-  bindStatsFindings();
-  bindStatPagers();
+  const sig = JSON.stringify({ ...d, time: 0 });
+  if (!_stFull || sig !== _stSig) {
+    try { _stFull = await api("/analytics"); } catch (e) { /* keep previous */ }
+    _stSig = sig;
+    const merged = _stFull
+      ? { ...d, per_repo: _stFull.per_repo, per_author: _stFull.per_author,
+          per_model: _stFull.per_model,
+          findings_by_file: _stFull.findings_by_file }
+      : d;
+    host.innerHTML = renderStatsData(merged) + statsFindingsPanel() +
+      `<div id="st-memory">${skel(3)}</div>`;
+    bindStatsFindings();
+    bindStatPagers();
+    loadMemoryPanel();
+    return;
+  }
+  // Unchanged analytics: skip the full re-render, keep side panels fresh.
+  loadStatsFindings();
   loadMemoryPanel();
 }
 

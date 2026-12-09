@@ -3,6 +3,9 @@
 import json
 from pathlib import Path
 
+import pytest
+import requests
+
 from evals import runner
 
 
@@ -255,3 +258,292 @@ class TestParseRunDetails:
     def test_no_footer_returns_empty(self):
         assert runner._parse_run_details("plain review, no footer") == {}
         assert runner._parse_run_details("") == {}
+
+
+CLEAN_GT = "0 bugs; expected bot to return 0 findings (False Positive = 0)"
+BUG_GT = "P1 SQL injection in login query; expected finding on unsanitized input"
+
+
+def _pipeline(structured=None, review_output="review text"):
+    return {
+        "review_output": review_output,
+        "structured": structured,
+        "stdout_markdown": "",
+        "stderr_tail": "",
+        "duration": 1.0,
+        "error": None,
+        "model": "m/x",
+        "cost_usd": None,
+    }
+
+
+class TestCleanCaseDetection:
+    def test_clean_case_requires_severity_and_clean_gt(self):
+        assert runner._case_expects_zero_findings(
+            {"severity": "none", "ground_truth": CLEAN_GT})
+        assert runner._case_expects_zero_findings(
+            {"severity": "", "ground_truth": CLEAN_GT})
+        # Bug severity never bypasses, even with clean-looking GT.
+        assert not runner._case_expects_zero_findings(
+            {"severity": "P1", "ground_truth": CLEAN_GT})
+        # Missing severity + non-clean GT (e.g. pipeline_cases bug cases) must
+        # NOT be treated as clean.
+        assert not runner._case_expects_zero_findings(
+            {"ground_truth": BUG_GT})
+        assert not runner._case_expects_zero_findings({})
+
+    def test_review_findings_count(self):
+        pipe = _pipeline({"review": {"key_issues_to_review": []}})
+        assert runner._review_findings_count(pipe) == 0
+        pipe = _pipeline({"review": {"key_issues_to_review": [{"a": 1}]}})
+        assert runner._review_findings_count(pipe) == 1
+        # structured may itself be the review payload
+        pipe = _pipeline({"key_issues_to_review": []})
+        assert runner._review_findings_count(pipe) == 0
+        # unparseable -> None (no bypass)
+        assert runner._review_findings_count(_pipeline(None)) is None
+        assert runner._review_findings_count(_pipeline({"review": {}})) is None
+
+
+class TestScoreCase:
+    def test_clean_case_zero_findings_skips_judge(self, monkeypatch):
+        called = []
+
+        def fake_judge(gt, ro):
+            called.append((gt, ro))
+            return {"verdict": "FAIL", "overall": 0.0}
+
+        monkeypatch.setattr(runner, "_judge_with_cache", fake_judge)
+        case = {"id": "CLEAN-1", "severity": "none", "ground_truth": CLEAN_GT}
+        pipe = _pipeline({"review": {"key_issues_to_review": []}})
+        scores, verdict, overall = runner._score_case(case, pipe)
+        assert called == []
+        assert verdict == "PASS" and overall == 5.0
+        assert scores["judge"] == "skipped_clean"
+        assert scores["verdict"] == "PASS"
+
+    def test_clean_case_with_findings_still_judged(self, monkeypatch):
+        called = []
+
+        def fake_judge(gt, ro):
+            called.append((gt, ro))
+            return {"verdict": "FAIL", "overall": 1.0, "reason": "fp"}
+
+        monkeypatch.setattr(runner, "_judge_with_cache", fake_judge)
+        case = {"id": "CLEAN-1", "severity": "none", "ground_truth": CLEAN_GT}
+        pipe = _pipeline({"review": {"key_issues_to_review": [{"x": 1}]}})
+        scores, verdict, overall = runner._score_case(case, pipe)
+        assert len(called) == 1
+        assert verdict == "FAIL" and overall == 1.0
+
+    def test_bug_case_zero_findings_still_judged(self, monkeypatch):
+        called = []
+
+        def fake_judge(gt, ro):
+            called.append((gt, ro))
+            return {"verdict": "FAIL", "overall": 0.0}
+
+        monkeypatch.setattr(runner, "_judge_with_cache", fake_judge)
+        case = {"id": "BUG-1", "severity": "P1", "ground_truth": BUG_GT}
+        pipe = _pipeline({"review": {"key_issues_to_review": []}})
+        _scores, verdict, _overall = runner._score_case(case, pipe)
+        assert len(called) == 1 and verdict == "FAIL"
+
+    def test_clean_case_unparseable_review_still_judged(self, monkeypatch):
+        called = []
+
+        def fake_judge(gt, ro):
+            called.append((gt, ro))
+            return {"verdict": "PASS", "overall": 5.0}
+
+        monkeypatch.setattr(runner, "_judge_with_cache", fake_judge)
+        case = {"id": "CLEAN-1", "severity": "none", "ground_truth": CLEAN_GT}
+        scores, verdict, _ = runner._score_case(case, _pipeline(None))
+        assert len(called) == 1
+        assert verdict == "PASS"
+
+    def test_judge_error_is_fail(self, monkeypatch):
+        def boom(gt, ro):
+            raise RuntimeError("judge down")
+
+        monkeypatch.setattr(runner, "_judge_with_cache", boom)
+        case = {"id": "B-1", "severity": "P1", "ground_truth": BUG_GT}
+        scores, verdict, overall = runner._score_case(case, _pipeline(None))
+        assert verdict == "FAIL" and overall == 0.0
+        assert "judge down" in scores["error"]
+
+
+class TestJudgeCache:
+    @pytest.fixture
+    def cache_path(self, tmp_path, monkeypatch):
+        p = tmp_path / ".judge_cache.json"
+        monkeypatch.setattr(runner, "JUDGE_CACHE_PATH", p)
+        return p
+
+    def _stub_retry(self, monkeypatch, result=None, calls=None):
+        def fake(gt, ro):
+            if calls is not None:
+                calls.append((gt, ro))
+            if isinstance(result, Exception):
+                raise result
+            return dict(result or {"verdict": "PASS", "overall": 4.5, "_usage": {"total_tokens": 9}})
+
+        monkeypatch.setattr(runner, "_judge_with_retry", fake)
+
+    def test_miss_then_hit(self, cache_path, monkeypatch):
+        calls = []
+        self._stub_retry(monkeypatch, calls=calls)
+        first = runner._judge_with_cache("gt", "review-a")
+        assert "judge_cached" not in first
+        second = runner._judge_with_cache("gt", "review-a")
+        assert second["judge_cached"] is True
+        assert second["verdict"] == "PASS"
+        assert len(calls) == 1  # second call served from disk cache
+        # cached entry stores no _usage (no tokens were spent on the hit)
+        assert "_usage" not in second
+        stored = json.loads(cache_path.read_text(encoding="utf-8"))
+        assert len(stored) == 1
+
+    def test_different_inputs_miss(self, cache_path, monkeypatch):
+        calls = []
+        self._stub_retry(monkeypatch, calls=calls)
+        runner._judge_with_cache("gt", "review-a")
+        runner._judge_with_cache("gt", "review-b")
+        runner._judge_with_cache("gt2", "review-a")
+        assert len(calls) == 3
+
+    def test_failures_not_cached(self, cache_path, monkeypatch):
+        calls = []
+        self._stub_retry(monkeypatch, result=RuntimeError("boom"), calls=calls)
+        for _ in range(2):
+            with pytest.raises(RuntimeError):
+                runner._judge_with_cache("gt", "ro")
+        assert len(calls) == 2
+        assert not cache_path.exists() or json.loads(
+            cache_path.read_text(encoding="utf-8")) == {}
+
+    def test_corrupt_cache_file_treated_as_empty(self, cache_path, monkeypatch):
+        cache_path.write_text("{not json", encoding="utf-8")
+        calls = []
+        self._stub_retry(monkeypatch, calls=calls)
+        res = runner._judge_with_cache("gt", "ro")
+        assert res["verdict"] == "PASS"
+        assert len(calls) == 1
+
+    def test_cache_key_changes_with_prompt(self, monkeypatch):
+        k1 = runner._judge_cache_key("gt", "ro")
+        monkeypatch.setattr(runner.judge_module, "_JUDGE_PROMPT", "different prompt")
+        k2 = runner._judge_cache_key("gt", "ro")
+        assert k1 != k2
+
+    def test_eviction_keeps_newest(self, cache_path, monkeypatch):
+        monkeypatch.setattr(runner, "JUDGE_CACHE_MAX_ENTRIES", 3)
+        calls = []
+        self._stub_retry(monkeypatch, calls=calls)
+        for i in range(5):
+            runner._judge_with_cache(f"gt{i}", "ro")
+        stored = json.loads(cache_path.read_text(encoding="utf-8"))
+        assert len(stored) == 3
+        # oldest two keys evicted; verify by recomputing keys
+        keys = [runner._judge_cache_key(f"gt{i}", "ro") for i in range(5)]
+        assert keys[0] not in stored and keys[1] not in stored
+        assert keys[4] in stored
+
+
+class TestJudgeRetryClassification:
+    def _http_error(self, status: int) -> requests.exceptions.HTTPError:
+        resp = requests.Response()
+        resp.status_code = status
+        return requests.exceptions.HTTPError(response=resp)
+
+    def test_transient_classification(self):
+        assert runner._is_transient_judge_error(requests.exceptions.Timeout())
+        assert runner._is_transient_judge_error(requests.exceptions.ConnectionError())
+        assert runner._is_transient_judge_error(self._http_error(429))
+        assert runner._is_transient_judge_error(self._http_error(503))
+        assert runner._is_transient_judge_error(self._http_error(408))
+
+    def test_permanent_classification(self):
+        assert not runner._is_transient_judge_error(ValueError("no JSON in response"))
+        assert not runner._is_transient_judge_error(json.JSONDecodeError("x", "y", 0))
+        assert not runner._is_transient_judge_error(self._http_error(400))
+        assert not runner._is_transient_judge_error(self._http_error(401))
+        assert not runner._is_transient_judge_error(KeyError("choices"))
+
+    def test_wrapped_cause_chain(self):
+        try:
+            try:
+                raise ValueError("bad json")
+            except ValueError as inner:
+                raise RuntimeError("judge failed") from inner
+        except RuntimeError as outer:
+            assert not runner._is_transient_judge_error(outer)
+        try:
+            try:
+                raise requests.exceptions.Timeout("slow")
+            except requests.exceptions.Timeout as inner:
+                raise RuntimeError("judge failed") from inner
+        except RuntimeError as outer:
+            assert runner._is_transient_judge_error(outer)
+
+    def test_retry_fails_fast_on_parse_error(self, monkeypatch):
+        attempts = []
+
+        def fake_judge(gt, ro):
+            attempts.append("judge")
+            raise RuntimeError("parse fail") from ValueError("no JSON")
+
+        def fake_tolerant(gt, ro):
+            attempts.append("tolerant")
+            raise RuntimeError("tolerant parse fail") from ValueError("no JSON")
+
+        sleeps = []
+        monkeypatch.setattr(runner.judge_module, "judge", fake_judge)
+        monkeypatch.setattr(runner, "_judge_tolerant", fake_tolerant)
+        monkeypatch.setattr(runner.time, "sleep", lambda s: sleeps.append(s))
+        with pytest.raises(RuntimeError):
+            runner._judge_with_retry("gt", "ro")
+        # one outer attempt only: judge + tolerant, no backoff retries
+        assert attempts == ["judge", "tolerant"]
+        assert sleeps == []
+
+    def test_retry_retries_on_transient(self, monkeypatch):
+        attempts = []
+
+        def fake_judge(gt, ro):
+            attempts.append("judge")
+            raise RuntimeError("gw down") from requests.exceptions.Timeout("t")
+
+        def fake_tolerant(gt, ro):
+            attempts.append("tolerant")
+            raise RuntimeError("tolerant down") from requests.exceptions.ConnectionError("c")
+
+        sleeps = []
+        monkeypatch.setattr(runner.judge_module, "judge", fake_judge)
+        monkeypatch.setattr(runner, "_judge_tolerant", fake_tolerant)
+        monkeypatch.setattr(runner.time, "sleep", lambda s: sleeps.append(s))
+        with pytest.raises(RuntimeError):
+            runner._judge_with_retry("gt", "ro")
+        assert attempts == ["judge", "tolerant"] * runner.JUDGE_ATTEMPTS
+        assert sleeps == [runner.JUDGE_BACKOFF_SECONDS] * (runner.JUDGE_ATTEMPTS - 1)
+
+    def test_retry_succeeds_after_transient(self, monkeypatch):
+        state = {"n": 0}
+
+        def fake_judge(gt, ro):
+            state["n"] += 1
+            if state["n"] == 1:
+                raise RuntimeError("gw down") from requests.exceptions.Timeout("t")
+            return {"verdict": "PASS", "overall": 4.0}
+
+        def fake_tolerant(gt, ro):
+            # Runs on the first failed attempt too; must also look transient
+            # for the outer retry loop to continue.
+            raise RuntimeError("tolerant down") from requests.exceptions.Timeout("t")
+
+        monkeypatch.setattr(runner.judge_module, "judge", fake_judge)
+        monkeypatch.setattr(runner, "_judge_tolerant", fake_tolerant)
+        monkeypatch.setattr(runner.time, "sleep", lambda s: None)
+        res = runner._judge_with_retry("gt", "ro")
+        assert res["verdict"] == "PASS"
+        assert state["n"] == 2

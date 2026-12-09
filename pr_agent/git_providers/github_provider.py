@@ -115,6 +115,73 @@ def _is_permanent_github_error(error: GithubException) -> bool:
     return error.status in (400, 401, 403, 404, 410, 422) and not _is_github_rate_limit_error(error)
 
 
+# Process-wide TTL cache for repeated read-only GitHub fetches. Each review
+# command builds its own provider instance, so per-instance caches
+# (self.git_files, self._revision_file_contents, self._languages, ...) cannot
+# dedup the same API call across reviews on the same PR/repo. Only GET/list
+# paths read through these stores; every publish/edit/delete path invalidates
+# the affected key so mutation-adjacent reads never serve pre-mutation data.
+# Entries expire by TTL (no explicit invalidation needed for remote changes),
+# each store is capped, and every helper fails open so a cache error can never
+# break a review. A single lock guards the dicts — contention is negligible
+# next to the network calls they replace.
+_SHARED_API_CACHE_MAX_ENTRIES = 256
+_PR_COMMENTS_CACHE_TTL_SECONDS = 60.0
+_REPO_FETCH_CACHE_TTL_SECONDS = 300.0
+_shared_api_cache_lock = threading.Lock()
+_issue_comments_cache: dict = {}
+_pr_review_comments_cache: dict = {}
+_repo_file_content_cache: dict = {}
+_repo_settings_cache: dict = {}
+_repo_languages_cache: dict = {}
+
+
+def _reset_shared_api_caches() -> None:
+    """Drop all process-wide provider caches (tests and explicit invalidation)."""
+    with _shared_api_cache_lock:
+        for store in (_issue_comments_cache, _pr_review_comments_cache,
+                      _repo_file_content_cache, _repo_settings_cache,
+                      _repo_languages_cache):
+            store.clear()
+
+
+def _shared_cache_get(store: dict, key):
+    try:
+        with _shared_api_cache_lock:
+            entry = store.get(key)
+            if entry is None:
+                return None
+            if entry[0] <= time.monotonic():
+                store.pop(key, None)
+                return None
+            return entry[1]
+    except Exception:
+        return None
+
+
+def _shared_cache_put(store: dict, key, value, ttl_seconds: float) -> None:
+    try:
+        with _shared_api_cache_lock:
+            store[key] = (time.monotonic() + ttl_seconds, value)
+            if len(store) > _SHARED_API_CACHE_MAX_ENTRIES:
+                now = time.monotonic()
+                for stale_key in [k for k, e in store.items() if e[0] <= now]:
+                    store.pop(stale_key, None)
+                while len(store) > _SHARED_API_CACHE_MAX_ENTRIES:
+                    oldest_key = min(store, key=lambda k: store[k][0])
+                    store.pop(oldest_key, None)
+    except Exception:
+        pass
+
+
+def _shared_cache_invalidate(store: dict, key) -> None:
+    try:
+        with _shared_api_cache_lock:
+            store.pop(key, None)
+    except Exception:
+        pass
+
+
 def _review_comment_root_id(comment) -> int:
     # Read the list response through the base getter: the completable raw_data getter
     # fetches the comment again. Reading in_reply_to_id also fetches root comments,
@@ -372,7 +439,7 @@ class GithubProvider(GitProvider):
         if not (full or incremental):
             raise ValueError("At least one of full or incremental must be True")
         if not getattr(self, "comments", None):
-            self.comments = list(self.pr.get_issue_comments())
+            self.comments = list(self.get_issue_comments())
         identifiers = get_pr_review_comment_identifiers(full=full, incremental=incremental)
         for index in range(len(self.comments) - 1, -1, -1):
             comment = self.comments[index]
@@ -1095,9 +1162,12 @@ class GithubProvider(GitProvider):
 
         # In case this is an issue, can publish the comment on the issue.
         if self.issue_main:
-            return self.issue_main.create_comment(pr_comment)
+            response = self.issue_main.create_comment(pr_comment)
+            self._invalidate_comment_caches()
+            return response
 
         response = self.pr.create_issue_comment(pr_comment)
+        self._invalidate_comment_caches()
         if hasattr(response, "user") and hasattr(response.user, "login"):
             self.github_user_id = response.user.login
         response.is_temporary = is_temporary
@@ -1116,6 +1186,7 @@ class GithubProvider(GitProvider):
             self.pr.create_review_comment(
                 comment["body"], self.last_commit_id, comment["path"], subject_type="file"
             )
+            self._invalidate_comment_caches()
             return
         self.publish_inline_comments([comment])
 
@@ -1196,6 +1267,7 @@ class GithubProvider(GitProvider):
                 self._review_body_published = True
             else:
                 self.pr.create_review(commit=self.last_commit_id, event="COMMENT", comments=comments)
+            self._invalidate_comment_caches()
             self._remember_published_inline_comment_bodies(comments)
             # The whole batch posted; record its fingerprints so the rest of this
             # run dedups against them. Cross-run dedup relies on the markers in the
@@ -1233,7 +1305,7 @@ class GithubProvider(GitProvider):
         """
         try:
             # Fetch the review comments once, including all pages.
-            all_comments = list(self.pr.get_comments())
+            all_comments = self._get_pr_review_comments()
 
             # Find the target comment by ID
             target_comment = next((c for c in all_comments if c.id == comment_id), None)
@@ -1332,7 +1404,7 @@ class GithubProvider(GitProvider):
                 threads.append(thread)
         if not threads:
             return
-        comments = list(self.pr.get_comments())
+        comments = self._get_pr_review_comments()
         by_node_id = {getattr(comment, "node_id", None): comment for comment in comments}
         for thread in reversed(threads):
             nodes = (thread.get("comments") or {}).get("nodes") or []
@@ -1623,6 +1695,7 @@ class GithubProvider(GitProvider):
                 self._review_body_published = True
             else:
                 self.pr.create_review(commit=self.last_commit_id, event="COMMENT", comments=verified_comments)
+            self._invalidate_comment_caches()
             self._remember_published_inline_comment_bodies(verified_comments)
             published_count += len(verified_comments)
 
@@ -1761,6 +1834,7 @@ class GithubProvider(GitProvider):
         try:
             body = self.limit_output_characters(body, self.max_comment_chars)
             comment.edit(body=body)
+            self._invalidate_comment_caches()
         except GithubException as e:
             if hasattr(e, "status") and e.status == 403:
                 # Log as warning for permission-related issues (usually due to polling)
@@ -1782,6 +1856,7 @@ class GithubProvider(GitProvider):
                 "POST", f"{self.base_url}/repos/{self.repo}/pulls/{self.pr_num}/comments/{comment_id}/replies",
                 input={"body": body}
             )
+            self._invalidate_comment_caches()
         except (GithubException, RequestException) as e:
             get_logger().exception(f"Failed to reply comment, error: {e}")
             raise
@@ -1797,6 +1872,7 @@ class GithubProvider(GitProvider):
     def remove_comment(self, comment):
         try:
             comment.delete()
+            self._invalidate_comment_caches()
         except (GithubException, RequestException) as e:
             get_logger().exception(f"Failed to remove comment, error: {e}")
 
@@ -1805,7 +1881,16 @@ class GithubProvider(GitProvider):
 
     @cache_languages
     def get_languages(self):
+        repo = getattr(self, "repo", None)
+        cache_key = (repo, getattr(self, "base_url", "")) if repo else None
+        if cache_key is not None:
+            cached = _shared_cache_get(_repo_languages_cache, cache_key)
+            if cached is not None:
+                return cached
         languages = self._get_repo().get_languages()
+        if cache_key is not None:
+            _shared_cache_put(_repo_languages_cache, cache_key, languages,
+                              _REPO_FETCH_CACHE_TTL_SECONDS)
         return languages
 
     def get_pr_branch(self):
@@ -1838,8 +1923,45 @@ class GithubProvider(GitProvider):
                 get_logger().warning(f"Could not read the login from the user payload: {e}")
         return self.github_user_id
 
+    def _pr_comment_cache_key(self):
+        """Process-cache key for this PR's comment lists, or None to bypass."""
+        repo = getattr(self, "repo", None)
+        pr_num = getattr(self, "pr_num", None)
+        if not repo or pr_num is None:
+            return None
+        return (repo, getattr(self, "base_url", ""), pr_num)
+
+    def _invalidate_comment_caches(self) -> None:
+        key = self._pr_comment_cache_key()
+        if key is None:
+            return
+        _shared_cache_invalidate(_issue_comments_cache, key)
+        _shared_cache_invalidate(_pr_review_comments_cache, key)
+
     def get_issue_comments(self):
-        return self.pr.get_issue_comments()
+        key = self._pr_comment_cache_key()
+        if key is None:
+            return self.pr.get_issue_comments()
+        cached = _shared_cache_get(_issue_comments_cache, key)
+        if cached is not None:
+            return list(cached)
+        comments = list(self.pr.get_issue_comments())
+        _shared_cache_put(_issue_comments_cache, key, comments,
+                          _PR_COMMENTS_CACHE_TTL_SECONDS)
+        return comments
+
+    def _get_pr_review_comments(self) -> list:
+        """Materialized PR review (inline) comments, deduped across provider instances."""
+        key = self._pr_comment_cache_key()
+        if key is not None:
+            cached = _shared_cache_get(_pr_review_comments_cache, key)
+            if cached is not None:
+                return list(cached)
+        comments = list(self.pr.get_comments())
+        if key is not None:
+            _shared_cache_put(_pr_review_comments_cache, key, comments,
+                              _PR_COMMENTS_CACHE_TTL_SECONDS)
+        return comments
 
     def get_persistent_comment_bodies(self) -> list[str]:
         """Return existing inline review bodies for cross-run deduplication."""
@@ -1847,7 +1969,7 @@ class GithubProvider(GitProvider):
         seen = set(bodies)
         if self.pr is None:
             return bodies
-        for comment in self.pr.get_comments():
+        for comment in self._get_pr_review_comments():
             body = getattr(comment, "body", None)
             if isinstance(body, str) and body and body not in seen:
                 bodies.append(body)
@@ -1875,9 +1997,39 @@ class GithubProvider(GitProvider):
         commit.complete()
         return commit.sha, commit.commit.tree.sha
 
+    def _repo_settings_cache_key(self):
+        """Process-cache key for the repo `.pr_agent.toml` fetch, or None to bypass."""
+        repo = getattr(self, "repo", None)
+        if not repo:
+            return None
+        try:
+            config_branch = get_config_branch()
+            global_scope = (
+                bool(get_settings().config.use_global_settings_file),
+                get_settings().config.global_settings_repo,
+            )
+        except Exception:
+            config_branch, global_scope = "", None
+        return (repo, getattr(self, "base_url", ""), config_branch, global_scope)
+
     def get_repo_settings(self):
         self._repo_settings_snapshot = None
         self._repo_settings_acquired = True
+        cache_key = self._repo_settings_cache_key()
+        if cache_key is not None:
+            cached = _shared_cache_get(_repo_settings_cache, cache_key)
+            if cached is not None:
+                result, snapshot = cached
+                self._repo_settings_snapshot = snapshot
+                return result
+        result = self._load_repo_settings()
+        if cache_key is not None:
+            _shared_cache_put(_repo_settings_cache, cache_key,
+                              (result, self._repo_settings_snapshot),
+                              _REPO_FETCH_CACHE_TTL_SECONDS)
+        return result
+
+    def _load_repo_settings(self):
         settings_files = []
         global_settings = self._get_global_repo_settings()
         if global_settings:
@@ -2053,7 +2205,30 @@ class GithubProvider(GitProvider):
                 return []
             raise
 
+    def _repo_file_content_cache_key(self, file_path: str, from_default_branch: bool):
+        """Process-cache key for a repo file read, or None to bypass.
+
+        The key pins the same revision the fetch resolves: the PR base sha when
+        available (content-addressed), else the base/default branch name — a
+        moved branch is bounded by the 300s TTL.
+        """
+        repo = getattr(self, "repo", None)
+        if not repo:
+            return None
+        if from_default_branch:
+            ref_key = ""
+        else:
+            base = getattr(getattr(self, "pr", None), "base", None)
+            ref_key = getattr(base, "sha", None) or getattr(base, "ref", None) or ""
+        return (repo, getattr(self, "base_url", ""), file_path, ref_key,
+                bool(from_default_branch))
+
     def get_repo_file_content(self, file_path: str, from_default_branch: bool = False):
+        cache_key = self._repo_file_content_cache_key(file_path, from_default_branch)
+        if cache_key is not None:
+            cached = _shared_cache_get(_repo_file_content_cache, cache_key)
+            if cached is not None:
+                return cached
         try:
             # Prefer the PR target (base) ref so repo-context instruction files match the branch
             # the PR is merging into. Fall back to the repo default branch when no PR base is
@@ -2068,15 +2243,21 @@ class GithubProvider(GitProvider):
             else:
                 contents = self.repo_obj.get_contents(file_path).decoded_content
             if isinstance(contents, bytes):
-                return contents.decode("utf-8", errors="replace")
-            return contents
+                result = contents.decode("utf-8", errors="replace")
+            else:
+                result = contents
         except GithubException as e:
             # A missing file is an expected "no context" outcome. Let transient/unexpected
             # errors propagate so build_repo_context() treats them as a fetch error and does
             # not cache an empty result until the TTL expires.
             if e.status == 404:
-                return ""
-            raise
+                result = ""
+            else:
+                raise
+        if cache_key is not None:
+            _shared_cache_put(_repo_file_content_cache, cache_key, result,
+                              _REPO_FETCH_CACHE_TTL_SECONDS)
+        return result
 
     def get_issue_content(self, repo_obj, issue_number: int):
         """Fetch an authorized issue and reject transferred content before prompt use."""
@@ -2987,7 +3168,7 @@ class GithubProvider(GitProvider):
             if pr is None:
                 return []
             agent_comments = []
-            for comment in pr.get_comments():
+            for comment in self._get_pr_review_comments():
                 comment_id = getattr(comment, "id", None)
                 if not isinstance(comment_id, int):
                     continue

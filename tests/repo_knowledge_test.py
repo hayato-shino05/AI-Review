@@ -557,3 +557,109 @@ def test_callee_context_depth2_disabled(depth2_repo, monkeypatch):
     # block is emitted for it.
     assert "app/Services/LoanLedger.php" not in section
     assert "depth-2 via" not in section
+
+
+# ---------------------------------------------------------------------------
+# PROJECT CONTEXT cache (repo-static section only)
+# ---------------------------------------------------------------------------
+
+@pytest.fixture(autouse=True)
+def _clear_project_context_cache():
+    rk._project_context_cache._entries.clear()
+    yield
+    rk._project_context_cache._entries.clear()
+
+
+def _count_fs_reads(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    reads: list[str] = []
+    orig_read = rk._FsBackend.read
+
+    def counting_read(self, path, max_bytes=rk.MAX_FILE_BYTES):
+        reads.append(path)
+        return orig_read(self, path, max_bytes)
+
+    monkeypatch.setattr(rk._FsBackend, "read", counting_read)
+    return reads
+
+
+def _collect_context_block(provider=None):
+    return rk.collect_repo_knowledge(
+        provider if provider is not None else _provider(),
+        changed_paths=["src/hold.py"],
+        diff_text=_context_diff(),
+    )
+
+
+def test_project_context_cached_across_calls(context_repo, monkeypatch):
+    reads = _count_fs_reads(monkeypatch)
+    block1 = _collect_context_block()
+    block2 = _collect_context_block()
+    assert "Library holds expire after 14 days." in block1
+    assert _context_section(block1) == _context_section(block2)
+    # Second build reused the cached section: intent files were stat'ed, not re-read.
+    assert reads.count("AGENTS.md") == 1
+    assert reads.count("README.md") == 1
+
+
+def test_project_context_cache_invalidated_on_content_change(context_repo, monkeypatch):
+    reads = _count_fs_reads(monkeypatch)
+    _collect_context_block()
+    (context_repo / "AGENTS.md").write_text(
+        "# Agents\nHolds now expire after 30 days.\n", encoding="utf-8")
+    block = _collect_context_block()
+    section = _context_section(block)
+    assert "expire after 30 days" in section
+    assert "expire after 14 days" not in section
+    assert reads.count("AGENTS.md") == 2
+
+
+def test_project_context_cache_invalidated_on_new_file(context_repo, monkeypatch):
+    reads = _count_fs_reads(monkeypatch)
+    _collect_context_block()
+    (context_repo / "README-extra.md").write_text(
+        "Extra readme notes.\n", encoding="utf-8")
+    block = _collect_context_block()
+    assert "Extra readme notes." in _context_section(block)
+    assert reads.count("AGENTS.md") == 2
+
+
+def test_project_context_cache_ttl_expiry_rebuilds(context_repo, monkeypatch):
+    reads = _count_fs_reads(monkeypatch)
+    _collect_context_block()
+    # Force every cached entry past its expiry.
+    for key in list(rk._project_context_cache._entries):
+        value, _expires = rk._project_context_cache._entries[key]
+        rk._project_context_cache._entries[key] = (value, 0)
+    _collect_context_block()
+    assert reads.count("AGENTS.md") == 2
+
+
+def test_project_context_cache_never_hides_diff_sections(context_repo, monkeypatch):
+    reads = _count_fs_reads(monkeypatch)
+    diff_missing = _diff_text(
+        "src/hold.py", ["def fulfill():", "    return 1", "from ghost.module import thing"])
+    block_missing = rk.collect_repo_knowledge(
+        _provider(), changed_paths=["src/hold.py"], diff_text=diff_missing)
+    block_clean = _collect_context_block()
+    assert "ghost/module.py" in block_missing
+    assert "ghost/module.py" not in block_clean
+    # The repo-static section was served from cache on the second call while the
+    # diff-relevant MISSING FILES section was recomputed per diff.
+    tail = "### `.ai/notes.md`\nAI-specific note."
+    project_missing = block_missing.split("PROJECT CONTEXT", 1)[1].split(tail, 1)[0]
+    project_clean = block_clean.split("PROJECT CONTEXT", 1)[1].split(tail, 1)[0]
+    assert project_missing == project_clean
+    assert reads.count("AGENTS.md") == 1
+
+
+def test_project_context_cache_disabled_setting(context_repo, monkeypatch):
+    fake = types.SimpleNamespace(pr_reviewer={
+        "repo_context_enabled": True,
+        "repo_context_files_enabled": False,
+    })
+    monkeypatch.setattr(rk, "get_settings", lambda: fake)
+    reads = _count_fs_reads(monkeypatch)
+    block = _collect_context_block()
+    assert "PROJECT CONTEXT" not in block
+    assert "AGENTS.md" not in reads
+    assert not rk._project_context_cache._entries

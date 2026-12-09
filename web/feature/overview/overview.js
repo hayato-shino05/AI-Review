@@ -47,7 +47,7 @@ async function loadOverviewData() {
   try {
     const [ov, q, c, m, a, runs] = await Promise.all([
       api("/overview"), api("/queue"), api("/circuits"), api("/models"), api("/activity"),
-      fetchRuns("?limit=60")]);
+      fetchRuns("?limit=60&findings=summary")]);
     setConn("ok");
     _ovLastOk = Date.now();
     ovPanels().forEach(p => {

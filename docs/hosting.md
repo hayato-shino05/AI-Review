@@ -68,3 +68,30 @@ docker compose -f deploy/docker-compose.yml up -d --build
 - `evals/runner.py` inside the container can run (`--no-llm` fine; real eval needs the LLM endpoint reachable — works if api_base points somewhere reachable).
 - Log rotation daemon works but Render also captures stdout — both can coexist; set `AI_REVIEW_LOG_PATH=/data/pr-agent.log` to keep the file-based dashboard Stream tab working.
 - Multi-instance scaling is NOT supported with the disk mount (Render restriction) — acceptable: single-tenant app, `max_concurrent_reviews=3`.
+
+## Dashboard static assets (nginx)
+
+`/dashboard` is served by FastAPI `StaticFiles` with no compression or cache
+headers. If the dashboard sits behind nginx, add a location block to gzip the
+JS/CSS and cache immutable-ish assets (the SPA is not fingerprinted, so keep
+HTML no-cache and use short cache + `must-revalidate` for the rest):
+
+```nginx
+location /dashboard/ {
+    proxy_pass http://127.0.0.1:3000;
+    gzip on;
+    gzip_types text/css application/javascript application/json image/svg+xml;
+    gzip_min_length 1024;
+    location ~* \.(js|css|svg|woff2?)$ {
+        proxy_pass http://127.0.0.1:3000;
+        add_header Cache-Control "public, max-age=300, must-revalidate";
+    }
+    location = /dashboard/ {
+        proxy_pass http://127.0.0.1:3000;
+        add_header Cache-Control "no-cache";
+    }
+}
+```
+
+API responses under `/api/dashboard/` are already TTL-cached server-side;
+do not add long browser caching there.

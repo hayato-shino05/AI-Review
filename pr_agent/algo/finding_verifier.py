@@ -416,6 +416,146 @@ def _normalize_diff_context(diff_context: Any) -> str:
     return "\n".join(parts)
 
 
+# --- Per-batch diff scoping ---
+# Every batch used to embed the full PR diff, multiplying input tokens by the
+# batch count. Scope each batch's prompt to the file sections its findings
+# reference instead. Any doubt — a finding without file info, an unparseable
+# diff, no matching section, or a scoped result that barely shrinks the input —
+# falls back to the full diff so verifier evidence never silently shrinks.
+_DIFF_SCOPE_FULL_RATIO = 0.9
+
+_GIT_DIFF_HEADER_RE = re.compile(r"^diff --git\s+(\S+)\s+(\S+)")
+_NORM_ENTRY_RE = re.compile(r"^---\s+(.+?)\s+---\s*$")
+_FILE_MARK_RE = re.compile(r"^(?:---|\+\+\+)\s+(\S+)")
+
+
+def _normalize_diff_path(path: Any) -> str:
+    p = str(path or "").strip().strip('"').strip("'")
+    if p == "/dev/null":
+        return ""
+    for prefix in ("a/", "b/"):
+        if p.startswith(prefix):
+            p = p[2:]
+            break
+    if p.startswith("./"):
+        p = p[2:]
+    return p.strip()
+
+
+def _diff_path_matches(finding_path: str, section_path: str) -> bool:
+    if not finding_path or not section_path:
+        return False
+    if finding_path == section_path:
+        return True
+    if finding_path.endswith("/" + section_path) or section_path.endswith("/" + finding_path):
+        return True
+    return finding_path.rsplit("/", 1)[-1] == section_path.rsplit("/", 1)[-1]
+
+
+def _split_diff_sections(diff_text: str):
+    """Split diff text into ``[(paths, text)]`` file sections, in order.
+
+    Handles ``diff --git`` unified diffs and the ``--- <name> ---`` blocks
+    produced by :func:`_normalize_diff_context` for list/tuple input. Text
+    before the first section header is kept by attaching it to the first
+    section; when there is no section at all the result is empty and the
+    caller falls back to the full diff.
+    """
+    lines = diff_text.splitlines(keepends=True)
+    sections: list[tuple[set[str], str]] = []
+    preamble: list[str] = []
+    cur_paths: set[str] = set()
+    cur: list[str] = []
+
+    def _flush() -> None:
+        nonlocal cur_paths, cur
+        if cur:
+            sections.append((cur_paths, "".join(cur)))
+        cur_paths, cur = set(), []
+
+    if any(line.startswith("diff --git ") for line in lines):
+        seen_hunk = False
+        for line in lines:
+            if line.startswith("diff --git "):
+                _flush()
+                m = _GIT_DIFF_HEADER_RE.match(line)
+                if m:
+                    for token in m.groups():
+                        p = _normalize_diff_path(token)
+                        if p:
+                            cur_paths.add(p)
+                cur = [line]
+                seen_hunk = False
+                continue
+            if not sections and not cur:
+                preamble.append(line)
+                continue
+            # ---/+++ path lines are only trusted before the first @@ hunk;
+            # afterwards they can be removed/added diff content, not headers.
+            if not seen_hunk:
+                fm = _FILE_MARK_RE.match(line)
+                if fm:
+                    p = _normalize_diff_path(fm.group(1))
+                    if p:
+                        cur_paths.add(p)
+                if line.startswith("@@"):
+                    seen_hunk = True
+            cur.append(line)
+        _flush()
+    else:
+        for line in lines:
+            m = _NORM_ENTRY_RE.match(line)
+            if m:
+                _flush()
+                p = _normalize_diff_path(m.group(1))
+                if p:
+                    cur_paths.add(p)
+                cur = [line]
+            elif not sections and not cur:
+                preamble.append(line)
+            else:
+                cur.append(line)
+        _flush()
+
+    pre = "".join(preamble)
+    if sections and pre.strip():
+        first_paths, first_text = sections[0]
+        sections[0] = (first_paths, pre + first_text)
+    return sections
+
+
+def _scope_diff_for_findings(diff_text: str, findings: Sequence[Any]) -> str:
+    """Reduce ``diff_text`` to the file sections the batch's findings reference.
+
+    Returns the full text whenever scoping cannot be proven safe: empty input,
+    a finding without file info, an unparseable diff, no matching section, or
+    a scoped result that is not meaningfully smaller than the full diff.
+    """
+    try:
+        full = diff_text or ""
+        if not full.strip() or not findings:
+            return full
+        finding_paths = []
+        for finding in findings:
+            path = _normalize_diff_path(_finding_location(finding)[0])
+            if not path:
+                return full
+            finding_paths.append(path)
+        sections = _split_diff_sections(full)
+        if not sections:
+            return full
+        scoped = "".join(
+            text for paths, text in sections
+            if any(_diff_path_matches(fp, sp) for fp in finding_paths for sp in paths))
+        if not scoped.strip():
+            return full
+        if len(scoped) >= _DIFF_SCOPE_FULL_RATIO * len(full):
+            return full
+        return scoped
+    except Exception:
+        return diff_text or ""
+
+
 # --- Prompt ---
 _SYSTEM_PROMPT = """\
 You are a strict code-review verifier. You receive review findings produced by another model, plus the diff/context those findings were generated from. Your only job is to decide, per finding, whether the provided code actually supports it.
@@ -818,7 +958,7 @@ def verify_findings(
     findings_list = list(findings or [])
     stats: dict[str, Any] = {"total": len(findings_list), "kept": 0, "dropped": 0,
                              "batches": 0, "model": None, "chunks_skipped": 0,
-                             "batch_failures": 0}
+                             "batch_failures": 0, "diff_scoped_batches": 0}
     mode = _verifier_mode(config)
     stats["mode"] = mode
     enabled = is_enabled(config)
@@ -884,6 +1024,12 @@ def verify_findings(
                     artifact={"verified": start, "total": len(findings_list)})
                 break
             batch = findings_list[start : start + size]
+            # Send each batch only the diff sections its findings reference;
+            # _scope_diff_for_findings falls back to the full diff whenever
+            # scoping cannot be proven safe.
+            batch_diff = _scope_diff_for_findings(diff_text, batch)
+            if batch_diff != diff_text:
+                stats["diff_scoped_batches"] += 1
             # Cap the per-call timeout at the remaining wall-clock budget: a batch
             # starting just under the deadline must not overrun it by a full
             # call_timeout. A non-positive remainder simply fails fast below.
@@ -891,7 +1037,7 @@ def verify_findings(
             try:
                 raw = await _call_chat_fn(
                     chat_fn, system_prompt,
-                    build_prompt(batch, start, diff_text, extra_context or ""), batch_timeout
+                    build_prompt(batch, start, batch_diff, extra_context or ""), batch_timeout
                 )
             except Exception as e:
                 # Per-batch failure (timeout, provider error): keep this batch's

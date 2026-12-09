@@ -67,6 +67,18 @@ class _RepoContextCache:
 
 _repo_context_process_cache = _RepoContextCache()
 
+# Per-file content cache for provider fetches. The rendered-output caches above miss
+# whenever sibling entries bypass them or a previous build had a fetch error, so the
+# same (repo, path, ref) file could be re-fetched on every call. Keys pin the resolved
+# context ref like the rendered cache; the short TTL bounds staleness when no ref exists.
+REPO_FILE_CONTENT_CACHE_MAX_SIZE = 512
+REPO_FILE_CONTENT_CACHE_TTL_SECONDS = 5 * 60
+_repo_file_content_process_cache = _RepoContextCache(
+    max_size=REPO_FILE_CONTENT_CACHE_MAX_SIZE,
+    ttl_seconds=REPO_FILE_CONTENT_CACHE_TTL_SECONDS,
+)
+_REPO_FILE_CACHE_UNSET = object()
+
 
 def _get_markdown_fence(content: str) -> str:
     if MARKDOWN_FENCE not in content:
@@ -333,6 +345,58 @@ class _RepoContextLoadState:
     def __init__(self):
         self.had_fetch_error = False
         self.had_content = False
+        self.repo_file_cache_key = _REPO_FILE_CACHE_UNSET
+        self.context_ref = _REPO_FILE_CACHE_UNSET
+
+
+def _repo_file_cache_repo_key(git_provider):
+    """Stable per-repo key for the file-content cache; None disables caching."""
+    try:
+        pr_url = git_provider.get_pr_url()
+    except Exception:
+        pr_url = getattr(git_provider, "pr_url", None)
+    if not pr_url:
+        return None
+    return type(git_provider).__name__, pr_url
+
+
+def _file_cache_ref(git_provider, state, from_default_branch) -> str:
+    """The revision local files are read from, resolved once per build."""
+    if state.context_ref is _REPO_FILE_CACHE_UNSET:
+        try:
+            ref = git_provider.get_repo_context_ref(from_default_branch)
+        except Exception:
+            ref = None
+        state.context_ref = ref if isinstance(ref, str) and ref else ""
+    return state.context_ref
+
+
+def _get_repo_file_content_cached(git_provider, state, file_path, from_default_branch):
+    """Cached ``get_repo_file_content`` for same-repo files; fail-open on any error.
+
+    Sibling fetches are deliberately not cached here: they are authorized per requester
+    and read a different repository's default branch, so a shared entry could outlive
+    the check that produced it.
+    """
+    repo_key = state.repo_file_cache_key
+    if repo_key is _REPO_FILE_CACHE_UNSET:
+        repo_key = _repo_file_cache_repo_key(git_provider)
+        state.repo_file_cache_key = repo_key
+    if repo_key is None:
+        return git_provider.get_repo_file_content(
+            file_path, from_default_branch=from_default_branch)
+    ref = _file_cache_ref(git_provider, state, from_default_branch)
+    key = (repo_key, file_path, ref, bool(from_default_branch))
+    cached = _repo_file_content_process_cache.get(key, _REPO_CONTEXT_CACHE_MISS)
+    if cached is not _REPO_CONTEXT_CACHE_MISS:
+        return cached
+    content = git_provider.get_repo_file_content(
+        file_path, from_default_branch=from_default_branch)
+    try:
+        _repo_file_content_process_cache[key] = content
+    except Exception:
+        pass
+    return content
 
 
 def _iter_repo_context_files(
@@ -429,7 +493,8 @@ def _iter_repo_context_files(
                     artifact={"file_path": entry},
                 )
             try:
-                content = git_provider.get_repo_file_content(file_path, from_default_branch=from_default_branch)
+                content = _get_repo_file_content_cached(
+                    git_provider, state, file_path, from_default_branch)
             except Exception as e:
                 state.had_fetch_error = True
                 get_logger().warning(f"Failed to load repo context file: {file_path}", artifact={"error": str(e)})
@@ -587,6 +652,11 @@ def build_repo_context(git_provider) -> str:
             return cached_repo_context
 
     load_state = _RepoContextLoadState()
+    if context_ref:
+        # Reuse the revision already resolved for the rendered-cache key so the
+        # per-file cache does not pay for a second lookup. Left unresolved (sibling
+        # builds, failed lookups) it resolves lazily on the first local fetch.
+        load_state.context_ref = context_ref
     files = _iter_repo_context_files(
         git_provider, context_files, from_default_branch, state=load_state
     )

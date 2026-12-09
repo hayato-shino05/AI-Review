@@ -87,7 +87,7 @@ async function startEvalRun() {
 async function loadAnalytics() {
   const host = $("#ev-analytics"); if (!host) return;
   let d = null;
-  try { d = await api("/analytics"); } catch (e) { d = null; }
+  try { d = await api("/analytics?compact=true"); } catch (e) { d = null; }
   if (!d) { host.innerHTML = ""; return; }   // endpoint absent → hide section entirely
   host.innerHTML = renderAnalytics(d);
 }

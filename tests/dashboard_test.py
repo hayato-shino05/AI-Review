@@ -1502,3 +1502,102 @@ def test_wiki_generate_persists(client, tmp_path, monkeypatch):
     r3 = client.post("/api/dashboard/wiki/generate", json={"repo": "owner/x"})
     assert r3.json()["ok"] is False
     assert r3.json()["error"] == "gitnexus_required"
+
+
+# ---------------------------------------------------------------------------
+# Payload trims: ?findings=summary, ?compact=true, ?patches=summary,
+# stat-keyed analytics cache
+# ---------------------------------------------------------------------------
+
+def test_runs_findings_summary_mode(client):
+    repo = dashboard._REPO_ROOT
+    f1 = {"severity": "P1", "file": "a.py", "line": 1, "title": "t",
+          "category": "bug"}
+    f2 = {"severity": "P2", "file": "b.py", "line": 2, "title": "u",
+          "category": "style"}
+    _write_runs(repo, [
+        _run_line(pr="1", findings=[f1, f2], findings_count=7),
+        _run_line(pr="2"),
+    ])
+    body = client.get("/api/dashboard/runs",
+                      params={"findings": "summary"}).json()
+    by_pr = {r["pr"]: r for r in body}
+    s = by_pr["1"]
+    assert s["findings"] == []
+    assert s["findings_summary"]["total"] == 7  # findings_count wins
+    assert s["findings_summary"]["by_severity"] == {"P1": 1, "P2": 1}
+    assert s["findings_summary"]["by_category"] == {"bug": 1, "style": 1}
+    assert by_pr["2"]["findings"] == []
+    assert by_pr["2"]["findings_summary"] is None
+    # default mode is unchanged — full finding objects still returned
+    full = {r["pr"]: r for r in client.get("/api/dashboard/runs").json()}
+    assert full["1"]["findings"][0]["title"] == "t"
+    assert "findings_summary" not in full["1"]
+
+
+def test_analytics_compact_omits_detail_tables(client):
+    repo = dashboard._REPO_ROOT
+    _write_runs(repo, [_run_line(pr="1", author="alice")])
+    detail_keys = ("per_repo", "per_author", "per_model", "findings_by_file")
+    full = client.get("/api/dashboard/analytics").json()
+    for k in detail_keys:
+        assert k in full
+    compact = client.get("/api/dashboard/analytics",
+                         params={"compact": "true"}).json()
+    for k in detail_keys:
+        assert k not in compact
+    # KPIs + trends are identical between modes
+    for k in ("reviews_total", "success_rate", "findings_by_severity",
+              "findings_total", "avg_duration_s", "latency",
+              "reviews_per_day", "findings_trend", "top_repos",
+              "model_usage", "per_command", "per_outcome", "top_errors",
+              "resolution", "tokens", "outdated", "acceptance_trend",
+              "findings_by_category", "reactions"):
+        assert compact[k] == full[k], k
+
+
+def test_analytics_cache_keyed_on_file_stat(client, monkeypatch):
+    repo = dashboard._REPO_ROOT
+    path = _write_runs(repo, [_run_line(pr="1")])
+    calls = []
+    orig = dashboard._read_review_runs
+
+    def spy():
+        calls.append(1)
+        return orig()
+
+    monkeypatch.setattr(dashboard, "_read_review_runs", spy)
+    assert client.get("/api/dashboard/analytics").json()["reviews_total"] == 1
+    assert client.get("/api/dashboard/analytics").json()["reviews_total"] == 1
+    assert len(calls) == 1  # unchanged file -> cached payload past poll timing
+    # Appending inside the TTL window changes (size, mtime_ns) -> new key.
+    with path.open("a") as f:
+        f.write(_run_line(pr="2") + "\n")
+    assert client.get("/api/dashboard/analytics").json()["reviews_total"] == 2
+    assert len(calls) == 2
+    # compact is a separate cache entry
+    assert client.get("/api/dashboard/analytics",
+                      params={"compact": "true"}).json()["reviews_total"] == 2
+    assert len(calls) == 3
+
+
+def test_pr_detail_patches_summary(client, monkeypatch):
+    repo = dashboard._REPO_ROOT
+    _write_runs(repo, [
+        _run_line(pr="42", repo="acme/widgets", outcome="success",
+                  findings=[{"title": "f"}]),
+    ])
+    pull = _FakePull([_FakeFile("a.py", "@@ patch text @@", additions=3,
+                                deletions=1)])
+    _stub_github(monkeypatch, pull=pull)
+    body = client.get("/api/dashboard/pr",
+                      params={"repo": "acme/widgets", "pr": "42",
+                              "patches": "summary"}).json()
+    assert body["files"] == [{
+        "filename": "a.py", "status": "modified",
+        "additions": 3, "deletions": 1,
+    }]
+    # default mode still carries patch text
+    full = client.get("/api/dashboard/pr",
+                      params={"repo": "acme/widgets", "pr": "42"}).json()
+    assert full["files"][0]["patch"] == "@@ patch text @@"

@@ -73,6 +73,7 @@ def _read_json(path: Path):
 # ---------------------------------------------------------------------------
 
 _DASH_TTL = 5.0
+_ANALYTICS_TTL_S = 30.0
 _TTL_CACHE_MAX = 512
 _TTL_CACHE: dict = {}
 _FILE_CACHE: dict = {}
@@ -907,9 +908,9 @@ def _read_review_runs() -> list[dict]:
 
 @router.get("/api/dashboard/runs")
 async def review_runs(repo: str = "", pr: str = "", outcome: str = "",
-                      limit: int = 100):
+                      limit: int = 100, findings: str = ""):
     limit = max(1, min(int(limit or 100), _RUNS_TAIL_LINES))
-    key = ("runs", str(_runs_path()), repo, pr, outcome, limit)
+    key = ("runs", str(_runs_path()), repo, pr, outcome, limit, findings)
     hit = _ttl_get(key)
     if hit is not None:
         return Response(content=hit, media_type="application/json")
@@ -925,7 +926,11 @@ async def review_runs(repo: str = "", pr: str = "", outcome: str = "",
         want = outcome.strip().lower()
         runs = [r for r in runs
                 if str(r.get("outcome") or "").lower() == want]
-    resp = JSONResponse(runs[:limit])
+    out = runs[:limit]
+    if findings == "summary":
+        out = [{**r, "findings": [],
+                "findings_summary": _run_findings_summary(r)} for r in out]
+    resp = JSONResponse(out)
     _ttl_set(key, resp.body)
     return resp
 
@@ -1070,13 +1075,13 @@ def _latest_pr_success_runs(repo: str, pr: str) -> list:
 
 
 @router.get("/api/dashboard/pr")
-async def pr_detail(repo: str = "", pr: str = ""):
+async def pr_detail(repo: str = "", pr: str = "", patches: str = ""):
     repo = (repo or "").strip()
     pr = (pr or "").strip()
     if not _PR_REPO_RE.match(repo) or not pr.isdigit():
         return JSONResponse({"error": "repo must be 'owner/name' and pr a number"},
                             status_code=400)
-    key = ("pr-detail", repo.lower(), pr)
+    key = ("pr-detail", repo.lower(), pr, patches)
     hit = _ttl_get(key)
     if hit is not None:
         return Response(content=hit, media_type="application/json")
@@ -1103,6 +1108,10 @@ async def pr_detail(repo: str = "", pr: str = ""):
     except Exception as e:
         meta, files = None, []
         error = f"{type(e).__name__}: {e}"
+    if patches == "summary" and files:
+        files = [{k: f.get(k) for k in
+                  ("filename", "status", "additions", "deletions")}
+                 for f in files]
     stale = None
     head_sha = (meta or {}).get("head_sha")
     if head_sha and run_sha and str(run_sha) != str(head_sha):
@@ -1153,6 +1162,28 @@ def _run_findings_total(r: dict) -> int:
     return total
 
 
+def _run_findings_summary(r: dict) -> dict | None:
+    """Counts/severities/categories for ``?findings=summary`` list mode."""
+    findings = r.get("findings")
+    if not isinstance(findings, list) or not findings:
+        return None
+    by_sev: Counter = Counter()
+    by_cat: Counter = Counter()
+    for f in findings:
+        if not isinstance(f, dict):
+            continue
+        sev = str(f.get("severity") or "").strip().upper()
+        if sev:
+            by_sev[sev] += 1
+        cat = str(f.get("category") or "").strip().lower()
+        if cat:
+            by_cat[cat] += 1
+    total = _coerce_int(r.get("findings_count"))
+    return {"total": total if total is not None else len(findings),
+            "by_severity": dict(by_sev),
+            "by_category": dict(by_cat.most_common(8))}
+
+
 def _avg_duration(values: list) -> float | None:
     vals = [v for v in values
             if isinstance(v, (int, float)) and not isinstance(v, bool)]
@@ -1160,8 +1191,17 @@ def _avg_duration(values: list) -> float | None:
 
 
 @router.get("/api/dashboard/analytics")
-async def analytics():
-    key = ("analytics", str(_runs_path()))
+async def analytics(compact: bool = False):
+    # Cache key carries the runs-file stat, so an unchanged file serves the
+    # same payload no matter how often clients poll; the 30s TTL is only a
+    # backstop for inputs outside the file (reaction learnings, day rollover).
+    try:
+        _st = _runs_path().stat()
+        runs_sig = (_st.st_size, _st.st_mtime_ns)
+    except OSError:
+        runs_sig = None
+    key = ("analytics", str(_runs_path()), runs_sig, bool(compact),
+           datetime.now(timezone.utc).date().isoformat())
     hit = _ttl_get(key)
     if hit is not None:
         return Response(content=hit, media_type="application/json")
@@ -1173,6 +1213,9 @@ async def analytics():
                 if str(r.get("command") or "") == review_run_store.PR_CLOSE_COMMAND]
     runs = [r for r in all_runs
             if str(r.get("command") or "") != review_run_store.PR_CLOSE_COMMAND]
+    # compact mode skips the per-entity detail aggregates (per_repo /
+    # per_author / per_model / findings_by_file) — empty inputs, empty output.
+    detail_runs = runs if not compact else []
     total = len(runs)
     successes = sum(1 for r in runs if _run_is_success(r))
     severity = {"p1": 0, "p2": 0, "p3": 0}
@@ -1220,7 +1263,7 @@ async def analytics():
 
     # --- Rich table aggregates (all derived from the same `runs` tail) ---
     per_repo_map: dict[str, dict] = {}
-    for r in runs:
+    for r in detail_runs:
         repo = str(r.get("repo") or "").strip()
         if not repo:
             continue
@@ -1267,7 +1310,7 @@ async def analytics():
     # Per-PR-author rollup. Runs recorded before the author field existed
     # (or from providers that don't expose a login) are skipped.
     per_author_map: dict[str, dict] = {}
-    for r in runs:
+    for r in detail_runs:
         author = str(r.get("author") or "").strip()
         if not author:
             continue
@@ -1302,7 +1345,7 @@ async def analytics():
     per_author = per_author[:20]
 
     per_model_map: dict[str, dict] = {}
-    for r in runs:
+    for r in detail_runs:
         model = str(r.get("model") or "").strip()
         if not model:
             continue
@@ -1425,7 +1468,7 @@ async def analytics():
                                      key=lambda kv: (-kv[1], kv[0]))[:10]]
 
     file_stats: dict[str, list] = {}
-    for r in runs:
+    for r in detail_runs:
         findings = r.get("findings")
         if not isinstance(findings, list):
             continue
@@ -1657,8 +1700,11 @@ async def analytics():
         "reactions": reactions,
         "time": time.time(),
     }
+    if compact:
+        for k in ("per_repo", "per_author", "per_model", "findings_by_file"):
+            payload.pop(k, None)
     resp = JSONResponse(payload)
-    _ttl_set(key, resp.body)
+    _ttl_set(key, resp.body, ttl_s=_ANALYTICS_TTL_S)
     return resp
 
 
