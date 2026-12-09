@@ -22,14 +22,47 @@ Two complementary harnesses live here:
 | `--case ID` | Run a subset of cases (repeatable). |
 | `--corpus NAME_OR_PATH` | Corpus to run: `default` (`corpus/review_cases.json`, 4 cases), `hard` (`corpus/review_cases_hard.json`, 31 cases), `dimension` (`cases/dimension_cases.json`), `extra` (`cases/extra_cases.json`), or a path to any corpus JSON. Non-default corpora are tagged with their `corpus` key in history and are **excluded from `--check-baseline` gating** unless `--gate` is passed. |
 | `--gate` | Force baseline gating (`--check-baseline`/`--update-baseline`) for a non-default corpus. |
+| `--tier smoke\|standard\|hard` | Run only cases carrying that `tier` in the corpus JSON (cases without `tier` count as `standard`). The summary reports per-tier pass rates under `tier_stats`. |
+| `--model MODEL` | Override `config.model` for the review pipeline (model-comparison runs); the configured fallback chain still applies on failure. The requested model is recorded in `config.model`, and each result's `model` field carries the model the pipeline actually used (post-fallback). |
 | `--check-baseline` | After the run, compare summary metrics vs `baseline.json["metrics"]`; exit 1 on regression. |
 | `--update-baseline` | Rewrite `baseline.json["metrics"]` from the run just completed (intentional upgrades). |
 
 Every history file (`history/eval-<timestamp>.json`) records top-level
 `run_at`/`timestamp`, `mode`, `git_sha` (short SHA), `corpus` (canonical key),
-`config` (full snapshot incl. `git_commit`), `results`, and — for real-pipeline
-runs — `flaky_cases`: ids that FAILed in this run but PASSED in the most recent
-prior run of the same corpus.
+`config` (full snapshot incl. `git_commit`, plus `model`/`tier` when those
+flags were used), `results`, `tier_stats` (per-tier pass rates), `tokens`
+(run-level token/cost totals), and — for real-pipeline runs — `flaky_cases`:
+ids whose verdict flipped (PASS→FAIL **or** FAIL→PASS) vs the most recent
+prior run of the same corpus, with `flaky_count` alongside. Flipped results
+are also marked in place (`"flaky": true`, `"prior_verdict"`). Detection is
+deliberately deterministic: newest prior same-corpus run only, exact verdict
+comparison, no score thresholds.
+
+### Per-case tokens, cost & model
+
+Each `results[]` entry carries `token_usage` (prompt/completion/total tokens
+from the pipeline's `--json-output` usage block), `judge_usage` (token usage
+reported by the judge call, when the gateway returns it), `cost_usd` and
+`model` parsed from the pipeline's run-details footer — the runner invokes the
+CLI with `--config.output_run_details=true --config.output_run_cost=true` for
+exactly this purpose. `case_runner.py` surfaces the same data to the spec
+engine as `tokens`/`cost_usd`/`model` payload fields.
+
+### Model comparison
+
+Run the same corpus under different models, then diff the history files:
+
+```sh
+python evals/runner.py --dry-run --model openrouter/model-a
+python evals/runner.py --dry-run --model openrouter/model-b
+python evals/compare.py evals/history/eval-<a>.json evals/history/eval-<b>.json
+# or label rows explicitly:  python evals/compare.py modelA=evals/history/eval-<a>.json ...
+```
+
+`evals/compare.py` (stdlib only) prints a markdown table — run, model, cases,
+pass rate, recall, judge score, avg tokens, avg duration, cost, flaky count —
+or JSON with `--json`; `--out FILE` writes to disk. It reads any runner.py
+summary JSON, including legacy history files (missing fields render as `—`).
 
 Requires the 9Router gateway reachable at `127.0.0.1:20128` (see `judge.py`)
 for real-pipeline and judge calls. Per-case timeout: `EVAL_CASE_TIMEOUT_SECONDS`

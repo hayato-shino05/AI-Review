@@ -303,6 +303,18 @@ def build_feedback_block(repo_slug: str, max_chars: int) -> str:
             path = _one_line(str(record.get("path") or ""), 200)
             prefix = f"- [{path}] " if path else "- "
             kind = _one_line(str(record.get("kind") or ""), 40)
+            if kind == "reaction":
+                # Poll-captured 👍/👎 signal: no human author, verdict instead.
+                reactions = record.get("reactions")
+                counts = ""
+                if isinstance(reactions, dict):
+                    counts = (f" (👍{reactions.get('up', 0)} "
+                              f"👎{reactions.get('down', 0)})")
+                verdict = ("liked" if record.get("sentiment") == "positive"
+                           else "disliked")
+                quotes.append(
+                    f'{prefix}[reaction] team {verdict} this finding{counts}: "{reply}"')
+                continue
             tag = f" [{kind}]" if kind else ""
             quotes.append(f'{prefix}"{reply}" — @{author} on {where}{tag}')
         if quotes:

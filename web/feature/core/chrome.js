@@ -60,3 +60,7 @@ document.addEventListener("keydown", (e) => {
   }
   if (e.key === "r" || e.key === "R") refreshView();
 });
+document.addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-err-retry]");
+  if (btn) { e.preventDefault(); refreshView(); }
+});

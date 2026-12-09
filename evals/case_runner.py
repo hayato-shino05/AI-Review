@@ -13,7 +13,8 @@ via the plain-diff provider), then prints ONE clean JSON object on stdout:
 
     {"case": ..., "findings": [{path, line, severity, summary}],
      "finding_count": n, "max_severity": "...", "summary": "...",
-     "tokens": null, "latency_ms": ..., "error": null}
+     "tokens": <total_tokens|null>, "cost_usd": <usd|null>,
+     "model": <model|null>, "latency_ms": ..., "error": null}
 
 Exit code is ALWAYS 0: a pipeline failure is reported via the "error" field so
 the eval case records the actual output instead of a spawn error. All loguru /
@@ -95,6 +96,8 @@ def _build_payload(case_id: str, case: dict | None, result: dict | None) -> dict
         "max_severity": "none",
         "summary": "",
         "tokens": None,
+        "cost_usd": None,
+        "model": None,
         "latency_ms": None,
         "error": None,
     }
@@ -107,8 +110,23 @@ def _build_payload(case_id: str, case: dict | None, result: dict | None) -> dict
 
     structured = result.get("structured")
     review = None
+    usage = {}
     if isinstance(structured, dict):
         review = structured.get("review", structured)
+        u = structured.get("usage")
+        if isinstance(u, dict):
+            usage = u
+    # Token/cost/model the pipeline reported for this case (run-details
+    # footer + --json-output usage block); null when the provider reported none.
+    total = usage.get("total_tokens")
+    if isinstance(total, bool) or not isinstance(total, (int, float)):
+        try:
+            total = int(usage.get("prompt_tokens") or 0) + int(usage.get("completion_tokens") or 0)
+        except (TypeError, ValueError):
+            total = 0
+    payload["tokens"] = int(total) or None
+    payload["cost_usd"] = result.get("cost_usd")
+    payload["model"] = result.get("model")
     issues = review.get("key_issues_to_review") if isinstance(review, dict) else None
     findings = []
     if isinstance(issues, list):

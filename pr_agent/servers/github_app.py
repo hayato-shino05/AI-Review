@@ -330,15 +330,56 @@ def _find_agent_parent_comment(api_url: str, comment_id: int):
     return None, ""
 
 
+# Reactions emit no webhook, so they are polled lazily: at most once per repo
+# per interval whenever a comment event arrives. 5 minutes bounds API cost —
+# reaction learnings are slow-moving signals, not real-time state.
+_REACTION_POLL_INTERVAL_S = 300.0
+_reaction_poll_last: dict[str, float] = {}
+
+
+def _poll_reaction_learnings(body: dict[str, Any]) -> None:
+    """Poll 👍/👎 on our review comments into repo learnings (fail-open).
+
+    GitHub sends no webhook for reactions; comment events are the only cheap
+    trigger available, so this runs throttled per repo_slug. Any error skips
+    the poll and never affects comment dispatch.
+    """
+    try:
+        comment = body.get("comment") or {}
+        if not isinstance(comment, dict):
+            return
+        pull_request = body.get("pull_request") or {}
+        issue = body.get("issue") or {}
+        api_url = (pull_request.get("url")
+                   or comment.get("pull_request_url")
+                   or (issue.get("pull_request") or {}).get("url") or "")
+        if not api_url:
+            return
+        repo_slug = ((body.get("repository") or {}).get("full_name")
+                     or repo_slug_from_url(api_url))
+        if not repo_slug:
+            return
+        now = time.monotonic()
+        if now - _reaction_poll_last.get(repo_slug, 0.0) < _REACTION_POLL_INTERVAL_S:
+            return
+        _reaction_poll_last[repo_slug] = now
+        from pr_agent.algo import reaction_learnings
+        provider = get_git_provider_with_context(pr_url=api_url)
+        reaction_learnings.collect_reaction_signals(provider, api_url, repo_slug)
+    except Exception as e:
+        get_logger().warning(f"reaction learning poll skipped: {type(e).__name__}: {e}")
+
+
 def _capture_repo_learning(body: dict[str, Any], event: str,
                            sender: str, sender_type: str) -> None:
     """P4.2 learnings capture: store human feedback on our review comments.
 
     Handles ``pull_request_review_comment`` replies (the reply's
     ``in_reply_to_id`` chain leads back to our inline finding) and
-    ``issue_comment`` bodies that quote our markers. GitHub emits no webhook
-    for reactions, so "reacts" are not captured in v1. Everything is
-    fail-open: any error skips the record and never affects dispatch.
+    ``issue_comment`` bodies that quote our markers. Reactions have no
+    webhook; they are captured separately by ``_poll_reaction_learnings``.
+    Everything is fail-open: any error skips the record and never affects
+    dispatch.
     """
     try:
         from pr_agent.algo import repo_learnings
@@ -1374,6 +1415,7 @@ async def _dispatch_request(body: dict[str, Any], event: str, action: str):
     elif action == 'created':
         get_logger().debug('Request body', artifact=body, event=event)
         _capture_repo_learning(body, event, sender, sender_type)
+        _poll_reaction_learnings(body)
         return await handle_comments_on_pr(body, event, sender, sender_id, action, log_context, agent)
     # handle new PRs
     elif event == 'pull_request' and action != 'synchronize' and action != 'closed':

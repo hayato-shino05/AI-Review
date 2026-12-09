@@ -15,6 +15,7 @@ from pr_agent.algo.pr_processing import (
     get_pr_diff,
     retry_with_fallback_models,
 )
+from pr_agent.algo.repo_knowledge import collect_repo_knowledge
 from pr_agent.algo.run_details import init_run_details
 from pr_agent.algo.run_output import append_run_details
 from pr_agent.algo.skills_loader import get_skills_context
@@ -68,6 +69,7 @@ class PRQuestions:
             "questions": redact_secrets(self.question_str),
             "conversation_history": self._load_conversation_history(),
             "commit_messages_str": redact_secrets(self.git_provider.get_commit_messages()),
+            "repo_context": "",  # filled per attempt from collect_repo_knowledge
             "extra_instructions": settings.pr_questions.extra_instructions,
             "skills_context": skills_context,
             "artifact_context": get_artifact_context("pr_questions"),
@@ -270,11 +272,42 @@ class PRQuestions:
                 f"The complete packed question diff does not fit the token limit for {model}"
             )
         self.patches_diff = fitted.optional_text
+        self._attach_repo_context(variables, fitted.optional_text)
         self._attempt_system_prompt = fitted.system_prompt
         self._attempt_user_prompt = fitted.user_prompt
         self._attempt_variables = variables
         get_logger().debug("PR diff", artifact=self.patches_diff)
         self.prediction = await self._get_prediction(model)
+
+    def _attach_repo_context(self, variables: dict, diff_text: str) -> None:
+        """Ground /ask answers in repo knowledge (files, symbols, routes).
+
+        Graphite Chat parity: questions often need context beyond the diff
+        ("how does the caller use this?", "does this route exist?"). The same
+        deterministic REPO KNOWLEDGE block the reviewer uses is injected when
+        ``pr_reviewer.repo_context_enabled`` allows it. Cached per instance —
+        fallback model attempts reuse it. Never raises.
+        """
+        try:
+            cached = getattr(self, "_repo_context_block", None)
+            if cached is None:
+                try:
+                    paths = self.git_provider.get_pr_file_paths()
+                except Exception:
+                    paths = []
+                names = []
+                for p in paths or []:
+                    names.append(p if isinstance(p, str) else getattr(p, "filename", "") or "")
+                cached = collect_repo_knowledge(
+                    self.git_provider,
+                    changed_paths=[n for n in names if n],
+                    diff_text=diff_text or "",
+                ) or ""
+                self._repo_context_block = cached
+            variables["repo_context"] = cached
+        except Exception as e:
+            get_logger().warning(f"/ask repo context skipped: {type(e).__name__}: {e}")
+            variables["repo_context"] = ""
 
     async def _get_prediction(self, model: str):
         system_prompt = self._attempt_system_prompt

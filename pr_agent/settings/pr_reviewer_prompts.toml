@@ -78,6 +78,9 @@ class KeyIssuesComponentLink(BaseModel):
     start_line: int = Field(description="The start line that corresponds to this issue in the relevant file")
     end_line: int = Field(description="The end line that corresponds to this issue in the relevant file")
     reasoning: str = Field(description="One or two sentences explaining why the flagged code is actually a bug: the concrete mechanism or trigger that makes it wrong. Do not restate issue_content; state the causal chain.")
+    reproduction: str = Field(description="Optional, for bug/risk/security findings only: the concrete steps or the exact input/condition that makes the issue fire, in one or two sentences (max ~500 chars). Omit for style/nit findings; never invent a trigger — if you cannot state one, leave the field out entirely (do not write 'unclear').")
+    fix_prompt: str = Field(description="Optional, only for actionable bug/risk/security findings: a copy-ready prompt (max ~400 chars) a developer can paste into a coding agent to fix this finding — name the file and line, the problem, a one-line fix approach, and any relevant convention. Omit for informational or style findings.")
+    category: Literal["bug", "edge_case", "security", "performance", "accidental", "style", "docs", "other"] = Field(description="The single best-fit category for this finding: 'bug' for incorrect behavior, 'edge_case' for boundary/rare-input issues, 'security' for vulnerabilities and data exposure, 'performance' for complexity/memory/latency problems, 'accidental' for secrets, debug leftovers, or unrelated changes that should not ship, 'style' for conventions and readability, 'docs' for documentation issues, 'other' when none fit.")
     confidence: float = Field(description="Calibrated confidence 0.0-1.0 that this is a real, actionable issue. 0.9 = verified directly against the shown code; 0.5 = plausible but not fully confirmed; below 0.3 = speculative — omit speculative findings instead of reporting them.", ge=0.0, le=1.0)
 {%- if preexisting_tier %}
     origin: Literal["introduced", "pre_existing", "uncertain"] = Field(description="'introduced' when this PR's added/changed lines create or directly expose the defect; 'pre_existing' when the defect already exists in code the diff does not introduce (unchanged context lines, untouched files, or pre-existing logic this change merely calls into); 'uncertain' when the visible diff cannot tell. Report 'pre_existing' findings only when the PR makes them worse or easier to trigger.")
@@ -223,6 +226,11 @@ review:
       end_line: 14
       reasoning: |
         ...
+      reproduction: |
+        ...
+      fix_prompt: |
+        ...
+      category: bug
       confidence: 0.8
     - ...
   security_concerns: |
@@ -427,6 +435,11 @@ review:
       end_line: ...
       reasoning: |
         ...
+      reproduction: |
+        ...
+      fix_prompt: |
+        ...
+      category: bug
       confidence: ...
     - ...
   security_concerns: |

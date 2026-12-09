@@ -3015,6 +3015,30 @@ class PRReviewer:
         self.vars["repo_context"] = f"{existing}\n\n{block}" if existing else block
         self._mark_context_source("path instructions")
 
+    def _attach_custom_rules(self) -> None:
+        """Append ``customRules``/``exclusions`` blocks to ``repo_context``.
+
+        Graphite parity: team-managed plain-language rules and review
+        exclusions from ``.shino-review.json`` (or ``.coderabbit.yaml``).
+        Rendering/caps live in ``repo_review_config.custom_rules_context``;
+        this method only injects the result. Idempotent; fails open.
+        """
+        try:
+            block = repo_review_config.custom_rules_context(self._repo_review_config())
+        except Exception as e:
+            get_logger().warning(
+                f"Custom rules skipped: {type(e).__name__}: {e}")
+            return
+        if not block:
+            return
+        existing = self.vars.get("repo_context", "") or ""
+        # vars may already carry the block from an earlier attempt; strip it.
+        existing = re.sub(
+            r"(?ms)^### Custom rules\n.*?(?=^### |\Z)", "", existing
+        ).rstrip()
+        self.vars["repo_context"] = f"{existing}\n\n{block}" if existing else block
+        self._mark_context_source("custom rules")
+
     def _repo_knowledge_paths(self) -> list[str]:
         try:
             paths = self.git_provider.get_pr_file_paths()
@@ -3142,6 +3166,7 @@ class PRReviewer:
             self._attach_repo_instructions()
             self._attach_static_triage_context()
             self._attach_path_instructions()
+            self._attach_custom_rules()
         if chunking_enabled and (self.remaining_files_list or has_incomplete_chunk_plan):
             prepared_diff = output if isinstance(output, PreparedPRDiff) else None
             if await self._prepare_chunked_prediction(model, prepared_diff):
@@ -4052,6 +4077,20 @@ class PRReviewer:
         # Part of the description section: hidden with it.
         reasoning = re.sub(r"\s+", " ", str(issue.get("reasoning") or "")).strip()[:400]
         reasoning_html = f"\n\n**Why:** {reasoning}" if (reasoning and show_description) else ""
+        # Optional verified-finding fields: reproduction rides with the
+        # description section; the copy-ready fix prompt is fix guidance, so
+        # it follows the recommendation toggle like "Prompt To Fix With AI".
+        reproduction = re.sub(r"\s+", " ", str(issue.get("reproduction") or "")).strip()[:500]
+        reproduction_html = f"\n\n**Reproduction:** {reproduction}" if (reproduction and show_description) else ""
+        fix_prompt = re.sub(r"\s+", " ", str(issue.get("fix_prompt") or "")).strip()[:400]
+        fix_prompt_html = ""
+        if fix_prompt and show_recommendation:
+            fix_prompt_html = ("\n\n<details><summary>Fix prompt</summary>\n\n"
+                               f"`````text\n{fix_prompt}\n`````\n</details>")
+        # Finding category (Graphite parity): a compact muted tag next to the
+        # header so reviewers can scan/filter by kind at a glance.
+        category = re.sub(r"\s+", " ", str(issue.get("category") or "").strip().lower())[:24]
+        category_tag = f" <sub>· {category}</sub>" if category else ""
         # recommendation:false drops the "Prompt To Fix With AI" details block.
         recommendation_html = ""
         if show_recommendation:
@@ -4059,11 +4098,11 @@ class PRReviewer:
                 "\n\n<details><summary>Prompt To Fix With AI</summary>\n\n"
                 "`````markdown\nThis is a comment left during a code review.\n"
                 f"Path: {relevant_file}\nLine: {line_str}\n\nComment:\n"
-                f"**{issue_header}**\n\n{content_formatted}{reasoning_html}\n\n---\n\n"
+                f"**{issue_header}**\n\n{content_formatted}{reasoning_html}{reproduction_html}\n\n---\n\n"
                 "For each issue above, determine whether it is valid and should be "
                 "fixed. If so, fix it directly.\n`````\n</details>")
-        body = (f"{badge_html}{sec_html} **{issue_header}**\n\n"
-                f"{content_formatted}{reasoning_html}{recommendation_html}")
+        body = (f"{badge_html}{sec_html} **{issue_header}**{category_tag}\n\n"
+                f"{content_formatted}{reasoning_html}{reproduction_html}{recommendation_html}{fix_prompt_html}")
         return {"body": body,
                 "relevant_file": relevant_file,
                 "relevant_lines_start": start_line,

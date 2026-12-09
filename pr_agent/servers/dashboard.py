@@ -532,6 +532,9 @@ def _eval_summary(path: Path) -> dict | None:
             "caught_p1": d.get("caught_p1"), "total_p1": d.get("total_p1"),
             "false_positives": d.get("false_positives"),
             "judge_score": d.get("average_judge_score"),
+            "flaky_count": d.get("flaky_count"),
+            "tier_stats": d.get("tier_stats"),
+            "tokens_summary": d.get("tokens"),
         }
         if has_tokens:
             out["tokens"] = tokens
@@ -707,7 +710,8 @@ _RUN_TOKEN_FIELDS = ("prompt_tokens", "completion_tokens",
                      "cache_read_tokens", "cache_creation_tokens",
                      "total_tokens")
 _FINDING_KEYS = ("severity", "file", "line", "title", "finding_id",
-                 "content", "reasoning", "confidence", "end_line",
+                 "content", "reasoning", "reproduction", "fix_prompt",
+                 "category", "confidence", "end_line",
                  "suggestion")
 _FINDING_MAX_ITEMS = 20
 _FINDING_FIELD_MAX = 500
@@ -716,6 +720,9 @@ _FINDING_FIELD_MAX = 500
 _FINDING_FIELD_MAX_CHARS = {
     "content": 800,
     "reasoning": 400,
+    "reproduction": 600,
+    "fix_prompt": 600,
+    "category": 40,
     "confidence": 40,
     "end_line": 20,
     "suggestion": 800,
@@ -1178,6 +1185,19 @@ async def analytics():
                  if isinstance(r.get("duration_s"), (int, float))
                  and not isinstance(r.get("duration_s"), bool)]
     avg_duration = round(sum(durations) / len(durations), 2) if durations else None
+    # Latency percentiles (nearest-rank) — avg alone hides the tail that
+    # matters for webhook UX on large PRs.
+    dur_sorted = sorted(durations)
+
+    def _pctile(p: int):
+        if not dur_sorted:
+            return None
+        idx = max(0, min(len(dur_sorted) - 1,
+                         (p * len(dur_sorted) + 99) // 100 - 1))
+        return round(dur_sorted[idx], 2)
+
+    latency = {"runs": len(durations),
+               "p50": _pctile(50), "p90": _pctile(90), "p95": _pctile(95)}
 
     today = datetime.now(timezone.utc).date()
     per_day = { (today - timedelta(days=i)).isoformat(): 0
@@ -1329,6 +1349,64 @@ async def analytics():
             outdated_resolved += res
             outdated_total += tot
             outdated_runs += 1
+
+    # Acceptance analytics (Graphite parity): the per-run `outdated` metric
+    # (resolved/total of previously-reported findings) bucketed per day, plus
+    # a per-category findings breakdown once findings carry `category`.
+    acceptance_by_day: dict[str, dict] = {d: {"resolved": 0, "total": 0}
+                                          for d in per_day}
+    category_counts: Counter = Counter()
+    for r in runs:
+        o = r.get("outdated")
+        if isinstance(o, dict):
+            d = _run_date(r.get("ts"))
+            if d in acceptance_by_day:
+                res = _coerce_int(o.get("resolved"))
+                tot = _coerce_int(o.get("total"))
+                if res is not None and tot is not None and tot > 0:
+                    acceptance_by_day[d]["resolved"] += res
+                    acceptance_by_day[d]["total"] += tot
+        findings = r.get("findings")
+        if isinstance(findings, list):
+            for f in findings:
+                if not isinstance(f, dict):
+                    continue
+                cat = str(f.get("category") or "").strip().lower()
+                if cat:
+                    category_counts[cat] += 1
+    acceptance_trend = [
+        {"date": d, "resolved": v["resolved"], "total": v["total"],
+         "rate": round(v["resolved"] / v["total"], 4) if v["total"] else None}
+        for d, v in sorted(acceptance_by_day.items()) if v["total"]]
+    findings_by_category = [
+        {"category": c, "count": n}
+        for c, n in sorted(category_counts.items(),
+                           key=lambda kv: (-kv[1], kv[0]))[:12]]
+
+    # Reaction learnings (R1.5): 👍/👎 signals captured from bot review
+    # comments, counted per repo. kind="reaction" records only; other
+    # learning kinds are feedback text, not votes.
+    reactions = {"positive": 0, "negative": 0, "records": 0, "per_repo": {}}
+    try:
+        from pr_agent.algo.repo_memory import repo_memory_root
+        from pr_agent.algo.feedback_store import iter_jsonl
+        learn_dir = repo_memory_root() / "learnings"
+        if learn_dir.is_dir():
+            for jf in sorted(learn_dir.glob("*.jsonl")):
+                repo = jf.stem
+                for rec in iter_jsonl(jf):
+                    if rec.get("kind") != "reaction":
+                        continue
+                    sent = str(rec.get("sentiment") or "").strip().lower()
+                    if sent not in ("positive", "negative"):
+                        continue
+                    reactions[sent] += 1
+                    reactions["records"] += 1
+                    slot = reactions["per_repo"].setdefault(
+                        repo, {"positive": 0, "negative": 0})
+                    slot[sent] += 1
+    except Exception:
+        pass
 
     outcome_counts = Counter(
         (str(r.get("outcome") or "").strip().lower() or "unknown")
@@ -1525,6 +1603,24 @@ async def analytics():
         if prompt_total > 0:
             tokens["cache_hit_rate"] = round(
                 totals["cache_read_tokens"] / prompt_total, 4)
+        # Cost/volume per PR — Graphite-style unit economics. Denominator is
+        # distinct reviewed PRs (repo+pr pairs), not runs, so retriggers on
+        # the same PR don't inflate the per-PR cost.
+        unique_prs = {
+            (str(r.get("repo") or "").strip().lower(),
+             str(r.get("pr") or "").strip())
+            for r in runs
+            if str(r.get("repo") or "").strip() and str(r.get("pr") or "").strip()
+        }
+        n_prs = len(unique_prs)
+        tokens["per_pr"] = {
+            "prs": n_prs,
+            "total_tokens": totals.get("total_tokens"),
+            "tokens_per_pr": (round(totals["total_tokens"] / n_prs)
+                              if n_prs and totals.get("total_tokens") else None),
+            "cost_per_pr": (round(totals_out["cost_usd"] / n_prs, 6)
+                            if n_prs and has_cost else None),
+        }
 
     payload = {
         "reviews_total": total,
@@ -1534,6 +1630,7 @@ async def analytics():
         "findings_by_severity": severity,
         "findings_total": sum(severity.values()),
         "avg_duration_s": avg_duration,
+        "latency": latency,
         "reviews_per_day": reviews_per_day,
         "top_repos": [{"repo": k, "count": v}
                       for k, v in repo_counts.most_common(10)],
@@ -1555,6 +1652,9 @@ async def analytics():
             "rate": (round(outdated_resolved / outdated_total, 4)
                      if outdated_total else None),
         },
+        "acceptance_trend": acceptance_trend,
+        "findings_by_category": findings_by_category,
+        "reactions": reactions,
         "time": time.time(),
     }
     resp = JSONResponse(payload)
@@ -2444,7 +2544,22 @@ async def codebase_scan(request: Request):
     return JSONResponse(payload)
 
 
+_WIKI_PAYLOAD_TTL_S = 60.0
+_wiki_payload_cache: dict = {"ts": 0.0, "payload": None}
+
+
 def _wiki_payload() -> dict:
+    """Repo tree digest for wiki stats/context — TTL-cached; the walk is O(repo)."""
+    now = time.time()
+    if _wiki_payload_cache["payload"] and now - _wiki_payload_cache["ts"] < _WIKI_PAYLOAD_TTL_S:
+        return _wiki_payload_cache["payload"]
+    payload = _wiki_payload_uncached()
+    _wiki_payload_cache["ts"] = now
+    _wiki_payload_cache["payload"] = payload
+    return payload
+
+
+def _wiki_payload_uncached() -> dict:
     root = _scan_root()
     dirs = {}
     file_count = 0

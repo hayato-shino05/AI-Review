@@ -143,6 +143,7 @@ async function renderWikiDetail(repo) {
   _wikiRepo = repo; _wikiDoc = null; _wikiPage = 0;
   window.scrollTo(0, 0);
   view.innerHTML = head(t("page.wiki"), "") +
+    crumbs([[t("page.wiki"), "#/wiki"]], repo) +
     `<button class="btn btn-ghost btn-sm wk-back" id="wk-back">← ${esc(t("wk.back"))}</button>
      <div id="wk-doc">${skel(3)}</div>`;
   $("#wk-back").onclick = () => { location.hash = "#/wiki"; };

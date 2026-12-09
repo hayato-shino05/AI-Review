@@ -31,6 +31,8 @@ Repos may drop a plain-JSON config at the repository root (or under
       "showPreviousReviews": false,
       "findingSections": {"description": true, "code": true,
                           "recommendation": true},
+      "customRules": ["<natural-language rule>"],
+      "exclusions": ["<natural-language exclusion>"],
       "maxFiles": 100,
       "maxHunks": 400
     }
@@ -100,7 +102,16 @@ both exist; other CodeRabbit keys are ignored silently):
 
     "pathInstructions": [{"path": "<glob>", "instructions": "<text>"}],
     "pathFilters": {"include": ["<glob>"], "exclude": ["<glob>"]},
-    "profile": "quiet" | "chill" | "assertive"
+    "profile": "quiet" | "chill" | "assertive",
+    "customRules": ["<natural-language rule>", {"name": "...", "rule": "..."}],
+    "exclusions": ["<natural-language exclusion>"]
+
+``customRules`` (max 10 entries, each capped at 1000 chars) injects a bounded
+CUSTOM RULES block into ``repo_context`` — Graphite-style natural-language
+review rules applied repo-wide. ``exclusions`` (max 10, 500 chars each) injects
+a REVIEW EXCLUSIONS block telling the model what NOT to comment on. Both are
+prompt-level guidance, like Graphite's own NL rules; see
+:func:`custom_rules_context`.
 
 ``pathInstructions`` (max 10 entries, instructions capped at 2000 chars each)
 injects a ``### Path instructions: <glob>`` block into ``repo_context`` for
@@ -169,6 +180,11 @@ _PROFILES = frozenset({"quiet", "chill", "assertive"})
 # each entry's instructions text is truncated to this many characters.
 _PATH_INSTRUCTIONS_MAX_ENTRIES = 10
 _PATH_INSTRUCTIONS_MAX_CHARS = 2000
+_CUSTOM_RULES_MAX_ENTRIES = 10
+_CUSTOM_RULE_MAX_CHARS = 1000
+_EXCLUSIONS_MAX_ENTRIES = 10
+_EXCLUSIONS_MAX_CHARS = 500
+_CUSTOM_RULES_CONTEXT_MAX_CHARS = 4000
 # Total characters of path-instruction blocks injected into repo_context.
 PATH_INSTRUCTIONS_CONTEXT_MAX_CHARS = 8192
 # preMergeChecks bounds: at most this many check names survive sanitizing,
@@ -513,6 +529,39 @@ def _sanitize(data: dict) -> dict:
         if entries:
             cfg["pathInstructions"] = entries
 
+    # customRules (Graphite custom-rules parity): natural-language review
+    # rules, each a plain string or {"name", "rule"}. Rendered as a bounded
+    # CUSTOM RULES block; the model applies them like pathInstructions but
+    # repo-wide. exclusions are the inverse: natural-language "do not comment
+    # on …" guidance rendered as REVIEW EXCLUSIONS. Both are prompt-level —
+    # like Graphite's own NL rules they cannot be enforced deterministically.
+    custom_rules = data.get("customRules")
+    if isinstance(custom_rules, list):
+        rules_out: list[str] = []
+        for item in custom_rules:
+            if len(rules_out) >= _CUSTOM_RULES_MAX_ENTRIES:
+                break
+            text = ""
+            if isinstance(item, str):
+                text = item.strip()
+            elif isinstance(item, dict):
+                name = item.get("name")
+                rule = item.get("rule")
+                if isinstance(rule, str) and rule.strip():
+                    label = name.strip() if isinstance(name, str) and name.strip() else "rule"
+                    text = f"{label}: {rule.strip()}"
+            if text:
+                rules_out.append(" ".join(text.split())[:_CUSTOM_RULE_MAX_CHARS])
+        if rules_out:
+            cfg["customRules"] = rules_out
+
+    exclusions = _str_list(data.get("exclusions"))
+    if exclusions:
+        cfg["exclusions"] = [
+            " ".join(e.split())[:_EXCLUSIONS_MAX_CHARS]
+            for e in exclusions[:_EXCLUSIONS_MAX_ENTRIES]
+        ]
+
     profile = data.get("profile")
     if isinstance(profile, str) and profile.strip().lower() in _PROFILES:
         cfg["profile"] = profile.strip().lower()
@@ -732,6 +781,51 @@ def path_instruction_blocks(cfg: dict, filenames, max_chars: int = PATH_INSTRUCT
         blocks.append(block)
         total += len(block)
     return blocks
+
+
+def custom_rules_context(cfg: dict) -> str:
+    """Render ``customRules`` + ``exclusions`` as one bounded repo_context block.
+
+    Graphite parity: teams write plain-language rules ("never expose stack
+    traces") and exclusions ("do not comment on missing return keywords in
+    Kotlin single-expression functions") instead of YAML. Both are injected
+    verbatim as untrusted prompt guidance — the model decides applicability,
+    exactly like Graphite's UI-managed rules. Returns "" when the config has
+    neither key; total size capped at ``_CUSTOM_RULES_CONTEXT_MAX_CHARS``.
+    """
+    cfg = cfg or {}
+    raw_rules = cfg.get("customRules") or []
+    rules: list[str] = []
+    for item in raw_rules:
+        if isinstance(item, dict):
+            rule = item.get("rule")
+            if not isinstance(rule, str) or not rule.strip():
+                continue
+            name = item.get("name")
+            label = name.strip() if isinstance(name, str) and name.strip() else "rule"
+            item = f"{label}: {rule.strip()}"
+        text = str(item).strip()
+        if text:
+            rules.append(text)
+    exclusions = [str(e).strip() for e in (cfg.get("exclusions") or []) if str(e).strip()]
+    if not rules and not exclusions:
+        return ""
+    lines: list[str] = []
+    if rules:
+        lines.append("### Custom rules")
+        lines.append("Apply these repo rules when they are relevant to the diff. "
+                     "Each rule is a team standard; cite the rule name in the "
+                     "finding when a violation is flagged.")
+        lines.extend(f"- {r}" for r in rules)
+    if exclusions:
+        lines.append("### Review exclusions")
+        lines.append("Do NOT leave comments for the situations below, even if "
+                     "they look like issues:")
+        lines.extend(f"- {e}" for e in exclusions)
+    block = "\n".join(lines)
+    if len(block) > _CUSTOM_RULES_CONTEXT_MAX_CHARS:
+        block = block[:_CUSTOM_RULES_CONTEXT_MAX_CHARS].rstrip() + "\n…(truncated)"
+    return block
 
 
 def _norm(value: Any) -> str:
