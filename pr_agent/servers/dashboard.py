@@ -2541,7 +2541,22 @@ async def codebase_scan(request: Request):
     return JSONResponse(payload)
 
 
+_WIKI_PAYLOAD_TTL_S = 60.0
+_wiki_payload_cache: dict = {"ts": 0.0, "payload": None}
+
+
 def _wiki_payload() -> dict:
+    """Repo tree digest for wiki stats/context — TTL-cached; the walk is O(repo)."""
+    now = time.time()
+    if _wiki_payload_cache["payload"] and now - _wiki_payload_cache["ts"] < _WIKI_PAYLOAD_TTL_S:
+        return _wiki_payload_cache["payload"]
+    payload = _wiki_payload_uncached()
+    _wiki_payload_cache["ts"] = now
+    _wiki_payload_cache["payload"] = payload
+    return payload
+
+
+def _wiki_payload_uncached() -> dict:
     root = _scan_root()
     dirs = {}
     file_count = 0
