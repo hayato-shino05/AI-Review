@@ -4202,15 +4202,16 @@ class PRReviewer:
         # Hotspots are counted inside vulnerability_count upstream, so they
         # are subtracted here to keep the two numbers disjoint.
         metrics = getattr(self, "_finding_metrics", None) or {}
-        issue_parts = []
-        for key, label in (("bug_count", "bug"),
-                           ("code_smell_count", "smell")):
-            n = int(metrics.get(key) or 0)
-            if n:
-                issue_parts.append(f"{n} {label}")
         vuln_n = int(metrics.get("vulnerability_count") or 0) - hotspot_count
+        issue_parts = []
+        n = int(metrics.get("bug_count") or 0)
+        if n:
+            issue_parts.append(f"{n} bug")
         if vuln_n > 0:
             issue_parts.append(f"{vuln_n} vuln")
+        n = int(metrics.get("code_smell_count") or 0)
+        if n:
+            issue_parts.append(f"{n} smell")
         if issue_parts:
             rating_text += " · Issues: " + "/".join(issue_parts)
         if hotspot_count:
