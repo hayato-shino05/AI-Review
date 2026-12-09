@@ -14,6 +14,7 @@ from pr_agent.servers import dashboard_auth as da
 def client(monkeypatch):
     monkeypatch.setenv("AI_REVIEW_DASHBOARD_PASSWORD", "s3cret")
     monkeypatch.delenv("AI_REVIEW_HTPASSWD", raising=False)
+    monkeypatch.setattr(da, "_htpasswd_path", lambda: "")
     app = FastAPI()
     app.include_router(da.router)
 
