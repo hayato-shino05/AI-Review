@@ -42,3 +42,7 @@ repo_memory/auto_approve_state.json
 repo_memory/installations.json
 pr-agent.log.*
 evals/.judge_cache.json*
+
+# Eval runtime artifacts (already excluded in .dockerignore)
+evals/history/
+evals/runs/
