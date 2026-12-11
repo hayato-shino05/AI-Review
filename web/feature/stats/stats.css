@@ -1,7 +1,24 @@
 /* feature/stats.css — split from app.css */
 
+/* ---------- top tab bar — underline visual anchor (no route change) ---------- */
+.st-tabs {
+  display: flex; gap: 24px; margin: 14px 0 4px;
+  border-bottom: 1px solid var(--border);
+}
+.st-tab {
+  background: none; border: 0; padding: 10px 0 12px; cursor: pointer;
+  position: relative; font-size: 14px; color: var(--text-2);
+  transition: color var(--dur) var(--ease);
+}
+.st-tab:hover { color: var(--text-1); }
+.st-tab.on { color: var(--text); }
+.st-tab.on::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: -1px;
+  height: 2px; background: var(--text); border-radius: 1px;
+}
+
 /* repo memory panel — learnings & feedback verdicts */
-.mem-repo { border-bottom: 1px solid var(--line); }
+.mem-repo { border-bottom: 1px solid var(--border); }
 .mem-repo:last-child { border-bottom: 0; }
 .mem-repo summary {
   display: flex; align-items: baseline; gap: 10px;
@@ -13,9 +30,9 @@
   transition: transform var(--dur) var(--ease);
 }
 .mem-repo[open] summary::before { transform: rotate(90deg); }
-.mem-repo summary:hover { background: var(--bg-hover); }
+.mem-repo summary:hover { background: var(--hover); }
 .mem-list { padding: 0 0 10px 22px; }
-.mem-item { padding: 6px 0; border-top: 1px solid var(--line); }
+.mem-item { padding: 6px 0; border-top: 1px solid var(--border); }
 .mem-item:first-child { border-top: 0; }
 .mem-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 2px; }
 .mem-tag {
@@ -23,7 +40,7 @@
   color: var(--text-2);
 }
 .mem-text { font-size: 12.5px; color: var(--text-2); line-height: 1.45; }
-.mem-feedback { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px; }
+.mem-feedback { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 10px; }
 .mem-empty { padding: 4px 0; }
 .mem-ts { font-size: 11px; }
 

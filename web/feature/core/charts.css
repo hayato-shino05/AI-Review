@@ -1,28 +1,28 @@
 /* feature/charts.css — split from app.css */
 
-/* ---------- KPI cards ---------- */
-.kpi-panel { margin-top: 26px; border-top: 1px solid var(--line); }
+/* ---------- KPI cards — Cubic: flat panel, sentence-case label, big numeral ---------- */
+.kpi-panel { margin-top: 26px; }
 .kpi-grid {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-  gap: 10px;
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: var(--sp-3);
 }
 .kpi {
-  background: var(--bg-raise); border: 1px solid var(--line-strong);
-  border-radius: var(--radius-lg); padding: 13px 15px; min-width: 0;
+  background: var(--panel); border: 1px solid var(--border);
+  border-radius: var(--radius-xl); padding: 20px; min-width: 0;
 }
 .kpi-label {
-  font-family: var(--mono); font-size: 11px; letter-spacing: .05em;
-  text-transform: uppercase; color: var(--text-2); display: block; margin-bottom: 5px;
+  font-family: var(--sans); font-size: 13px; color: var(--text-2);
+  display: block; margin-bottom: 8px;
 }
 .kpi-val {
-  font-family: var(--mono); font-size: 25px; font-weight: 600;
-  font-variant-numeric: tabular-nums; letter-spacing: -.02em; line-height: 1.15;
+  font-family: var(--mono); font-size: 40px; font-weight: 600;
+  font-variant-numeric: tabular-nums; letter-spacing: -.02em; line-height: 1.05;
   display: block;
 }
 .kpi-val .bad { color: var(--err); }
 .kpi-meta {
   display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap;
-  font-family: var(--mono); font-size: 11px; color: var(--text-2); margin-top: 5px;
+  font-family: var(--mono); font-size: 11px; color: var(--text-2); margin-top: 8px;
 }
 .kpi-d { font-weight: 600; }
 .kpi-d.up { color: var(--ok); }
@@ -32,21 +32,30 @@
 .kpi-spark { margin-top: 8px; }
 .kpi-spark svg { width: 100%; height: 28px; display: block; }
 .kpi-wrap { padding: 12px 0 16px; }
+/* overview reads as a compact strip, not the 40px stats hero */
+.kpi-wrap .kpi { padding: 16px; border-radius: var(--radius-lg); }
+.kpi-wrap .kpi-val { font-size: 26px; }
+.kpi-wrap .kpi-spark { margin-top: 6px; }
 
 /* ---------- SVG charts ---------- */
 .chart { width: 100%; }
 .chart svg { width: 100%; height: auto; display: block; }
 .chart-empty { padding: 26px 0; text-align: center; font-size: 12px; }
-.ch-grid { stroke: var(--line); stroke-width: 1; }
-.ch-axis { stroke: var(--line-strong); stroke-width: 1; }
+.ch-grid { stroke: var(--border); stroke-width: 1; }
+.ch-axis { stroke: var(--border-strong); stroke-width: 1; }
 .ch-label { fill: var(--text-2); font-family: var(--mono); font-size: 11px; }
 .ch-main { fill: none; stroke: var(--accent); stroke-width: 1.5; }
 .ch-area { fill: var(--accent); opacity: .10; }
 .ch-cmp { fill: none; stroke: var(--text-3); stroke-width: 1.2; stroke-dasharray: 4 3; }
-.ch-dot { fill: var(--bg); stroke: var(--accent); stroke-width: 1.5; }
+.ch-dot { fill: var(--panel); stroke: var(--accent); stroke-width: 1.5; }
 .ch-dot-cmp { stroke: var(--text-3); }
 .ch-bar { fill: var(--text-2); opacity: .55; }
 .ch-bar.hot { fill: var(--accent); opacity: 1; }
+/* severity panel: Cubic draws every priority bar white; legend carries the colour */
+.sev-bars .ch-bar, .sev-bars .ch-bar.hot { fill: var(--text); opacity: .92; }
+.sev-bars .ch-bar.hot { opacity: 1; }
+.sev-bars { margin-bottom: 10px; }
+.ch-sub { fill: var(--text-2); font-family: var(--sans); font-size: 11px; }
 .ch-hlabel { fill: var(--text-2); font-family: var(--mono); font-size: 11px; }
 .ch-hval { fill: var(--text-2); font-family: var(--mono); font-size: 11px; }
 .ch-seg { stroke-linecap: butt; }
@@ -81,11 +90,15 @@
 }
 .chart-data[open] summary::before { transform: rotate(45deg); }
 .chart-data summary:hover { color: var(--text); }
-.chart-data[open] summary { border-bottom: 1px solid var(--line); }
+.chart-data[open] summary { border-bottom: 1px solid var(--border); }
 
 /* ---------- analytics layout primitives (stats / eval / benchmark) ---------- */
-.an-cell { padding: 10px 0; border-bottom: 1px solid var(--line); }
+.an-cell { padding: 10px 0; border-bottom: 1px solid var(--border); }
 .an-block { padding: 10px 0; }
+.an-cols { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: var(--sp-4); }
+.an-panel { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius-xl); padding: 20px; min-width: 0; }
+.an-panel-title { font-family: var(--sans); font-size: 15px; font-weight: 600; color: var(--text); display: block; margin-bottom: 4px; }
+.an-panel-note { font-size: 12px; color: var(--text-2); display: block; margin-bottom: 12px; }
 .ev-cols { display: flex; gap: 16px; flex-wrap: wrap; }
 .ev-col { flex: 1; min-width: min(280px, 100%); }
 .sub-lbl { font-size: 12px; color: var(--text-2); margin-bottom: 6px; }
@@ -96,14 +109,15 @@
 .sev-leg i.ch-sev-p3 { background: var(--sev-p3); }
 .sr-bar {
   display: inline-block; width: 72px; height: 4px; border-radius: 2px;
-  background: var(--bg-sunken); vertical-align: middle; margin-right: 6px;
+  background: var(--sunken); vertical-align: middle; margin-right: 6px;
 }
 .sr-fill { display: block; height: 100%; border-radius: 2px; background: var(--accent); }
 .sr-fill.ok { background: var(--ok); }
 .stat .s-num.md { font-size: 20px; }
+.stat .s-label { font-family: var(--sans); font-size: 13px; text-transform: none; letter-spacing: 0; }
 .num.ok { color: var(--ok); }
 .stats.plain { border-bottom: 0; }
-.stats.hairline { border-bottom: 1px solid var(--line); }
+.stats.hairline { border-bottom: 1px solid var(--border); }
 .sev-count { display: inline-flex; gap: 6px; align-items: center; }
 .bar.err { background: var(--err); }
 
@@ -131,3 +145,12 @@
 .bars-xs { height: 36px; }
 .bars-sm { height: 48px; }
 .bars-md { height: 56px; }
+
+/* ---------- responsive: single breakpoint, 1100px ---------- */
+@media (max-width: 1100px) {
+  .an-cols { grid-template-columns: 1fr; }
+  .kpi-grid { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+  .kpi { padding: 16px; }
+  .kpi-val { font-size: 32px; }
+  .kpi-wrap .kpi-val { font-size: 24px; }
+}

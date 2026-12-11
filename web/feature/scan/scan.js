@@ -2,10 +2,14 @@
 "use strict";
 
 /* ---------- Codebase scan ---------- */
-const _scanState = { sev: "all", rule: "", sel: null };
+const _scanState = { sev: "all", rule: "", q: "", sel: null };
 let _scanData = null, _scanPg = { n: 1 };
 
 const SC_SEV_ORDER = { high: 0, medium: 1, low: 2 };
+
+/* Keys added by v2 sit in tmp/i18n-keys-misc.txt until merged into i18n.js;
+   the fallback keeps the control readable in the meantime. */
+const scTr = (k, fb) => (I18N.en && I18N.en[k] != null) ? t(k) : fb;
 
 function scSevBadge(sev) {
   const cls = sev === "high" ? "sev-p0" : sev === "medium" ? "sev-p2" : "sev-p3";
@@ -18,7 +22,7 @@ async function renderScan() {
   try {
     const d = await api("/scan");
     setConn("ok");
-    _scanData = d; _scanState.sel = null; _scanState.sev = "all"; _scanState.rule = ""; _scanPg.n = 1;
+    _scanData = d; _scanState.sel = null; _scanState.sev = "all"; _scanState.rule = ""; _scanState.q = ""; _scanPg.n = 0;
     renderScanData();
   } catch (e) {
     setConn("err");
@@ -28,101 +32,165 @@ async function renderScan() {
 
 function scanFiltered() {
   const d = _scanData || {};
-  const sev = _scanState.sev, rule = _scanState.rule.toLowerCase();
+  const sev = _scanState.sev, rule = _scanState.rule.toLowerCase(), q = _scanState.q.toLowerCase();
+  const hit = (f, needle) =>
+    !needle || f.rule.toLowerCase().includes(needle) || f.file.toLowerCase().includes(needle) ||
+    String(f.snippet || "").toLowerCase().includes(needle);
   return (d.findings || []).filter(f =>
-    (sev === "all" || f.severity === sev) &&
-    (!rule || f.rule.toLowerCase().includes(rule) || f.file.toLowerCase().includes(rule)));
+    (sev === "all" || f.severity === sev) && hit(f, rule) && hit(f, q));
+}
+
+/* Filtered findings in severity/file order; also feeds drawer prev/next. */
+function scanRows() {
+  return scanFiltered().sort((a, b) =>
+    (SC_SEV_ORDER[a.severity] ?? 9) - (SC_SEV_ORDER[b.severity] ?? 9) ||
+    a.file.localeCompare(b.file) || a.line - b.line);
 }
 
 function renderScanData() {
   const d = _scanData || {};
   const bs = d.by_severity || {};
-  const stat = (label, val, cls) =>
-    `<div class="stat"><span class="s-label">${esc(label)}</span><span class="s-num ${cls || ""}">${esc(val)}</span></div>`;
   const chip = (id, label, n) =>
     `<button type="button" class="btn btn-sm sc-sev${_scanState.sev === id ? " on" : ""}" data-sev="${id}">${esc(label)} <b class="mono">${fmtNum(n ?? 0)}</b></button>`;
   const rules = Object.keys(d.by_rule || {}).sort();
-  const rows = scanFiltered().sort((a, b) =>
-    (SC_SEV_ORDER[a.severity] ?? 9) - (SC_SEV_ORDER[b.severity] ?? 9) || a.file.localeCompare(b.file) || a.line - b.line);
+  const rows = scanRows();
   const w = pageWin(rows.length, _scanPg.n); _scanPg.n = w.p;
   const sel = _scanState.sel;
+  const sub = [d.root || "",
+    `${t("sc.files")} ${fmtNum(d.files_scanned)}`,
+    d.generated_at ? t("sc.generated", { ms: d.duration_ms ?? "—" }) : ""].filter(Boolean).join(" · ");
 
   $("#sc-body").innerHTML =
-    panel("", esc((d.root || "") + (d.generated_at ? " · " + t("sc.generated", { ms: d.duration_ms ?? "—" }) : "")),
-      `<div class="stats mb-md">
-        ${stat(t("sc.files"), fmtNum(d.files_scanned))}
-        ${stat(t("sc.findings"), fmtNum(d.findings_total))}
-        ${stat(t("sc.high"), fmtNum(bs.high || 0), (bs.high || 0) ? "bad" : "")}
-        ${stat(t("sc.medium"), fmtNum(bs.medium || 0))}
-        ${stat(t("sc.low"), fmtNum(bs.low || 0))}
-      </div>
-      <div class="toolbar sc-toolbar">
-        <div class="chip-row" id="sc-sev">
-          ${chip("all", t("sc.all"), d.findings_total)}
-          ${chip("high", t("sc.high"), bs.high)}
-          ${chip("medium", t("sc.medium"), bs.medium)}
-          ${chip("low", t("sc.low"), bs.low)}
+    `<section class="sc-card">
+      <div class="sc-head">
+        <div class="sc-head-main">
+          <h2 class="sc-title">${t("sc.findings")} <span class="sc-count">${fmtNum(rows.length)}</span></h2>
+          <div class="sc-sub mono">${esc(sub)}</div>
         </div>
-        <select id="sc-rule" class="set-input set-select sc-rule-sel" aria-label="${esc(t("sc.rule"))}">
-          <option value="">${esc(t("sc.filter_rule"))}</option>
-          ${rules.map(r => `<option value="${esc(r)}"${r === _scanState.rule ? " selected" : ""}>${esc(r)} (${fmtNum(d.by_rule[r])})</option>`).join("")}
-        </select>
-        <button class="btn btn-ghost btn-sm" id="sc-rescan">${t("sc.rescan")}</button>
-      </div>`) +
-    panel(t("sc.findings"), t("sc.occurrences", { n: rows.length }),
-      rows.length ? `<table class="tbl"><thead><tr>
-        <th></th><th>${t("sc.rule")}</th><th>${t("sc.location")}</th><th>${t("sc.snippet")}</th>
-      </tr></thead><tbody>${rows.slice(w.start, w.end).map((f, i) => {
-        const idx = w.start + i;
-        const on = sel && sel.file === f.file && sel.line === f.line && sel.rule === f.rule;
-        return `<tr class="sc-row${on ? " on" : ""}" data-i="${idx}">
-          <td class="sc-sev-cell">${scSevBadge(f.severity)}</td>
-          <td class="mono t-xs nowrap">${esc(f.rule)}</td>
-          <td class="mono faint t-xs nowrap">${esc(f.file)}:${f.line}</td>
-          <td class="mono faint t-xs clip clip-420">${esc(f.snippet)}</td>
-        </tr>`;
-      }).join("")}</tbody></table>` + pagerHtml(rows.length, _scanPg.n)
-      : `<div class="e-hint">${esc(t("sc.empty"))}</div>`) +
+        <div class="sc-toolbar">
+          <input id="sc-q" type="search" value="${esc(_scanState.q)}"
+            placeholder="${esc(scTr("sc.search_ph", "Search findings, files or rules…"))}"
+            aria-label="${esc(scTr("sc.search_ph", "Search findings, files or rules…"))}">
+          <div class="chip-row" id="sc-sev">
+            ${chip("all", t("sc.all"), d.findings_total)}
+            ${chip("high", t("sc.high"), bs.high)}
+            ${chip("medium", t("sc.medium"), bs.medium)}
+            ${chip("low", t("sc.low"), bs.low)}
+          </div>
+          <select id="sc-rule" class="set-input set-select sc-rule-sel" aria-label="${esc(t("sc.rule"))}">
+            <option value="">${esc(t("sc.filter_rule"))}</option>
+            ${rules.map(r => `<option value="${esc(r)}"${r === _scanState.rule ? " selected" : ""}>${esc(r)} (${fmtNum(d.by_rule[r])})</option>`).join("")}
+          </select>
+          <button class="btn btn-ghost btn-sm" id="sc-rescan">${t("sc.rescan")}</button>
+        </div>
+      </div>
+      <div class="sc-table-wrap">
+        ${rows.length ? `<table class="tbl sc-tbl"><thead><tr>
+          <th></th><th>${t("sc.rule")}</th><th>${t("sc.location")}</th><th>${t("sc.snippet")}</th>
+        </tr></thead><tbody>${rows.slice(w.start, w.end).map((f, i) => {
+          const idx = w.start + i;
+          const on = sel && sel.file === f.file && sel.line === f.line && sel.rule === f.rule;
+          return `<tr class="sc-row${on ? " on" : ""}" data-i="${idx}">
+            <td class="sc-sev-cell">${scSevBadge(f.severity)}</td>
+            <td class="mono sc-rule-cell">${esc(f.rule)}</td>
+            <td class="mono sc-loc-cell">${esc(f.file)}:${f.line}</td>
+            <td class="mono sc-snip-cell">${esc(f.snippet)}</td>
+          </tr>`;
+        }).join("")}</tbody></table>` + pagerHtml(rows.length, _scanPg.n)
+          : `<div class="empty sc-empty">${esc(t("sc.empty"))}</div>`}
+      </div>
+    </section>` +
     (sel ? scanDetailHtml(sel, rows) : "");
 
   $("#sc-sev").onclick = (e) => {
     const c = e.target.closest(".sc-sev"); if (!c) return;
-    _scanState.sev = c.dataset.sev; _scanState.sel = null; _scanPg.n = 1;
+    _scanState.sev = c.dataset.sev; _scanState.sel = null; _scanPg.n = 0;
     renderScanData();
   };
+  const qEl = $("#sc-q");
+  if (qEl) qEl.oninput = () => {
+    const pos = qEl.selectionStart;
+    _scanState.q = qEl.value; _scanState.sel = null; _scanPg.n = 0;
+    renderScanData();
+    const nq = $("#sc-q");
+    if (nq) { nq.focus(); nq.setSelectionRange(pos, pos); }
+  };
   const rs = $("#sc-rule");
-  if (rs) rs.onchange = () => { _scanState.rule = rs.value; _scanState.sel = null; _scanPg.n = 1; renderScanData(); };
+  if (rs) rs.onchange = () => { _scanState.rule = rs.value; _scanState.sel = null; _scanPg.n = 0; renderScanData(); };
   const rb = $("#sc-rescan");
   if (rb) rb.onclick = async () => {
     rb.disabled = true; rb.textContent = t("sc.scanning");
     try {
       const nd = await fetch(API + "/scan?fresh=1", { cache: "no-store" }).then(r => r.json());
-      _scanData = nd; _scanState.sel = null; _scanPg.n = 1;
+      _scanData = nd; _scanState.sel = null; _scanPg.n = 0;
       renderScanData();
-    } catch (e) { toast(t("set.save_fail"), "err"); }
+    } catch (e) { toast(scTr("err.scan", "Scan failed"), "err"); }
     rb.disabled = false; rb.textContent = t("sc.rescan");
   };
   document.querySelectorAll("#sc-body .sc-row").forEach(tr => {
     tr.onclick = () => {
-      const f = rows[+tr.dataset.i];
-      _scanState.sel = f; renderScanData();
+      _scanState.sel = rows[+tr.dataset.i];
+      renderScanData();
     };
   });
-  const pagerHost = $("#sc-body .tbl")?.closest(".panel");
-  if (pagerHost) bindPager(pagerHost, rows.length, () => _scanPg.n, p => { _scanPg.n = p; }, renderScanData);
+  bindPager($("#sc-body .sc-table-wrap"), rows.length, () => _scanPg.n, p => { _scanPg.n = p; }, renderScanData);
+  document.querySelectorAll(".sc-detail [data-nav]").forEach(b =>
+    b.onclick = () => scanNav(Number(b.dataset.nav)));
+  const cl = $(".sc-detail .sc-close");
+  if (cl) cl.onclick = scanCloseDetail;
 }
 
 function scanDetailHtml(sel, rows) {
-  const sameFile = (rows.length ? _scanData.findings : [])
+  const sameFile = ((_scanData && _scanData.findings) || [])
     .filter(f => f.rule === sel.rule && f.file === sel.file)
     .sort((a, b) => a.line - b.line);
-  return panel(t("sc.detail"), `${esc(sel.rule)} · ${esc(sel.file)}:${sel.line}`,
-    `<div class="sc-detail">
+  const idx = rows.findIndex(f => f.rule === sel.rule && f.file === sel.file && f.line === sel.line);
+  const at = idx >= 0 ? `${idx + 1} / ${rows.length}` : "";
+  return `<div class="sc-detail" role="dialog" aria-label="${esc(t("sc.detail"))}">
+    <div class="sc-detail-bar">
+      <button type="button" class="btn btn-ghost btn-sm sc-nav" data-nav="-1"
+        aria-label="${esc(scTr("sc.prev", "Previous finding"))}"${idx <= 0 ? " disabled" : ""}>←</button>
+      <button type="button" class="btn btn-ghost btn-sm sc-nav" data-nav="1"
+        aria-label="${esc(scTr("sc.next", "Next finding"))}"${idx < 0 || idx >= rows.length - 1 ? " disabled" : ""}>→</button>
+      <span class="sc-detail-count mono">${esc(at)}</span>
+      <button type="button" class="btn btn-ghost btn-sm sc-close"
+        aria-label="${esc(scTr("sc.drawer_close", "Close detail"))}">×</button>
+    </div>
+    <div class="sc-detail-body">
       <div class="sc-detail-meta">${scSevBadge(sel.severity)}
+        <span class="mono sc-rule-name">${esc(sel.rule)}</span>
         <span class="mono faint t-xs">${esc(sel.file)}:${sel.line}</span></div>
       <pre class="sc-snippet">${esc(sel.snippet)}</pre>
       ${sameFile.length > 1 ? `<div class="faint t-sm sc-same-file">${esc(t("sc.same_file"))} · ${sameFile.length}</div>
         <div class="mono sc-same-list">${sameFile.map(f =>
           `<div class="${f.line === sel.line ? "sc-hl" : ""}">:${f.line}  ${esc(f.snippet.slice(0, 120))}</div>`).join("")}</div>` : ""}
-    </div>`);
+    </div>
+  </div>`;
 }
+
+function scanNav(delta) {
+  const sel = _scanState.sel; if (!sel) return;
+  const rows = scanRows();
+  const i = rows.findIndex(f => f.rule === sel.rule && f.file === sel.file && f.line === sel.line);
+  const next = i >= 0 ? rows[i + delta] : null;
+  if (!next) return;
+  _scanState.sel = next;
+  _scanPg.n = Math.floor((i + delta) / PAGE_SIZE);
+  renderScanData();
+}
+
+function scanCloseDetail() {
+  if (!_scanState.sel) return;
+  _scanState.sel = null;
+  if (document.getElementById("sc-body")) renderScanData();
+}
+
+/* ←/→ walk the drawer list while it is open; text fields keep their arrows. */
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+  if (!document.querySelector(".sc-detail")) return;
+  const tag = (document.activeElement && document.activeElement.tagName) || "";
+  if (/input|textarea|select/i.test(tag)) return;
+  e.preventDefault();
+  scanNav(e.key === "ArrowRight" ? 1 : -1);
+});

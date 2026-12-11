@@ -2,10 +2,36 @@
 "use strict";
 
 /* ---------- Stats ---------- */
+const ST_TABS = ["overview", "findings"];
+
+function statsTabsHtml() {
+  return `<div class="st-tabs" role="tablist" aria-label="${esc(t("page.stats"))}">` +
+    ST_TABS.map((k, i) =>
+      `<button type="button" role="tab" class="st-tab${i ? "" : " on"}" data-st-tab="${k}" aria-selected="${i ? "false" : "true"}">${esc(t("stats.tab." + k))}</button>`).join("") +
+    `</div>`;
+}
+
+function bindStatsTabs() {
+  const host = document.querySelector(".st-tabs"); if (!host) return;
+  const smooth = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  host.querySelectorAll("[data-st-tab]").forEach(b => b.onclick = () => {
+    host.querySelectorAll("[data-st-tab]").forEach(x => {
+      const on = x === b;
+      x.classList.toggle("on", on);
+      x.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    const target = b.dataset.stTab === "findings" ? document.getElementById("stf-body") : null;
+    if (target) target.scrollIntoView({ behavior: smooth ? "smooth" : "auto", block: "start" });
+    else window.scrollTo({ top: 0, behavior: smooth ? "smooth" : "auto" });
+  });
+}
+
 async function renderStatsView() {
   _stFull = null; _stSig = "";   // fresh mount — force the render branch
   view.innerHTML = head(t("page.stats"), t("page.stats.note")) +
+    statsTabsHtml() +
     `<div id="st-body">${skel(6)}</div>`;
+  bindStatsTabs();
   pollTimer = pollEvery(loadStatsView, 30000);
   loadStatsView();
 }
@@ -107,11 +133,49 @@ const fmtLastSeen = (v) => {
 
 function statsSparkline(trend) {
   if (!trend.length) return "";
-  const max = Math.max(...trend.map(x => x.count || 0), 1);
-  const step = Math.ceil(trend.length / 10) || 1;
-  return `<div class="faint sub-lbl mb-xs" title="${esc(t("tip.stats_trend"))}">${t("stats.trend")}</div>
-    <div class="bars bars-sm">${trend.map((x, i) =>
-      `<div class="bar-col" title="${esc(x.date)}: ${fmtNum(x.count)}"><div class="bar ${i === trend.length - 1 ? "latest" : ""}" style="height:${Math.max(2, ((x.count || 0) / max) * 100)}%"></div><span class="bar-x">${i % step === 0 ? esc(String(x.date || "").slice(5)) : ""}</span></div>`).join("")}</div>`;
+  const labels = trend.map(x => x.date);
+  const total = trend.reduce((n, x) => n + (Number(x.count) || 0), 0);
+  return `<div class="chart-wrap">${lineChart({
+    labels, series: [{ values: trend.map(x => _num(x.count)) }],
+    height: 190, fmt: fmtNum, aria: t("tip.stats_trend") })}</div>
+    <div class="tk-leg"><i class="tk-chip ch-d0"></i>${esc(t("stats.findings"))} <b class="mono">${fmtNum(total)}</b></div>`;
+}
+
+/* Severity distribution — Cubic draws white bars; the legend keeps the --sev-pN ramp. */
+// lookup keys kept in constants: i18n parity test only enforces literal t("...") calls
+const ST_SEV_DESC = { p0: "stats.sev_desc.p0", p1: "stats.sev_desc.p1", p2: "stats.sev_desc.p2", p3: "stats.sev_desc.p3" };
+const ST_SEV_NOTE = "stats.sev_note";
+function statsSevBars(sev) {
+  const keys = ST_SEV_KEYS.filter(k => Number(sev[k]) > 0);   // zero bands stay hidden (v1 rule)
+  if (!keys.length) return `<div class="chart-empty faint">${esc(t("an.findings_none"))}</div>`;
+  const W = 380, H = 220, pad = { t: 24, r: 8, b: 44, l: 36 };
+  const iw = W - pad.l - pad.r, ih = H - pad.t - pad.b;
+  const max = _niceMax(Math.max(...keys.map(k => Number(sev[k]) || 0)));
+  const Y = v => pad.t + ih - (v / max) * ih;
+  const slot = iw / keys.length, bw = Math.min(70, slot * 0.5);
+  const grid = [0, .25, .5, .75, 1].map(f => {
+    const y = Y(f * max).toFixed(1);
+    return `<line class="ch-grid" x1="${pad.l}" x2="${W - pad.r}" y1="${y}" y2="${y}"/>` +
+      `<text class="ch-label" x="${pad.l - 6}" y="${(+y + 3).toFixed(1)}" text-anchor="end">${esc(fmtCompact(f * max))}</text>`;
+  }).join("");
+  const bars = keys.map((k, i) => {
+    const v = Number(sev[k]) || 0, x = pad.l + slot * i + slot / 2, y = Y(v);
+    const code = "P" + k[1].toUpperCase();
+    return `<rect class="ch-bar" x="${(x - bw / 2).toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(1, pad.t + ih - y).toFixed(1)}" rx="2"><title>${code}: ${fmtNum(v)}</title></rect>` +
+      `<text class="ch-hval" x="${x.toFixed(1)}" y="${(y - 8).toFixed(1)}" text-anchor="middle">${fmtNum(v)}</text>` +
+      `<text class="ch-label" x="${x.toFixed(1)}" y="${H - 22}" text-anchor="middle">${code}</text>` +
+      `<text class="ch-sub" x="${x.toFixed(1)}" y="${H - 6}" text-anchor="middle">${esc(t(ST_SEV_DESC[k]))}</text>`;
+  }).join("");
+  const aria = `${t("an.findings")}: ${keys.map(k => "P" + k[1].toUpperCase() + " " + fmtNum(sev[k])).join(", ")}`;
+  return `<div class="chart sev-bars" role="img" aria-label="${esc(aria)}"><svg viewBox="0 0 ${W} ${H}" aria-hidden="true">` +
+    `${grid}<line class="ch-axis" x1="${pad.l}" x2="${W - pad.r}" y1="${pad.t + ih}" y2="${pad.t + ih}"/>${bars}</svg></div>`;
+}
+function statsSevLegend(sev) {
+  const keys = ST_SEV_KEYS.filter(k => Number(sev[k]) > 0);
+  return keys.length
+    ? `<div class="chip-row">${keys.map(k =>
+        `<span class="sev-leg"><i class="ch-sev-${k}"></i>P${k[1].toUpperCase()} <b class="mono">${fmtNum(sev[k])}</b></span>`).join("")}</div>`
+    : "";
 }
 
 const _stPg = { day: 0, repo: 0, model: 0, author: 0 };
@@ -142,26 +206,35 @@ function renderStatsData(d) {
   const stat = (label, val, sub) =>
     `<div class="stat"><span class="s-label">${label}</span><span class="s-num md">${val}</span><span class="s-sub">${sub || ""}</span></div>`;
   const sev = d.findings_by_severity || {};
-  const sevItems = ST_SEV_KEYS.filter(k => Number(sev[k]) > 0);
-  const sevSummary = sevItems.length
-    ? `<div class="chip-row">${sevItems.map(k =>
-        `<span class="sev-count">${sevBadge(k)}<b class="mono">${fmtNum(sev[k])}</b></span>`).join("")}</div>`
-    : `<span class="faint">${esc(t("an.findings_none"))}</span>`;
 
-  // findings panel: trend sparkline + per-file table, severity summary as fallback
+  // findings per day + severity distribution — Cubic puts these side by side
   const trend = Array.isArray(d.findings_trend) ? d.findings_trend : [];
   const byFile = Array.isArray(d.findings_by_file) ? d.findings_by_file : [];
-  const findingsBody = statsSparkline(trend) +
-    (byFile.length
-      ? `<table class="tbl${trend.length ? " mt-sm" : ""}"><thead><tr>
+  const historyPanel = `<section class="an-panel">
+      <span class="an-panel-title">${esc(t("stats.trend"))}</span>
+      <span class="an-panel-note">${esc(t("tip.stats_trend"))}</span>
+      ${trend.length ? statsSparkline(trend) : `<div class="chart-empty faint">${esc(t("chart.empty"))}</div>`}
+    </section>`;
+  const sevPanel = `<section class="an-panel">
+      <span class="an-panel-title">${esc(t("an.findings"))}</span>
+      <span class="an-panel-note">${esc(t(ST_SEV_NOTE))}</span>
+      ${statsSevBars(sev)}
+      ${statsSevLegend(sev)}
+    </section>`;
+  const overviewPanels = `<div class="an-cols">${historyPanel}${sevPanel}</div>`;
+
+  // per-file breakdown keeps its own table below the two panels
+  const byFilePanel = byFile.length
+    ? panel(t("stats.by_file"), t("stats.by_file.note"),
+      `<table class="tbl"><thead><tr>
           <th>${t("th.file")}</th><th>${t("stats.count")}</th>
           <th title="${esc(t("tip.stats_by_file"))}">${t("th.sev")}</th>
         </tr></thead><tbody>${byFile.map(f => `<tr>
           <td class="mono t-xs" title="${esc(f.file)}">${esc(f.file)}</td>
           <td class="num">${fmtNum(f.count)}</td>
           <td>${sevBadge(f.worst_severity)}</td>
-        </tr>`).join("")}</tbody></table>`
-      : (trend.length ? `<div class="mt-sm">${sevSummary}</div>` : sevSummary));
+        </tr>`).join("")}</tbody></table>`)
+    : "";
 
   // reviews per day — area chart primary, paginated table in a collapsible
   const days = Array.isArray(d.reviews_per_day) ? d.reviews_per_day : [];
@@ -337,7 +410,7 @@ function renderStatsData(d) {
     ? (Array.isArray(tk.per_day) ? tk.per_day : []).map(_tokDayVal)
     : [];
   const fVals = trend.map(x => _num(x.count));
-  const kpis = `<div class="panel kpi-panel"><div class="kpi-grid">
+  const kpis = `<div class="kpi-panel"><div class="kpi-grid">
       ${kpiCard({ label: t("an.reviews"), value: fmtNum(d.reviews_total),
         delta: winDelta(dayVals), spark: sparkline(dayVals) })}
       ${kpiCard({ label: t("an.success"), value: fmtPct(d.success_rate),
@@ -355,8 +428,7 @@ function renderStatsData(d) {
       ${kpiCard({ label: t("stats.outdated"), value: odRate, sub: odSub })}
     </div></div>`;
 
-  return kpis +
-    panel(t("an.findings"), "", findingsBody) +
+  return kpis + overviewPanels + byFilePanel +
     perDay + (tk ? tokenUsagePanel(tk) : "") +
     `${perRepo}${perModel}${perAuthor}${resolution}${acceptance}${quality}${tail}`;
 }

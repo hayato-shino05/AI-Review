@@ -1,52 +1,79 @@
 /* feature/palette.css — split from app.css */
 
-/* command palette */
+/* command palette — flat command bar, grouped list, no shadow */
 .pal-wrap {
   position: fixed; inset: 0; z-index: 80;
   background: rgba(9, 9, 11, .72);
   display: flex; align-items: flex-start; justify-content: center;
-  padding-top: 14vh;
+  padding-top: 12vh;
 }
 .pal-wrap[hidden] { display: none; }
 .pal {
-  width: min(560px, calc(100vw - 32px));
-  background: var(--bg-raise); border: 1px solid var(--line-strong);
+  width: min(640px, calc(100vw - 32px));
+  box-sizing: border-box;
+  background: var(--panel); border: 1px solid var(--border-strong);
   border-radius: var(--radius-lg); overflow: hidden;
+  display: flex; flex-direction: column;
+  max-height: calc(100vh - 24vh);
 }
+.pal-search {
+  display: flex; align-items: center; gap: 10px;
+  padding: 0 16px; height: 48px; flex: none;
+  border-bottom: 1px solid var(--border);
+}
+.pal-search .pal-ico { width: 16px; height: 16px; flex: none; color: var(--text-3); }
 .pal-input {
-  width: 100%; box-sizing: border-box;
-  font: inherit; font-family: var(--mono); font-size: 13px;
-  background: var(--bg-sunken); border: none; border-bottom: 1px solid var(--line);
-  color: var(--text); padding: 12px 16px; height: 44px;
+  flex: 1; min-width: 0; box-sizing: border-box;
+  font: inherit; font-size: 14px;
+  background: transparent; border: none;
+  color: var(--text); padding: 0; height: 100%;
 }
 .pal-input:focus { outline: none; }
-.pal-list { max-height: 320px; overflow-y: auto; padding: 4px 0; }
+.pal-input::placeholder { color: var(--text-3); }
+.pal-list { max-height: 360px; overflow-y: auto; padding: 6px 0; }
+.pal-group + .pal-group { margin-top: 4px; }
+.pal-group-h {
+  padding: 8px 16px 4px; font-size: 11px; font-weight: 500;
+  color: var(--text-2); letter-spacing: .02em;
+}
 .pal-item {
   display: flex; align-items: center; gap: 12px;
-  padding: 7px 16px; cursor: pointer; font-size: 13px;
+  min-height: 44px; padding: 0 16px; cursor: pointer; font-size: 13.5px;
   border-left: 2px solid transparent;
 }
-.pal-item:hover { background: var(--bg-hover); }
-.pal-item.sel { background: var(--bg-hover); border-left-color: var(--accent); color: var(--text); }
+.pal-item:hover { background: var(--hover); }
+.pal-item.sel { background: var(--hover); border-left-color: var(--accent); color: var(--text); }
+.pal-num {
+  flex: none; width: 18px; font-size: 11px; color: var(--text-3); text-align: center;
+}
+.pal-item.sel .pal-num { color: var(--text-2); }
 .pal-item .pal-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pal-item .pal-hint { font-size: 12px; color: var(--text-3); }
-.pal-empty { padding: 22px 16px; text-align: center; color: var(--text-3); font-size: 13px; }
+.pal-item .pal-hint {
+  font-size: 11px; color: var(--text-3);
+  border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+  padding: 0 6px; line-height: 18px;
+}
+.pal-empty { padding: 24px 16px; text-align: center; color: var(--text-3); font-size: 13px; }
 .pal-foot {
-  padding: 7px 16px; border-top: 1px solid var(--line);
-  font-size: 11px; color: var(--text-3); font-family: var(--mono);
+  padding: 8px 16px; border-top: 1px solid var(--border); flex: none;
+  font-size: 11px; color: var(--text-3);
 }
 
 /* keyboard-shortcuts help overlay — reuses .pal-wrap/.pal chrome */
 .kbd-head {
-  padding: 12px 16px; font-size: 13px; font-weight: 600;
-  border-bottom: 1px solid var(--line);
+  padding: 14px 16px; font-size: 14px; font-weight: 600;
+  border-bottom: 1px solid var(--border); flex: none;
 }
 .kbd-list { padding: 6px 0; max-height: 60vh; overflow-y: auto; }
 .kbd-row { display: flex; gap: 16px; align-items: baseline; padding: 6px 16px; font-size: 13px; }
-.kbd-keys { min-width: 110px; color: var(--accent); font-size: 12px; }
+.kbd-keys {
+  min-width: 110px; flex: none; color: var(--text-2); font-size: 12px;
+  border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+  padding: 0 6px; line-height: 20px; text-align: center;
+}
 .kbd-label { color: var(--text-2); }
 
 @media (max-width: 1100px) {
   .pal-wrap { padding-top: 8vh; }
-  .pal-item { padding: 10px 16px; min-height: 44px; }
+  .pal-item { min-height: 44px; }
 }

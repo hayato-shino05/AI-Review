@@ -16,8 +16,10 @@ document.addEventListener("keydown", (e) => {
   }
   const palOpen = _pal && !_pal.wrap.hidden;
   const kbdOpen = _kbd && !_kbd.wrap.hidden;
+  const scanOpen = !!document.querySelector(".sc-detail");
   if (e.key === "Escape") {
-    if (palOpen) closePalette();
+    if (scanOpen) scanCloseDetail();
+    else if (palOpen) closePalette();
     else if (kbdOpen) closeKbd();
     return;
   }

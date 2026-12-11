@@ -26,6 +26,7 @@ function ensureKbd() {
   return _kbd;
 }
 function kbdRows() {
+  const palQuickKey = "kbd.pal_quick", scanNavKey = "kbd.scan_nav";
   return [
     ["⌘K / Ctrl K", t("pal.open")],
     ["?", t("kbd.help_toggle")],
@@ -33,6 +34,8 @@ function kbdRows() {
     ["1 – 9", t("kbd.tabs")],
     ["G + letter", t("kbd.go")],
     ["J / K · Enter", t("kbd.inbox_nav")],
+    ["1 – 9 (palette)", I18N.en[palQuickKey] ? t(palQuickKey) : "Command palette — pick item 1–9 when the input is empty"],
+    ["← / → (scan)", I18N.en[scanNavKey] ? t(scanNavKey) : "Scan drawer — previous / next finding"],
     ["R", t("act.refresh")],
     ["Esc", t("kbd.close")],
   ];

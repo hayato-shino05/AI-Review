@@ -125,7 +125,13 @@ function runFindings(run) {
 }
 function findingsCell(f, evCount) {
   if (f && f.p1 != null) {
-    return `<span class="mono nowrap" title="${esc(t("tip.run_findings"))}">${f.p1}/${f.p2}/${f.p3}</span>`;
+    // Only non-zero tiers, e.g. "P1 2 · P2 3"; a zero tier carries no signal.
+    const parts = [["P1", f.p1], ["P2", f.p2], ["P3", f.p3]]
+      .filter(([, n]) => +n > 0)
+      .map(([p, n]) => `<span class="rv-fdn ${p.toLowerCase()}">${p} ${fmtNum(n)}</span>`);
+    return parts.length
+      ? `<span class="rv-fdns nowrap" title="${esc(t("tip.run_findings"))}">${parts.join('<span class="rv-dot">·</span>')}</span>`
+      : `<span class="faint nowrap" title="${esc(t("tip.run_findings"))}">0</span>`;
   }
   const n = f ? f.total : evCount;
   return n == null ? '<span class="faint">—</span>' : `<span class="mono">${fmtNum(n)}</span>`;
@@ -275,18 +281,17 @@ function inboxRowHtml(g) {
   const lastTs = Math.max(g.lastTs || 0, latestRun ? runTs(latestRun) : 0);
   const vv = latestVerdicts(g.runs, 1)[0] || null;
   const author = String((latestRun && latestRun.author) || "");
+  const av = `<span class="rv-av" aria-hidden="true">${esc((author || repoTail(g.repo) || "?").slice(0, 2).toUpperCase())}</span>`;
   const meta = [];
-  if (author)
-    meta.push(`<span class="rv-av" aria-hidden="true">${esc(author.slice(0, 2).toUpperCase())}</span><span>${esc(author)}</span>`);
+  if (author) meta.push(`<span class="rv-by">${esc(author)}</span>`);
   meta.push(findingsCell(runFindings(latestRun), evSt.findings));
-  meta.push(`<span>${lastTs ? esc(fmtClock(lastTs)) : "—"}</span>`);
+  meta.push(`<span class="rv-age">${lastTs ? esc(fmtClock(lastTs)) : "—"}</span>`);
   return `<tr>
     <td class="rv-main">
-      <div class="rv-main-t"><a class="rv-repo" href="${rvHref(g.repo, g.pr)}" title="${esc(g.repo)}">${esc(g.repo)}</a><a class="rv-pr" href="${GH_PR_URL(g.repo, g.pr)}" target="_blank" rel="noopener" title="${esc(t("rv.open_gh"))}">#${esc(g.pr)}</a></div>
-      <div class="rv-main-m">${meta.join('<span class="rv-dot">·</span>')}</div>
+      <div class="rv-main-t">${av}<a class="rv-repo" href="${rvHref(g.repo, g.pr)}" title="${esc(g.repo)}">${esc(g.repo)}</a><a class="rv-pr" href="${GH_PR_URL(g.repo, g.pr)}" target="_blank" rel="noopener" title="${esc(t("rv.open_gh"))}">#${esc(g.pr)}</a><span class="rv-meta">${meta.join('<span class="rv-dot">·</span>')}</span></div>
     </td>
     <td class="rv-state nowrap">${inboxStateHtml(st, latestRun, vv)}${pausedBadge(g.repo, g.pr)}</td>
-    <td class="rv-act nowrap"><button class="btn btn-ghost btn-sm" title="${esc(t("tip.retrigger"))}" data-repo="${esc(g.repo)}" data-pr="${esc(g.pr)}">${t("btn.retrigger")}</button></td>
+    <td class="rv-act nowrap"><button class="btn btn-ghost btn-sm rv-re" title="${esc(t("tip.retrigger"))}" aria-label="${esc(t("tip.retrigger"))}" data-repo="${esc(g.repo)}" data-pr="${esc(g.pr)}">${morphSvg(MORPH.refresh)}</button></td>
   </tr>`;
 }
 
@@ -303,16 +308,19 @@ function renderInbox(rows) {
   _rvInbox = rows;
   const groups = { needs: [], running: [], done: [], closed: [] };
   for (const g of rows.slice(0, 100)) groups[inboxSectionOf(g)].push(g);
-  el.innerHTML = RV_SEC_ORDER.filter(k => groups[k].length).map(k => {
+  // Every section renders, empty included: a zero count tells the operator
+  // there is nothing to do, which a hidden section cannot.
+  el.innerHTML = RV_SEC_ORDER.map(k => {
     const open = rvSecOpen(k);
     return `<section class="rv-sec rv-sec-${k}">
       <button type="button" class="rv-sec-head" data-sec="${k}" aria-expanded="${open ? "true" : "false"}">
         <span class="rv-sec-chev" aria-hidden="true">▸</span>
         <span class="rv-sec-title">${esc(t("rv.sec." + k))}</span>
         <span class="rv-sec-count">${groups[k].length}</span>
-        <span class="rv-sec-line"></span>
       </button>
-      <div class="rv-sec-body"${open ? "" : " hidden"}><table class="tbl rv-inbox-tbl"><tbody>${groups[k].map(inboxRowHtml).join("")}</tbody></table></div>
+      <div class="rv-sec-body"${open ? "" : " hidden"}>${groups[k].length
+        ? `<table class="tbl rv-inbox-tbl"><tbody>${groups[k].map(inboxRowHtml).join("")}</tbody></table>`
+        : ""}</div>
     </section>`;
   }).join("");
   el.querySelectorAll("[data-repo]").forEach(b => b.onclick = (ev) => { ev.preventDefault(); ev.stopPropagation(); retrigger(b.dataset.repo, b.dataset.pr, b); });

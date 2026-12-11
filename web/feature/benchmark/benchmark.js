@@ -123,7 +123,7 @@ function renderBenchmarkData(d, b) {
       const older = idx > 0 ? runs[idx - 1] : null;
       const isBest = bestRecall != null && r.recall_rate === bestRecall;
       return `<tr${isBest ? ` title="${esc(t("bm.best"))}"` : ""}>
-        <td class="nowrap faint mono t-xs">${esc((r.run_at || "").slice(5, 19).replace("T", " "))}${isBest ? ` <span class="st st-run" title="${esc(t("tip.best"))}">★</span>` : ""}</td>
+        <td class="nowrap faint mono t-xs">${esc((r.run_at || "").slice(5, 19).replace("T", " "))}${isBest ? ` <span class="st st-run" title="${esc(t("tip.best"))}">best</span>` : ""}</td>
         <td class="dim">${esc(r.mode || "—")}</td>
         <td class="num">${fmtNum(r.total_cases)}</td>
         <td class="score ${r.recall_rate == null ? "" : r.recall_rate >= 0.99 ? "ok" : r.recall_rate >= 0.8 ? "mid" : "bad"}">${fmtPct(r.recall_rate)}</td>

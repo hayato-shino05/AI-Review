@@ -56,26 +56,33 @@ function parsePatchRows(patch) {
   return rows;
 }
 
-function diffLineHtml(r) {
+function diffLineHtml(r, marked) {
   if (r.t === "h") {
     const label = r.sec ? `${r.text} ${r.sec}` : r.text;
     return `<div class="diff-hunk-row" title="${esc(r.text)}"><span class="dl-hunk-txt">${esc(label)}</span></div>`;
   }
   if (r.t === "m" || r.t === "x")
-    return `<div class="diff-line diff-ctx"><span class="dl-old"></span><span class="dl-new"></span><span class="dl-sign"></span><span class="dl-txt">${esc(r.text)}</span></div>`;
+    return `<div class="diff-line diff-ctx"><span class="dl-fnd"></span><span class="dl-old"></span><span class="dl-new"></span><span class="dl-sign"></span><span class="dl-txt">${esc(r.text)}</span></div>`;
   const cls = r.t === "a" ? "diff-add" : r.t === "d" ? "diff-del" : "diff-ctx";
   const sign = r.t === "a" ? "+" : r.t === "d" ? "−" : "";
-  return `<div class="diff-line ${cls}"><span class="dl-old">${r.old ?? ""}</span><span class="dl-new">${r.new ?? ""}</span><span class="dl-sign">${sign}</span><span class="dl-txt">${esc(r.text) || " "}</span></div>`;
+  /* Finding marker only when the rendered new-side line is in the map; a
+     line outside the patch or a finding without a line stays unmarked.
+     artifact.js maps diffLineHtml directly, so `marked` may be an index. */
+  const isFinding = marked instanceof Set && r.t !== "d" && marked.has(Number(r.new));
+  const mark = isFinding
+    ? `<span class="dl-fnd" title="${esc(t("th.findings"))}" aria-hidden="true">●</span>`
+    : `<span class="dl-fnd"></span>`;
+  return `<div class="diff-line ${cls}${isFinding ? " diff-has-fnd" : ""}">${mark}<span class="dl-old">${r.old ?? ""}</span><span class="dl-new">${r.new ?? ""}</span><span class="dl-sign">${sign}</span><span class="dl-txt">${esc(r.text) || " "}</span></div>`;
 }
 
 const DIFF_LINE_CAP = 400;
-function mountDiffBody(body, patch) {
+function mountDiffBody(body, patch, marked) {
   if (!patch) {
     body.innerHTML = `<div class="faint" style="padding:10px 16px;font-size:12px">${esc(t("rv.files.patch_unavailable"))}</div>`;
     return;
   }
   const rows = parsePatchRows(patch);
-  const paint = (rs) => { body.innerHTML = `<div class="diff-lines">${rs.map(diffLineHtml).join("")}</div>`; };
+  const paint = (rs) => { body.innerHTML = `<div class="diff-lines">${rs.map(r => diffLineHtml(r, marked)).join("")}</div>`; };
   if (rows.length <= DIFF_LINE_CAP) { paint(rows); return; }
   paint(rows.slice(0, DIFF_LINE_CAP));
   const more = document.createElement("div");
@@ -104,7 +111,7 @@ function diffFileRow(f, i) {
       <span class="diff-chev">▸</span>
       <span class="diff-st ${stCls}"${stKey ? ` title="${esc(t(stKey))}"` : ""}>${esc(st || "?")}</span>
       <span class="diff-name">${diffNameHtml(f.filename)}</span>
-      <span class="diff-nums"><span class="pr-add">+${fmtNum(f.additions)}</span> <span class="pr-del">-${fmtNum(f.deletions)}</span></span>
+      <span class="diff-nums"><span class="pr-add">+${fmtNum(f.additions)}</span> <span class="pr-del">−${fmtNum(f.deletions)}</span></span>
     </div>
     <div class="diff-body" hidden></div>
   </div>`;
@@ -131,18 +138,20 @@ function renderPrFiles(prd, repo, pr) {
     const head = row.querySelector(".diff-file-head");
     const body = row.querySelector(".diff-body");
     const key = repo + "|" + pr + "|" + f.filename;
+    // Populated by renderPrFindings; null when findings are not loaded yet.
+    const marked = (_fndLineMap && _fndLineMap.get(String(f.filename || ""))) || null;
     const open = () => {
       body.hidden = false;
       row.classList.add("open");
       if (!body.dataset.rendered) {
         body.dataset.rendered = "1";
         if (f.patch != null) {
-          mountDiffBody(body, f.patch);
+          mountDiffBody(body, f.patch, marked);
         } else {
           body.innerHTML = `<div class="faint" style="padding:10px 16px;font-size:12px">${esc(t("diff.loading"))}</div>` + skel(3);
           ensurePrPatches(repo, pr).then(map => {
             if (map === null) { body.innerHTML = errBox(t("err.api")); return; }
-            mountDiffBody(body, map.get(f.filename) || "");
+            mountDiffBody(body, map.get(f.filename) || "", marked);
           });
         }
       }

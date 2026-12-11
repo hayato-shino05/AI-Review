@@ -127,15 +127,17 @@ function renderAnalytics(d) {
         sr == null ? "" : `<span class="sr-bar"><span class="sr-fill${sr >= 0.8 ? " ok" : ""}" style="width:${Math.round(Math.min(1, Math.max(0, sr)) * 100)}%"></span></span>`)}
       ${stat(t("an.avg_dur"), fmtDur(d.avg_duration_s))}
     </div>
-    <div class="an-grid">
-      <div class="an-cell">
-        <div class="sub-lbl">${t("an.findings")}</div>
+    <div class="an-cols">
+      <section class="an-panel">
+        <span class="an-panel-title">${esc(t("an.findings"))}</span>
         <div class="donut-row">${sevDonut}${sevLegend}</div>
-      </div>
-      <div class="an-cell">
-        <div class="sub-lbl">${t("an.per_day")}</div>
+      </section>
+      <section class="an-panel">
+        <span class="an-panel-title">${esc(t("an.per_day"))}</span>
         ${spark}
-      </div>
+      </section>
+    </div>
+    <div class="an-grid">
       <div class="an-block">
         <div class="sub-lbl">${t("an.top_repos")}</div>
         ${repos.length ? `<table class="tbl"><tbody>${repos.map(r => `<tr><td class="mono nowrap t-xs">${esc(r.repo)}</td><td class="num dim">${fmtNum(r.count)}</td></tr>`).join("")}</tbody></table>` : '<span class="faint">—</span>'}

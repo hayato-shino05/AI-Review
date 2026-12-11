@@ -3,6 +3,7 @@
 
 /* ---------- Review detail ---------- */
 const _openFindings = new Set();  // survives the 20s detail re-poll
+let _fndLineMap = new Map();      // file -> Set(line numbers with a finding)
 
 function sevBadge(sev) {
   const s = String(sev || "").toUpperCase();
@@ -124,18 +125,14 @@ function renderRunRow(r) {
 
 async function renderReviewDetail(repo, pr) {
   view.innerHTML = head(`${esc(repo)} <span class="faint mono">#${esc(pr)}</span>`, t("rv.detail.note")) +
-    crumbs([[t("page.reviews"), "#/reviews"]], `${repo} #${pr}`) +
-    `<div class="toolbar">
-      <a class="btn btn-ghost btn-sm" href="#/reviews">← ${t("rv.back")}</a>
-      <button class="btn btn-ghost btn-sm" id="rvd-refresh">${t("btn.reload")}</button>
-    </div>
-    <div id="rvd-head">${skel(2)}</div>
+    `<div id="rvd-head">${skel(2)}</div>
     <div class="rvd-cols">
       <div class="rvd-frail">
         <aside class="panel rvd-rail" aria-label="${esc(t("rv.findings.title"))}">
           <div class="panel-head">
             <span class="panel-title">${t("rv.findings.title")}</span>
             <span class="panel-note" id="rvd-fnd-note"></span>
+            <span class="panel-actions"><span id="rvd-fnd-p0"></span><button type="button" class="btn btn-ghost btn-sm rvd-jump" id="rvd-jump">↓ ${t("rv.files.title")}</button></span>
           </div>
           <div id="rvd-findings" class="rvd-rail-body">${skel(4)}</div>
         </aside>
@@ -168,7 +165,10 @@ async function renderReviewDetail(repo, pr) {
         <span class="panel-note" id="rvd-ev-note"></span>
       </div><div id="rvd-events">${skel(4)}</div></div>
     </div></details>`;
-  $("#rvd-refresh").onclick = () => loadReviewDetail(repo, pr);
+  $("#rvd-jump").onclick = () => {
+    const target = document.getElementById("rvd-files");
+    if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
   const eachFileRow = (fn) => document.querySelectorAll("#rvd-files .diff-file").forEach((row) => {
     const body = row.querySelector(".diff-body");
     if (body && fn(body.hidden)) row.querySelector(".diff-file-head").click();
@@ -181,24 +181,42 @@ async function renderReviewDetail(repo, pr) {
 
 /* ---------- PR detail: header / findings / diff ---------- */
 
+/* Secondary topbar + header card, both re-rendered into #rvd-head on every poll.
+   Open on GitHub is the single primary action of this screen. */
+function rvdTopbarHtml(repo, pr) {
+  return `<div class="rvd-top">
+    <a class="btn btn-ghost btn-sm" href="#/reviews">← ${t("rv.back")}</a>
+    ${crumbs([[t("page.reviews"), "#/reviews"]], `${repo} #${pr}`)}
+    <span class="rvd-top-actions">
+      <button class="btn btn-ghost btn-sm" id="rvd-refresh" title="${esc(t("btn.reload"))}" aria-label="${esc(t("btn.reload"))}">↻</button>
+      <button class="btn btn-ghost" id="rvd-retrigger" title="${esc(t("tip.retrigger"))}">${t("btn.retrigger")}</button>
+      <a class="btn btn-primary" href="${GH_PR_URL(repo, pr)}" target="_blank" rel="noopener">↗ ${t("rv.open_gh")}</a>
+    </span>
+  </div>`;
+}
+
+function bindRvdTop(host, repo, pr) {
+  const r = host.querySelector("#rvd-refresh"), g = host.querySelector("#rvd-retrigger");
+  if (r) r.onclick = () => loadReviewDetail(repo, pr);
+  if (g) g.onclick = (e) => retrigger(repo, pr, e.currentTarget);
+}
+
 function renderPrHead(prd, repo, pr, score, authorFb, verdict) {
   const el = $("#rvd-head");
   if (!el) return;
   const meta = prd && prd.meta && typeof prd.meta === "object" ? prd.meta : null;
-  const ghBtn = `<a class="btn btn-primary btn-sm" href="${GH_PR_URL(repo, pr)}" target="_blank" rel="noopener">↗ ${t("rv.open_gh")}</a>`;
   const verdictHtml = verdict ? verdictChipHtml(verdict) : "";
   const scoreChip = score == null ? "" :
-    `<span class="sev score ${score >= 4 ? "ok" : score >= 3 ? "mid" : "bad"}" title="${esc(t("tip.score"))}">${esc(t("rv.score", { score: score.toFixed(1) }))}</span>`;
+    `<span class="pr-score" title="${esc(t("tip.score"))}">${score.toFixed(1)}<span class="faint">/5</span></span>`;
   if (!meta) {
     const segs = [`<span class="faint">${esc(t("rv.pr.meta_err"))}</span>`];
     if (authorFb)
-      segs.push(`<span title="${esc(t("rv.pr.author"))}">${esc(t("rv.pr.author"))}: <b>${esc(authorFb)}</b></span>`);
-    el.innerHTML = `<div class="panel"><div class="pr-head">
-      <div class="pr-title mono">${esc(repo)} <span class="faint">#${esc(pr)}</span></div>
-      ${verdictHtml || scoreChip || pausedFor(repo, pr) ? `<div class="pr-verdict">${verdictHtml}${scoreChip}${pausedBadge(repo, pr)}</div>` : ""}
-      <div class="pr-meta">${segs.join("")}</div>
-      <div class="pr-cta">${ghBtn}</div>
-    </div></div>`;
+      segs.push(`<span><span class="faint">${esc(t("rv.pr.author"))}</span> <b>${esc(authorFb)}</b></span>`);
+    el.innerHTML = rvdTopbarHtml(repo, pr) + `<section class="rvd-head-card"><div class="rvd-head-main">
+      <div class="rvd-title mono">${esc(repo)} <span class="faint">#${esc(pr)}</span></div>
+      <div class="rvd-meta">${verdictHtml}${scoreChip}${segs.join(`<span class="rv-dot">·</span>`)}${pausedBadge(repo, pr)}</div>
+    </div></section>`;
+    bindRvdTop(el, repo, pr);
     return;
   }
   const state = String(meta.state || "").toLowerCase();
@@ -207,25 +225,22 @@ function renderPrHead(prd, repo, pr, score, authorFb, verdict) {
     : state === "closed" ? "st-err" : "st-idle";
   const seg = [];
   const user = (meta.user && typeof meta.user === "object" ? (meta.user.login || meta.user.name || "") : meta.user) || authorFb || "";
-  if (user) seg.push(`<span title="${esc(t("rv.pr.author"))}">${esc(t("rv.pr.author"))}: <b>${esc(user)}</b></span>`);
-  if (meta.additions != null)
-    seg.push(`<span title="${esc(t("rv.stat.additions"))}"><span class="pr-add">+${fmtNum(meta.additions)}</span></span>`);
-  if (meta.deletions != null)
-    seg.push(`<span title="${esc(t("rv.stat.deletions"))}"><span class="pr-del">-${fmtNum(meta.deletions)}</span></span>`);
-  if (meta.changed_files != null)
-    seg.push(`<span title="${esc(t("rv.stat.files"))}">${fmtNum(meta.changed_files)} ${esc(t("rv.stat.files"))}</span>`);
+  if (user) seg.push(`<span><span class="faint">${esc(t("rv.pr.author"))}</span> <b>${esc(user)}</b></span>`);
   const refs = [meta.base_ref, meta.head_ref].filter(Boolean).map(String);
   if (refs.length)
     seg.push(`<span class="pr-refs" title="${esc(t("rv.pr.base"))} → ${esc(t("rv.pr.head"))}">${esc(refs.join(" → "))}</span>`);
-  el.innerHTML = `<div class="panel"><div class="pr-head">
-    <div class="pr-head-row">
-      <span class="pr-title">${esc(meta.title || `${repo} #${pr}`)}</span>
-      <span class="st ${stCls} pr-st">${esc(t(stKey))}</span>
+  if (meta.additions != null || meta.deletions != null)
+    seg.push(`<span class="diff-nums"><span class="pr-add">+${fmtNum(meta.additions)}</span> <span class="pr-del">−${fmtNum(meta.deletions)}</span></span>`);
+  if (meta.changed_files != null)
+    seg.push(`<span>${fmtNum(meta.changed_files)} ${esc(t("rv.stat.files"))}</span>`);
+  el.innerHTML = rvdTopbarHtml(repo, pr) + `<section class="rvd-head-card"><div class="rvd-head-main">
+    <div class="rvd-head-row">
+      <h2 class="rvd-title">${esc(meta.title || `${repo} #${pr}`)}</h2>
+      <span class="st ${stCls}">${esc(t(stKey))}</span>
     </div>
-    ${verdict || score != null || pausedFor(repo, pr) ? `<div class="pr-verdict">${verdictHtml}${scoreChip}${pausedBadge(repo, pr)}</div>` : ""}
-    ${seg.length ? `<div class="pr-meta">${seg.join("")}</div>` : ""}
-    <div class="pr-cta">${ghBtn}</div>
-  </div></div>`;
+    <div class="rvd-meta">${verdictHtml}${scoreChip}${seg.join(`<span class="rv-dot">·</span>`)}${pausedBadge(repo, pr)}</div>
+  </div></section>`;
+  bindRvdTop(el, repo, pr);
 }
 
 /* Rich finding row for the top panel: expandable details with the
@@ -289,6 +304,7 @@ function renderPrFindings(prd, sorted, repo, pr) {
   }
   if (list === null) {
     if (note) note.textContent = "";
+    _fndLineMap = new Map();
     el.innerHTML = empty(t("rv.findings.pending"));
     return;
   }
@@ -311,6 +327,20 @@ function renderPrFindings(prd, sorted, repo, pr) {
     }
     meta.push(t("rv.findings.count", { n: items.length }));
     note.textContent = meta.join(" · ");
+  }
+  const p0Host = $("#rvd-fnd-p0");
+  if (p0Host) {
+    const p0n = items.filter(f => String(f.severity || "").toUpperCase() === "P0").length;
+    p0Host.innerHTML = p0n ? sevBadge("P0").replace(/>P0</, `>P0 ${p0n}<`) : "";
+  }
+  // Diff gutter markers read this map: file -> set of new-side line numbers.
+  _fndLineMap = new Map();
+  for (const f of items) {
+    const file = String(f.file || "");
+    const ln = Number(f.line);
+    if (!file || !Number.isFinite(ln)) continue;
+    if (!_fndLineMap.has(file)) _fndLineMap.set(file, new Set());
+    _fndLineMap.get(file).add(ln);
   }
   if (!items.length) {
     el.innerHTML = `<div class="empty"><span class="st st-run" style="margin-right:6px">✓</span>${esc(t("rv.findings.clean"))}</div>`;

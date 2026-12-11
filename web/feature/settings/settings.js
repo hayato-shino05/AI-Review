@@ -70,6 +70,20 @@ const _setGroupNames = () => ({
   skills: t("set.groups.skills"),
 });
 
+// Group descriptions ship in tmp/i18n-keys-misc.txt until merged into i18n.js;
+// the English fallback keeps the description visible in the meantime.
+const SET_GROUP_DESC_FALLBACK = {
+  model: "Primary and fallback LLM models, timeouts and retries.",
+  github: "GitHub integration identity used for webhooks and publishing.",
+  openai: "OpenAI-compatible endpoint and credentials.",
+  review: "Chunking, business-logic pass, verification and output options.",
+  skills: "Skill packs loaded into the review context.",
+};
+const setGroupDesc = (section) => {
+  const k = "set.group_desc." + section;
+  return I18N.en[k] ? t(k) : (SET_GROUP_DESC_FALLBACK[section] || "");
+};
+
 let _setNavItems = [];
 
 function setActiveTab(targetId) {
@@ -244,13 +258,19 @@ function settingsCardHtml(g, meta, names) {
     ? reviewSubgroups(fields).map(s => s.fields.length
         ? `<div class="set-sub">${esc(t("set.sub." + s.id))}</div>${rows(s.fields)}` : "").join("")
     : rows(fields);
+  const desc = setGroupDesc(g.section);
   return `<section class="panel set-card" id="set-${esc(g.section)}">
-    <div class="panel-head"><span class="panel-title">${esc(names[g.section] || g.section)}</span>
-      <span class="panel-note set-ovr-note">${ovr ? esc(t("set.overrides", { n: ovr })) : ""}</span>
-      <span class="panel-actions">
+    <div class="set-card-head">
+      <div class="set-card-title">
+        <h2 class="panel-title">${esc(names[g.section] || g.section)}</h2>
+        ${desc ? `<p class="set-desc">${esc(desc)}</p>` : ""}
+      </div>
+      <span class="set-card-status">
+        <span class="panel-note set-ovr-note">${ovr ? esc(t("set.overrides", { n: ovr })) : ""}</span>
         <span class="faint set-count"></span>
         <span class="set-msg" aria-live="polite"></span>
-      </span></div>
+      </span>
+    </div>
     <div class="panel-body">${body || empty(t("empty.settings"))}</div></section>`;
 }
 
