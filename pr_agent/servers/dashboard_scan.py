@@ -90,6 +90,41 @@ def _scan_root() -> Path:
     return _dash._REPO_ROOT
 
 
+def _scan_roots() -> list[Path]:
+    """Allowed scan roots: ``AI_REVIEW_SCAN_ROOTS`` (comma-separated) wins,
+    then ``AI_REVIEW_SCAN_ROOT``, then the service repo root. Only existing
+    directories are returned; the first entry is the default."""
+    roots: list[Path] = []
+    env_multi = os.environ.get("AI_REVIEW_SCAN_ROOTS", "")
+    for raw in env_multi.split(","):
+        raw = raw.strip()
+        if raw:
+            p = Path(raw).expanduser().resolve()
+            if p.is_dir() and p not in roots:
+                roots.append(p)
+    if not roots:
+        env = os.environ.get("AI_REVIEW_SCAN_ROOT")
+        if env:
+            p = Path(env).expanduser().resolve()
+            if p.is_dir():
+                roots.append(p)
+    if not roots:
+        roots.append(_dash._REPO_ROOT)
+    return roots
+
+
+def _resolve_scan_root(requested: str | None) -> Path | None:
+    """Resolve a ``?root=`` parameter against the allowed list (fail closed)."""
+    allowed = _scan_roots()
+    if not requested:
+        return allowed[0]
+    req = Path(requested).expanduser().resolve()
+    for p in allowed:
+        if req == p:
+            return p
+    return None
+
+
 def _iter_scan_files(root: Path):
     stack = [root]
     seen = 0
@@ -111,8 +146,8 @@ def _iter_scan_files(root: Path):
                 continue
 
 
-def _run_codebase_scan() -> dict:
-    root = _scan_root()
+def _run_codebase_scan(root: Path | None = None) -> dict:
+    root = root or _scan_root()
     findings = []
     files_scanned = 0
     t0 = time.time()
@@ -155,13 +190,24 @@ def _run_codebase_scan() -> dict:
 
 @_dash.router.get("/api/dashboard/scan")
 async def codebase_scan(request: Request):
+    # ?roots=1 -> liệt kê các root được phép (cho picker ở UI)
+    if request.query_params.get("roots") == "1":
+        return JSONResponse({
+            "roots": [{"name": p.name or str(p), "path": str(p)} for p in _scan_roots()],
+            "default": str(_scan_roots()[0]),
+        })
+    root = _resolve_scan_root(request.query_params.get("root"))
+    if root is None:
+        return JSONResponse({"error": "root_not_allowed"}, status_code=403)
     fresh = request.query_params.get("fresh") == "1"
+    cache_key = str(root)
+    cache = _dash._SCAN_CACHE.setdefault(cache_key, {"ts": 0.0, "payload": None})
     now = time.time()
-    if not fresh and _dash._SCAN_CACHE["payload"] and now - _dash._SCAN_CACHE["ts"] < _SCAN_CACHE_TTL:
-        return JSONResponse(_dash._SCAN_CACHE["payload"])
-    payload = await asyncio.to_thread(_run_codebase_scan)
-    _dash._SCAN_CACHE["ts"] = now
-    _dash._SCAN_CACHE["payload"] = payload
+    if not fresh and cache["payload"] and now - cache["ts"] < _SCAN_CACHE_TTL:
+        return JSONResponse(cache["payload"])
+    payload = await asyncio.to_thread(_run_codebase_scan, root)
+    cache["ts"] = now
+    cache["payload"] = payload
     return JSONResponse(payload)
 
 

@@ -4,6 +4,7 @@
 /* ---------- Codebase scan ---------- */
 const _scanState = { sev: "all", rule: "", q: "", sel: null };
 let _scanData = null, _scanPg = { n: 1 };
+let _scanRoots = [], _scanRoot = "";
 
 const SC_SEV_ORDER = { high: 0, medium: 1, low: 2 };
 
@@ -20,7 +21,10 @@ async function renderScan() {
   view.innerHTML = head(t("page.scan"), t("page.scan.note")) +
     `<div id="sc-body">${skel(5)}</div>`;
   try {
-    const d = await api("/scan");
+    const rl = await api("/scan?roots=1").catch(() => null);
+    _scanRoots = (rl && rl.roots) || [];
+    _scanRoot = (rl && rl.default) || "";
+    const d = await api("/scan" + (_scanRoot ? "?root=" + encodeURIComponent(_scanRoot) : ""));
     setConn("ok");
     _scanData = d; _scanState.sel = null; _scanState.sev = "all"; _scanState.rule = ""; _scanState.q = ""; _scanPg.n = 0;
     renderScanData();
@@ -56,9 +60,16 @@ function renderScanData() {
   const rows = scanRows();
   const w = pageWin(rows.length, _scanPg.n); _scanPg.n = w.p;
   const sel = _scanState.sel;
-  const sub = [d.root || "",
+  const sub = [d.root || _scanRoot || "",
     `${t("sc.files")} ${fmtNum(d.files_scanned)}`,
     d.generated_at ? t("sc.generated", { ms: d.duration_ms ?? "—" }) : ""].filter(Boolean).join(", ");
+
+  const rootPicker = _scanRoots.length > 1
+    ? `<label class="sc-root-pick">${esc(scTr("sc.root", "Scanning"))}
+         <select id="sc-root" class="set-input set-select sc-root-sel" aria-label="${esc(scTr("sc.root", "Scanning"))}">
+           ${_scanRoots.map(r => `<option value="${esc(r.path)}"${r.path === (d.root || _scanRoot) ? " selected" : ""}>${esc(r.name)} — ${esc(r.path)}</option>`).join("")}
+         </select></label>`
+    : (d.root ? `<span class="sc-root-static mono" title="${esc(d.root)}">${esc(scTr("sc.root", "Scanning"))}: ${esc(d.root)}</span>` : "");
 
   $("#sc-body").innerHTML =
     `<section class="sc-card">
@@ -68,6 +79,7 @@ function renderScanData() {
           <div class="sc-sub mono">${esc(sub)}</div>
         </div>
         <div class="sc-toolbar">
+          ${rootPicker}
           <input id="sc-q" type="search" value="${esc(_scanState.q)}"
             placeholder="${esc(scTr("sc.search_ph", "Search findings, files or rules…"))}"
             aria-label="${esc(scTr("sc.search_ph", "Search findings, files or rules…"))}">
@@ -118,11 +130,21 @@ function renderScanData() {
   };
   const rs = $("#sc-rule");
   if (rs) rs.onchange = () => { _scanState.rule = rs.value; _scanState.sel = null; _scanPg.n = 0; renderScanData(); };
+  const rp = $("#sc-root");
+  if (rp) rp.onchange = async () => {
+    _scanRoot = rp.value; _scanState.sel = null; _scanPg.n = 0;
+    $("#sc-body").innerHTML = skel(5);
+    try {
+      _scanData = await api("/scan?root=" + encodeURIComponent(_scanRoot));
+      _scanState.sev = "all"; _scanState.rule = ""; _scanState.q = "";
+      renderScanData();
+    } catch (e) { $("#sc-body").innerHTML = errBox(t("err.generic")); }
+  };
   const rb = $("#sc-rescan");
   if (rb) rb.onclick = async () => {
     rb.disabled = true; rb.textContent = t("sc.scanning");
     try {
-      const nd = await fetch(API + "/scan?fresh=1", { cache: "no-store" }).then(r => r.json());
+      const nd = await fetch(API + "/scan?fresh=1" + (_scanRoot ? "&root=" + encodeURIComponent(_scanRoot) : ""), { cache: "no-store" }).then(r => r.json());
       _scanData = nd; _scanState.sel = null; _scanPg.n = 0;
       renderScanData();
     } catch (e) { toast(scTr("err.scan", "Scan failed"), "err"); }
