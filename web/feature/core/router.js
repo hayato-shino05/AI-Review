@@ -20,6 +20,7 @@ function route() {
     try { wikiRepo = decodeURIComponent(repoRaw); }
     catch (e) { wikiRepo = repoRaw; }
   }
+  if (name === "stats") name = "overview";   // Stats merged into Now; old hash redirects
   if (!titles[name]) name = "overview";
   applyChrome();
   document.querySelectorAll(".nav a").forEach(a =>
@@ -30,7 +31,7 @@ function route() {
   closeSSE();
   if (detail) { renderReviewDetail(detail.repo, detail.pr); return; }
   if (wikiRepo) { renderWikiDetail(wikiRepo); return; }
-  ({ overview: renderOverview, reviews: () => renderReviews(params), stats: renderStatsView,
+  ({ overview: renderOverview, reviews: () => renderReviews(params),
      eval: renderEval, benchmark: renderBenchmark, wiki: renderWiki, scan: renderScan,
      logs: renderLogs, settings: renderSettings })[name]();
 }

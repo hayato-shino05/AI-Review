@@ -12,7 +12,7 @@ const palGroup = (k) => (I18N.en && I18N.en["pal.group." + k] != null)
 
 function paletteItems() {
   const items = [];
-  for (const k of ["overview", "reviews", "stats", "eval", "benchmark", "wiki", "scan", "logs", "settings"])
+  for (const k of ["overview", "reviews", "eval", "benchmark", "wiki", "scan", "logs", "settings"])
     items.push({ group: "goto", label: t("nav." + k), hint: "#/" + k, run: () => { location.hash = "#/" + k; } });
   items.push({ group: "actions", label: t("act.refresh"), hint: "R", run: () => route() });
   items.push({ group: "actions", label: t("act.lang"), hint: lang.toUpperCase(),

@@ -1,7 +1,7 @@
 /* feature/overview.js — split from app.js */
 "use strict";
 
-/* ---------- Now ---------- */
+/* ---------- Now (service state + analytics, gộp từ Stats cũ) ---------- */
 async function renderOverview() {
   view.innerHTML = head(t("page.overview"), t("page.overview.note")) +
     `<div class="ov-status">
@@ -9,14 +9,18 @@ async function renderOverview() {
       <span class="ov-sub" id="ov-sub"></span>
     </div>` +
     `<div class="panel"><div id="ov-stats">${skel(4)}</div></div>` +
+    statsTabsHtml() +
+    `<div id="st-body">${skel(6)}</div>` +
     panel(t("ov.verdicts"), t("ov.verdicts.note"), `<div id="ov-verdicts">${skel(3)}</div>`) +
     panel(t("ov.queue"), t("ov.queue.note"), `<div id="ov-queue">${skel(3)}</div>`) +
     panel(t("ov.breakers"), t("ov.breakers.note"), `<div id="ov-breakers">${skel(4)}</div>`) +
     panel(t("ov.chain"), t("ov.chain.note"), `<div id="ov-chain">${skel(1)}</div>`) +
     panel(t("ov.events"), t("ov.events.note"), `<div id="ov-events">${skel(3)}</div>`);
-  pollTimer = pollEvery(loadOverviewData, 10000);
+  bindStatsTabs();
+  pollTimer = pollEvery(async () => { await loadOverviewData(); await loadStatsView(); }, 10000);
   tickTimer = setInterval(tickElapsed, 1000);
   loadOverviewData();
+  loadStatsView();
 }
 
 function tickElapsed() {

@@ -16,7 +16,7 @@ const ROOT = (() => {
 const API = ROOT + "api/dashboard";
 const $ = (s, el = document) => el.querySelector(s);
 const view = $("#view");
-const titles = { overview: 1, reviews: 1, stats: 1, eval: 1, benchmark: 1, wiki: 1, scan: 1, logs: 1, settings: 1 };
+const titles = { overview: 1, reviews: 1, eval: 1, benchmark: 1, wiki: 1, scan: 1, logs: 1, settings: 1 };
 
 /* ---------- morphicons (lazy, optional) ---------- */
 // Vendored ESM copy under web/vendor/morphicons — imported on first use (or

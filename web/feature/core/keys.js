@@ -2,9 +2,9 @@
 "use strict";
 
 /* ---------- keyboard shortcuts ---------- */
-const SECTION_KEYS = { "1": "overview", "2": "reviews", "3": "stats", "4": "eval",
-                       "5": "benchmark", "6": "wiki", "7": "scan", "8": "logs", "9": "settings" };
-const G_KEYS = { o: "overview", r: "reviews", s: "stats", e: "eval",
+const SECTION_KEYS = { "1": "overview", "2": "reviews", "3": "eval",
+                       "4": "benchmark", "5": "wiki", "6": "scan", "7": "logs", "8": "settings" };
+const G_KEYS = { o: "overview", r: "reviews", e: "eval",
                  b: "benchmark", w: "wiki", c: "scan", l: "logs", t: "settings" };
 let _gPending = false, _gTimer = null;
 
@@ -31,7 +31,7 @@ function kbdRows() {
     ["⌘K / Ctrl K", t("pal.open")],
     ["?", t("kbd.help_toggle")],
     ["/", t("kbd.filter_focus")],
-    ["1 – 9", t("kbd.tabs")],
+    ["1 – 8", t("kbd.tabs")],
     ["G + letter", t("kbd.go")],
     ["J / K + Enter", t("kbd.inbox_nav")],
     ["1 – 9 (palette)", I18N.en[palQuickKey] ? t(palQuickKey) : "Command palette — pick item 1–9 when the input is empty"],

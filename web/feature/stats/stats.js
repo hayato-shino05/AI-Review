@@ -31,14 +31,11 @@ function bindStatsTabs() {
   });
 }
 
+/* Stats đã gộp vào trang Now (overview) — renderStatsView chỉ còn là shim
+   để hash cũ #/stats (đã redirect) và mọi caller cũ không vỡ. */
 async function renderStatsView() {
-  _stFull = null; _stSig = "";   // fresh mount — force the render branch
-  view.innerHTML = head(t("page.stats"), t("page.stats.note")) +
-    statsTabsHtml() +
-    `<div id="st-body">${skel(6)}</div>`;
-  bindStatsTabs();
-  pollTimer = pollEvery(loadStatsView, 30000);
-  loadStatsView();
+  if (document.getElementById("ov-state")) { loadStatsView(); return; }
+  location.hash = "#/overview";
 }
 
 /* Compact analytics covers KPIs/trends; the detail tables (per_repo,
