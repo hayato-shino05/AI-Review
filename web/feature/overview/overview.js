@@ -8,7 +8,7 @@ async function renderOverview() {
       <span class="ov-state" id="ov-state"><span class="dot"></span><span id="ov-state-text">—</span></span>
       <span class="ov-sub" id="ov-sub"></span>
     </div>` +
-    `<div class="panel"><div class="stats" id="ov-stats">${skel(4)}</div></div>` +
+    `<div class="panel"><div id="ov-stats">${skel(4)}</div></div>` +
     panel(t("ov.verdicts"), t("ov.verdicts.note"), `<div id="ov-verdicts">${skel(3)}</div>`) +
     panel(t("ov.queue"), t("ov.queue.note"), `<div id="ov-queue">${skel(3)}</div>`) +
     panel(t("ov.breakers"), t("ov.breakers.note"), `<div id="ov-breakers">${skel(4)}</div>`) +
@@ -115,18 +115,16 @@ function renderStats(ov, q, c, a) {
   const subEl = $("#ov-sub");
   if (subEl) subEl.textContent = t("ov.sub", {
     uptime: fmtDur(ov.uptime_seconds), pid: ov.pid, log: fmtBytes(ov.log_size) });
-  el.className = "stats";
-  el.innerHTML = [
-    [t("stat.in_review"), active, t("stat.reruns", { n: pending }),
-      t("tip.in_review")],
-    [t("stat.queue"), q.items.length, "", t("tip.queue")],
-    [t("stat.breakers_open"), open, t("stat.models", { n: c.models.length }),
-      t("tip.breakers")],
-    [t("stat.errors"), errs, fmtBytes(ov.log_size),
-      t("tip.errors")],
-  ].map(([l, v, s, tip]) => `<div class="stat"${tip ? ` title="${esc(tip)}"` : ""}><span class="s-label">${l}</span>
-      <span class="s-num ${l === t("stat.errors") && errs ? "bad" : ""}">${v}</span>
-      ${s ? `<span class="s-sub">${s}</span>` : ""}</div>`).join("");
+  el.className = "kpi-wrap";
+  el.innerHTML = `<div class="kpi-grid">${[
+    kpiCard({ label: t("stat.in_review"), value: active,
+      sub: t("stat.reruns", { n: pending }), tip: t("tip.in_review") }),
+    kpiCard({ label: t("stat.queue"), value: q.items.length, tip: t("tip.queue") }),
+    kpiCard({ label: t("stat.breakers_open"), value: open,
+      sub: t("stat.models", { n: c.models.length }), tip: t("tip.breakers") }),
+    kpiCard({ label: t("stat.errors"), value: errs ? `<span class="bad">${errs}</span>` : errs,
+      sub: fmtBytes(ov.log_size), tip: t("tip.errors") }),
+  ].join("")}</div>`;
 }
 
 /* "Latest verdicts" — newest completed review per PR with its artifact verdict. */
@@ -142,8 +140,8 @@ function renderVerdicts(runs) {
   el.innerHTML = `<table class="tbl"><tbody>${items.map(it => `<tr>
       <td>${verdictChipHtml(it.v)}</td>
       <td class="mono nowrap"><a href="${rvHref(it.repo, it.pr)}" title="${esc(it.repo)}">${esc(it.repo)} <span class="faint">#${esc(it.pr)}</span></a></td>
-      <td class="mono faint" style="font-size:11px">${it.v.score.toFixed(1)}/5</td>
-      <td class="nowrap faint mono" style="font-size:11px">${it.ts ? esc(fmtClock(it.ts)) : "—"}</td>
+      <td class="mono faint t-xs">${it.v.score.toFixed(1)}/5</td>
+      <td class="nowrap faint mono t-xs">${it.ts ? esc(fmtClock(it.ts)) : "—"}</td>
     </tr>`).join("")}</tbody></table>`;
 }
 
@@ -204,9 +202,9 @@ function renderEvents(a) {
   const buckets = Array.isArray(a.error_buckets) ? a.error_buckets.slice(-60) : [];
   const maxErr = Math.max(1, ...buckets.map(b => b.count || 0));
   const errChart = buckets.length
-    ? `<div class="faint" style="font-size:12px;margin-bottom:4px" title="${esc(t("tip.ov_err_bars"))}">${esc(t("ov.err_bars"))}</div>
-       <div class="bars" style="height:36px;margin-bottom:12px">${buckets.map((b, i) =>
-         `<div class="bar-col" title="${esc(fmtClock(b.ts))}: ${fmtNum(b.count)}"><div class="bar ${i === buckets.length - 1 ? "latest" : ""}" style="height:${Math.max(4, ((b.count || 0) / maxErr) * 100)}%;background:var(--err)"></div></div>`).join("")}</div>`
+    ? `<div class="faint t-sm mb-xs" title="${esc(t("tip.ov_err_bars"))}">${esc(t("ov.err_bars"))}</div>
+       <div class="bars bars-xs mb-md">${buckets.map((b, i) =>
+         `<div class="bar-col" title="${esc(fmtClock(b.ts))}: ${fmtNum(b.count)}"><div class="bar err${i === buckets.length - 1 ? " latest" : ""}" style="height:${Math.max(4, ((b.count || 0) / maxErr) * 100)}%"></div></div>`).join("")}</div>`
     : "";
   const rows = (a.events || []).filter(e => e.level !== "DEBUG").slice(0, 12);
   el.innerHTML = errChart + (!rows.length ? empty(t("empty.events"),

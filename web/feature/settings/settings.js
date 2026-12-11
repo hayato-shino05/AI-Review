@@ -249,9 +249,7 @@ function settingsCardHtml(g, meta, names) {
       <span class="panel-note set-ovr-note">${ovr ? esc(t("set.overrides", { n: ovr })) : ""}</span>
       <span class="panel-actions">
         <span class="faint set-count"></span>
-        <button type="button" class="btn btn-ghost btn-sm set-discard" disabled>${t("set.discard")}</button>
-        <button type="button" class="btn btn-primary btn-sm set-save-card" disabled>${t("set.save_changes")}</button>
-        <span class="faint set-msg"></span>
+        <span class="set-msg" aria-live="polite"></span>
       </span></div>
     <div class="panel-body">${body || empty(t("empty.settings"))}</div></section>`;
 }
@@ -346,7 +344,13 @@ async function clearLlmKey() {
   }
 }
 
-/* ---------- settings dirty-state / save ---------- */
+/* ---------- settings dirty-state / autosave ----------
+   Booleans save on change; other fields debounce 800ms while valid. The
+   pending timers are keyed by card element so a hashchange flush still has
+   the last typed values after the router swaps the view markup. */
+const SET_AUTOSAVE_MS = 800;
+const _setTimers = new Map(); // card element -> debounce timer
+
 function readSetCtl(row) {
   const el = row.querySelector(".set-ctl input, .set-ctl select");
   if (!el) return null;
@@ -359,6 +363,15 @@ function rowIsDirty(row) {
   return String(canonSetting(row.dataset.ckind || "text", cur)) !== row.dataset.orig;
 }
 
+// Numbers are only sent when the input holds a finite value; empty or NaN
+// would be rejected by the server and retried forever.
+function rowIsSavable(row) {
+  if (!rowIsDirty(row)) return false;
+  if (row.dataset.ckind !== "number") return true;
+  const cur = readSetCtl(row);
+  return cur !== "" && cur != null && Number.isFinite(Number(cur));
+}
+
 function refreshSetCard(card) {
   let dirty = 0;
   card.querySelectorAll(".set-row[data-key]").forEach(row => {
@@ -366,31 +379,43 @@ function refreshSetCard(card) {
     row.classList.toggle("dirty", d);
     if (d) dirty++;
   });
-  const save = card.querySelector(".set-save-card");
-  const dis = card.querySelector(".set-discard");
   const cnt = card.querySelector(".set-count");
-  if (save) save.disabled = !dirty;
-  if (dis) dis.disabled = !dirty;
   if (cnt) cnt.textContent = dirty ? t("set.unsaved", { n: dirty }) : "";
+}
+
+function setCardMsg(card, text, cls) {
+  const msg = card && card.querySelector(".set-msg");
+  if (!msg) return;
+  msg.className = "set-msg" + (cls ? " " + cls : "");
+  msg.textContent = text || "";
+}
+
+function setCardMsgFail(card, text) {
+  const msg = card && card.querySelector(".set-msg");
+  if (!msg) return;
+  msg.className = "set-msg err";
+  msg.innerHTML = `${esc(text)} <button type="button" class="set-retry">${esc(t("err.retry"))}</button>`;
+}
+
+function scheduleSetSave(card) {
+  clearTimeout(_setTimers.get(card));
+  _setTimers.set(card, setTimeout(() => saveSettingsCard(card), SET_AUTOSAVE_MS));
 }
 
 function onSetFieldInput(e) {
   const row = e.target.closest && e.target.closest(".set-row");
-  if (!row) return;
+  if (!row || !row.dataset.key) return;
   const card = row.closest(".set-card");
-  if (card) refreshSetCard(card);
-}
-
-function discardSetCard(card) {
-  card.querySelectorAll(".set-row[data-key]").forEach(row => {
-    const el = row.querySelector(".set-ctl input, .set-ctl select");
-    if (!el) return;
-    const orig = row.dataset.orig || "";
-    if (el.type === "checkbox") el.checked = orig === "true";
-    else el.value = orig;
-    row.classList.remove("dirty");
-  });
+  if (!card) return;
+  clearTimeout(card._msgTimer);
+  // A checked control fires input+change; keep "Saving…" up during the POST
+  // instead of blanking it on the duplicate event.
+  if (!card._saving) setCardMsg(card, "");
   refreshSetCard(card);
+  if (!rowIsSavable(row)) return;
+  // Booleans commit at once; number/select/text debounce the POST.
+  if (row.dataset.ckind === "bool") saveSettingsCard(card);
+  else scheduleSetSave(card);
 }
 
 function updateOvrNote(card) {
@@ -401,19 +426,20 @@ function updateOvrNote(card) {
 }
 
 async function saveSettingsCard(card) {
-  const msg = card.querySelector(".set-msg");
+  // Overlapping changes while a POST is in flight replay once with the newer
+  // values instead of racing two baselines.
+  if (card._saving) { card._again = true; return; }
+  clearTimeout(_setTimers.get(card));
+  _setTimers.delete(card);
   const payload = {};
   card.querySelectorAll(".set-row[data-key]").forEach(row => {
-    const cur = readSetCtl(row);
-    if (cur == null) return;
-    const canon = canonSetting(row.dataset.ckind || "text", cur);
-    if (String(canon) !== row.dataset.orig) payload[row.dataset.key] = canon;
+    if (!rowIsSavable(row)) return;
+    payload[row.dataset.key] = canonSetting(row.dataset.ckind || "text", readSetCtl(row));
   });
   const keys = Object.keys(payload);
-  if (!keys.length) {
-    if (msg) msg.textContent = t("llm.no_change");
-    return;
-  }
+  if (!keys.length) { refreshSetCard(card); return; }
+  card._saving = true;
+  setCardMsg(card, t("set.saving"), "saving");
   try {
     const r = await fetch(API + "/settings", {
       method: "POST",
@@ -424,12 +450,11 @@ async function saveSettingsCard(card) {
     if (!r.ok) {
       const bad = [...(d.unknown_keys || []), ...(d.secret_keys || [])].join(", ");
       const text = (d.error || t("set.save_fail")) + (bad ? " — " + bad : "");
+      setCardMsgFail(card, text);
       toast(text, "err");
-      if (msg) msg.textContent = text;
-      return;
+      return;                       // dirty state kept — retry from the message
     }
     const applied = Object.keys(d.applied || {});
-    toast(t("set.saved", { key: applied.join(", ") || keys.join(", ") }), "ok");
     // commit the new baseline only for keys the server actually applied
     card.querySelectorAll(".set-row[data-key]").forEach(row => {
       if (!applied.includes(row.dataset.key)) return;
@@ -437,31 +462,39 @@ async function saveSettingsCard(card) {
       if (cur != null) row.dataset.orig = String(canonSetting(row.dataset.ckind || "text", cur));
       const o = row.querySelector(".set-ovr");
       if (o) o.hidden = false;
-      row.classList.remove("dirty");
     });
     refreshSetCard(card);
     updateOvrNote(card);
-    if (msg) msg.textContent = "";
+    setCardMsg(card, t("set.autosaved"), "ok");
+    clearTimeout(card._msgTimer);
+    card._msgTimer = setTimeout(() => {
+      if (card.querySelector(".set-msg")?.classList.contains("ok")) setCardMsg(card, "");
+    }, 2200);
   } catch (e) {
+    setCardMsgFail(card, t("set.save_fail"));
     toast(t("set.save_fail"), "err");
-    if (msg) msg.textContent = t("set.save_fail");
+  } finally {
+    card._saving = false;
+    if (card._again) { card._again = false; saveSettingsCard(card); }
   }
 }
+
+// Navigation while a debounce is pending: flush every card now. The router
+// listener may already have swapped the view, but the detached card still
+// holds the typed values, so the POST payload stays correct.
+window.addEventListener("hashchange", () => {
+  const pending = [..._setTimers.keys()];
+  pending.forEach(card => saveSettingsCard(card));
+});
 
 function onSettingClick(e) {
   const llmSave = e.target.closest(".llm-save");
   if (llmSave) { saveLlmConfig(); return; }
   const llmClear = e.target.closest(".llm-clear");
   if (llmClear) { clearLlmKey(); return; }
-  const saveCard = e.target.closest(".set-save-card");
-  if (saveCard) {
-    const card = saveCard.closest(".set-card");
+  const retry = e.target.closest(".set-retry");
+  if (retry) {
+    const card = retry.closest(".set-card");
     if (card) saveSettingsCard(card);
-    return;
-  }
-  const discard = e.target.closest(".set-discard");
-  if (discard) {
-    const card = discard.closest(".set-card");
-    if (card) discardSetCard(card);
   }
 }

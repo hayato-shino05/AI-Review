@@ -51,9 +51,9 @@ function runComparePanelHtml(runs, viewKey) {
     `<td class="num">${fTok(_runTok(B))}</td><td class="num faint">${fTok(_runTok(A))}</td>` +
     `<td class="num">${_runTok(A) && _runTok(B) ? fmtCompact(_runTok(B) - _runTok(A)) : "—"}</td></tr>` : "";
   return panel(t("cmp.title"), t("cmp.note"),
-    `<div class="toolbar" style="margin-bottom:10px">
-      <span class="faint" style="font-size:12px">${esc(t("cmp.a"))}</span>${sel("a", a)}
-      <span class="faint" style="font-size:12px">${esc(t("cmp.b"))}</span>${sel("b", b)}
+    `<div class="toolbar mb-sm">
+      <span class="faint t-sm">${esc(t("cmp.a"))}</span>${sel("a", a)}
+      <span class="faint t-sm">${esc(t("cmp.b"))}</span>${sel("b", b)}
     </div>
     <table class="tbl"><thead><tr>
       <th></th><th>${esc(t("cmp.b"))}</th><th>${esc(t("cmp.a"))}</th><th>${esc(t("cmp.delta"))}</th>

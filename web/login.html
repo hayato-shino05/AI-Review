@@ -6,11 +6,15 @@
 <meta name="robots" content="noindex">
 <title>Shino Review — Sign in</title>
 <style>
+  /* Served from /login and /dashboard/login.html, so app.css is not reachable
+     by a stable relative path. Keep this token block in sync with app.css :root. */
   :root {
-    --bg: #000; --bg-raise: #111; --bg-sunken: #0a0a0a; --bg-hover: #161616;
-    --line: #222; --line-strong: #333;
-    --text: #fff; --text-1: #c9c9c9; --text-2: #8c8c8c; --text-3: #808080;
-    --accent: #fff; --accent-ink: #000;
+    --bg: #09090B; --bg-raise: #17181A; --bg-sunken: #0E0E10;
+    --line-strong: #2E2E33;
+    --text: #FAFAFA; --text-2: #A1A1AA; --text-3: #8A8A93;
+    --accent: #28E99F; --focus: #28E99F;
+    --err: #FF6568;
+    --radius-lg: 12px; --radius: 8px;
     --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     --mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
   }
@@ -23,11 +27,11 @@
   }
   .card {
     width: 100%; max-width: 340px;
-    background: var(--bg-raise); border: 1px solid var(--line);
-    border-radius: 10px; padding: 28px 26px 24px;
+    background: var(--bg-raise); border: 1px solid var(--line-strong);
+    border-radius: var(--radius-lg); padding: 28px 26px 24px;
   }
   .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 22px; }
-  .brand svg { width: 22px; height: 22px; color: var(--text); }
+  .brand svg { width: 22px; height: 22px; color: var(--accent); }
   .brand-name { font-weight: 600; font-size: 15px; letter-spacing: .2px; }
   .brand-sub { font-family: var(--mono); font-size: 12px; color: var(--text-3); margin-left: auto; text-transform: uppercase; letter-spacing: .08em; }
   h1 { font-size: 16px; font-weight: 600; margin: 0 0 4px; }
@@ -37,18 +41,18 @@
   input {
     width: 100%; padding: 9px 11px; font: inherit; font-family: var(--mono); font-size: 13px;
     background: var(--bg-sunken); color: var(--text);
-    border: 1px solid var(--line-strong); border-radius: 6px; outline: none;
+    border: 1px solid var(--line-strong); border-radius: var(--radius); outline: none;
     transition: border-color .15s;
   }
-  input:focus { border-color: var(--text-3); }
+  input:focus { border-color: var(--focus); }
   button {
-    width: 100%; margin-top: 6px; padding: 9px 0; font: inherit; font-weight: 600; font-size: 13px;
-    background: var(--accent); color: var(--accent-ink); border: 0; border-radius: 6px;
-    cursor: pointer; transition: opacity .15s;
+    width: 100%; margin-top: 6px; padding: 11px 0; font: inherit; font-weight: 650; font-size: 13px;
+    background: var(--text); color: var(--bg); border: 0; border-radius: var(--radius);
+    cursor: pointer; transition: opacity .15s; min-height: 44px;
   }
   button:hover { opacity: .88; }
   button:disabled { opacity: .5; cursor: default; }
-  .err { color: var(--text); font-size: 12px; margin-top: 12px; min-height: 16px; font-family: var(--mono); }
+  .err { color: var(--err); font-size: 12px; margin-top: 12px; min-height: 16px; font-family: var(--mono); }
   .err::before { content: "! "; }
   .foot { margin-top: 18px; font-family: var(--mono); font-size: 12px; color: var(--text-3); text-align: center; }
 </style>

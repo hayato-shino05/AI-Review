@@ -44,7 +44,10 @@ function runVerdict(run) {
 function verdictChipHtml(v) {
   if (!v || !v.key) return "";
   const scoreTip = v.score != null ? `: ${v.score.toFixed(1)}/5` : "";
-  return `<span class="vchip${v.key === "request_changes" ? " req" : ""}" title="${esc(t("tip.score"))}${scoreTip}">${esc(t("art.verdict." + v.key))}</span>`;
+  const tone = v.key === "approve" || v.key === "approve_comments" ? " ok"
+    : v.key === "request_changes" ? " req"
+    : v.key === "changes_suggested" ? " warn" : "";
+  return `<span class="vchip${tone}" title="${esc(t("tip.score"))}${scoreTip}">${esc(t("art.verdict." + v.key))}</span>`;
 }
 
 /* Latest verdict per repo+pr from a runs list (newest first in, newest kept). */

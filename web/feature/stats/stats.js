@@ -71,23 +71,23 @@ function renderMemoryPanel(d) {
       return `<div class="mem-item">
         <div class="mem-head">
           ${tag ? `<span class="mem-tag">${esc(tag)}</span>` : ""}
-          <span class="faint mono" style="font-size:11px">${esc([when, meta].filter(Boolean).join(" · "))}</span>
+          <span class="faint mono mem-ts">${esc([when, meta].filter(Boolean).join(" · "))}</span>
         </div>
         <div class="mem-text">${esc(l.reply_text || l.summary || "")}</div>
       </div>`;
     }).join("");
     return `<details class="mem-repo"><summary>
-        <span class="mono" style="font-size:12px">${esc(r.repo)}</span>
-        <span class="faint" style="font-size:12px">${esc(t("stats.memory.count", { n: r.count ?? (r.learnings || []).length }))}</span>
+        <span class="mono t-sm">${esc(r.repo)}</span>
+        <span class="faint t-sm">${esc(t("stats.memory.count", { n: r.count ?? (r.learnings || []).length }))}</span>
       </summary><div class="mem-list">${items}</div></details>`;
-  }).join("") : `<div class="faint" style="padding:4px 0">${esc(t("stats.memory.empty"))}</div>`;
+  }).join("") : `<div class="faint mem-empty">${esc(t("stats.memory.empty"))}</div>`;
   const fb = Array.isArray(d.feedback_tail) ? d.feedback_tail : [];
-  const fbBody = fb.length ? `<div style="margin-top:12px;border-top:1px solid var(--line);padding-top:10px">
-      <div class="faint" style="font-size:12px;margin-bottom:6px">${esc(t("stats.memory.fb"))}</div>
+  const fbBody = fb.length ? `<div class="mem-feedback">
+      <div class="faint t-sm mb-xs">${esc(t("stats.memory.fb"))}</div>
       ${fb.map(f => `<div class="mem-item">
         <div class="mem-head">
           ${f.verdict ? `<span class="mem-tag">${esc(f.verdict)}</span>` : ""}
-          <span class="faint mono" style="font-size:11px">${esc([f.repo, f.pr_url].filter(Boolean).join(" · "))}</span>
+          <span class="faint mono mem-ts">${esc([f.repo, f.pr_url].filter(Boolean).join(" · "))}</span>
         </div>
         <div class="mem-text">${esc(f.finding || f.distilled_invariant || f.evidence || "")}</div>
       </div>`).join("")}</div>` : "";
@@ -109,8 +109,8 @@ function statsSparkline(trend) {
   if (!trend.length) return "";
   const max = Math.max(...trend.map(x => x.count || 0), 1);
   const step = Math.ceil(trend.length / 10) || 1;
-  return `<div class="faint" style="font-size:12px;margin-bottom:6px" title="${esc(t("tip.stats_trend"))}">${t("stats.trend")}</div>
-    <div class="bars" style="height:48px">${trend.map((x, i) =>
+  return `<div class="faint sub-lbl mb-xs" title="${esc(t("tip.stats_trend"))}">${t("stats.trend")}</div>
+    <div class="bars bars-sm">${trend.map((x, i) =>
       `<div class="bar-col" title="${esc(x.date)}: ${fmtNum(x.count)}"><div class="bar ${i === trend.length - 1 ? "latest" : ""}" style="height:${Math.max(2, ((x.count || 0) / max) * 100)}%"></div><span class="bar-x">${i % step === 0 ? esc(String(x.date || "").slice(5)) : ""}</span></div>`).join("")}</div>`;
 }
 
@@ -140,12 +140,12 @@ function renderStatsData(d) {
   for (const k of Object.keys(_statTblFns)) delete _statTblFns[k];
   for (const k of Object.keys(_statTblTotals)) delete _statTblTotals[k];
   const stat = (label, val, sub) =>
-    `<div class="stat"><span class="s-label">${label}</span><span class="s-num" style="font-size:20px">${val}</span><span class="s-sub">${sub || ""}</span></div>`;
+    `<div class="stat"><span class="s-label">${label}</span><span class="s-num md">${val}</span><span class="s-sub">${sub || ""}</span></div>`;
   const sev = d.findings_by_severity || {};
   const sevItems = ST_SEV_KEYS.filter(k => Number(sev[k]) > 0);
   const sevSummary = sevItems.length
-    ? `<div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center">${sevItems.map(k =>
-        `<span style="display:inline-flex;gap:6px;align-items:center">${sevBadge(k)}<b class="mono">${fmtNum(sev[k])}</b></span>`).join("")}</div>`
+    ? `<div class="chip-row">${sevItems.map(k =>
+        `<span class="sev-count">${sevBadge(k)}<b class="mono">${fmtNum(sev[k])}</b></span>`).join("")}</div>`
     : `<span class="faint">${esc(t("an.findings_none"))}</span>`;
 
   // findings panel: trend sparkline + per-file table, severity summary as fallback
@@ -153,26 +153,26 @@ function renderStatsData(d) {
   const byFile = Array.isArray(d.findings_by_file) ? d.findings_by_file : [];
   const findingsBody = statsSparkline(trend) +
     (byFile.length
-      ? `<table class="tbl" style="margin-top:${trend.length ? "10px" : "0"}"><thead><tr>
+      ? `<table class="tbl${trend.length ? " mt-sm" : ""}"><thead><tr>
           <th>${t("th.file")}</th><th>${t("stats.count")}</th>
           <th title="${esc(t("tip.stats_by_file"))}">${t("th.sev")}</th>
         </tr></thead><tbody>${byFile.map(f => `<tr>
-          <td class="mono" style="font-size:11.5px" title="${esc(f.file)}">${esc(f.file)}</td>
+          <td class="mono t-xs" title="${esc(f.file)}">${esc(f.file)}</td>
           <td class="num">${fmtNum(f.count)}</td>
           <td>${sevBadge(f.worst_severity)}</td>
         </tr>`).join("")}</tbody></table>`
-      : (trend.length ? `<div style="margin-top:10px">${sevSummary}</div>` : sevSummary));
+      : (trend.length ? `<div class="mt-sm">${sevSummary}</div>` : sevSummary));
 
   // reviews per day — area chart primary, paginated table in a collapsible
   const days = Array.isArray(d.reviews_per_day) ? d.reviews_per_day : [];
   const dayLabels = days.map(x => x.date);
   const dayVals = days.map(x => _num(x.count));
   const perDay = panel(t("an.per_day"), "",
-    `<div style="padding:6px 0 2px">${lineChart({
+    `<div class="chart-wrap">${lineChart({
       labels: dayLabels, series: [{ values: dayVals }],
       height: 160, fmt: fmtNum, aria: t("an.per_day") })}</div>` +
     (days.length ? `<details class="chart-data"><summary>${esc(t("chart.show_table"))}</summary>` +
-      `<div style="padding-top:10px">${regStatTbl("day",
+      `<div class="pt-sm">${regStatTbl("day",
         `<th>${t("th.when")}</th><th>${t("stats.count")}</th>`,
         w => days.slice(w.start, w.end).map(x => `<tr>
           <td class="mono nowrap">${esc(x.date)}</td>
@@ -187,7 +187,7 @@ function renderStatsData(d) {
         <th>${t("th.findings")}</th><th>${t("th.p0")}</th><th>${t("th.p1")}</th>
         <th>${t("th.p2")}</th><th>${t("th.p3")}</th><th>${t("th.last")}</th>`;
   const repoRow = r => `<tr>
-        <td class="mono nowrap" style="font-size:11.5px" title="${esc(r.repo)}">${esc(r.repo)}</td>
+        <td class="mono nowrap t-xs" title="${esc(r.repo)}">${esc(r.repo)}</td>
         <td class="num">${fmtNum(r.reviews)}</td>
         <td class="num">${fmtPct(r.success_rate)}</td>
         <td class="num dim nowrap">${fmtDur(r.avg_duration_s)}</td>
@@ -196,7 +196,7 @@ function renderStatsData(d) {
         <td class="num dim">${fmtNum(r.p1)}</td>
         <td class="num dim">${fmtNum(r.p2)}</td>
         <td class="num dim">${fmtNum(r.p3)}</td>
-        <td class="faint nowrap" style="font-size:11px">${statCell(fmtLastSeen(r.last_seen))}</td>
+        <td class="faint nowrap t-xs">${statCell(fmtLastSeen(r.last_seen))}</td>
       </tr>`;
   const perRepo = panel(t("stats.per_repo"), "",
     repos.length ? regStatTbl("repo", repoHead, w => repos.slice(w.start, w.end).map(repoRow).join(""), repos.length)
@@ -206,7 +206,7 @@ function renderStatsData(d) {
   const models = Array.isArray(d.per_model) && d.per_model.length ? d.per_model
     : Object.entries(d.model_usage || {}).map(([model, calls]) => ({ model, calls }));
   const modelRow = m => `<tr>
-        <td class="mono" style="font-size:11.5px" title="${esc(m.model)}">${esc(m.model)}</td>
+        <td class="mono t-xs" title="${esc(m.model)}">${esc(m.model)}</td>
         <td class="num">${fmtNum(m.calls)}</td>
         <td class="num">${fmtNum(m.failures)}</td>
         <td class="num dim nowrap">${fmtDur(m.avg_duration_s)}</td>
@@ -225,7 +225,7 @@ function renderStatsData(d) {
   const authorRow = a => {
     const rate = a && a.reviews ? (Number(a.successes) || 0) / Number(a.reviews) : null;
     return `<tr>
-          <td class="mono" style="font-size:11.5px">${esc((a && a.author) || "—")}</td>
+          <td class="mono t-xs">${esc((a && a.author) || "—")}</td>
           <td class="num">${fmtNum(a && a.reviews)}</td>
           <td class="num">${fmtPct(rate)}</td>
           <td class="num">${fmtNum(a && a.findings_total)}</td>
@@ -233,7 +233,7 @@ function renderStatsData(d) {
           <td class="num dim">${fmtNum(a && a.p1)}</td>
           <td class="num dim">${fmtNum(a && a.p2)}</td>
           <td class="num dim">${fmtNum(a && a.p3)}</td>
-          <td class="faint nowrap" style="font-size:11px">${statCell(fmtLastSeen(a && a.last_seen))}</td>
+          <td class="faint nowrap t-xs">${statCell(fmtLastSeen(a && a.last_seen))}</td>
         </tr>`;
   };
   const perAuthor = panel(t("stats.per_author"), "",
@@ -244,12 +244,12 @@ function renderStatsData(d) {
         <th>${t("th.p0")}</th><th>${t("th.p1")}</th><th>${t("th.p2")}</th><th>${t("th.p3")}</th>
         <th>${t("th.last")}</th>`,
       w => authors.slice(w.start, w.end).map(authorRow).join(""), authors.length)
-    : `<div class="faint" style="padding:4px 0">${esc(t("stats.author_none"))}</div>`);
+    : `<div class="faint mem-empty">${esc(t("stats.author_none"))}</div>`);
 
   // resolution — merged/closed PRs joined to their last review (absent on old backends)
   const res = (d && d.resolution) || null;
   const resolution = res ? panel(t("stats.resolution"), t("tip.stats_resolution"),
-    `<div class="stats" style="border-bottom:0">
+    `<div class="stats plain">
       ${stat(t("stats.merged"), fmtNum(res.merged_prs))}
       ${stat(t("stats.closed"), fmtNum(res.closed_prs))}
       ${stat(t("stats.findings_at_close"), fmtNum(res.avg_findings_on_merged))}
@@ -271,7 +271,7 @@ function renderStatsData(d) {
   const rx = (d && d.reactions) || null;
   const acceptance = (accTot || cats.length || (rx && rx.records))
     ? panel(t("stats.acceptance"), t("tip.stats_acceptance"),
-      `<div class="stats" style="border-bottom:0">
+      `<div class="stats plain">
         ${stat(t("stats.acc_rate"), accTot ? fmtPct(accRes / accTot) : "—",
           `${fmtNum(accRes)}/${fmtNum(accTot)}`)}
         ${stat(t("stats.acc_latest"), accTrend.length && accTrend[accTrend.length - 1].rate != null
@@ -281,12 +281,12 @@ function renderStatsData(d) {
           `${fmtNum(rx.records)} ${t("stats.reaction_records")}`) : ""}
       </div>` +
       (accTrend.length
-        ? `<div style="padding:6px 0 2px">${lineChart({
+        ? `<div class="chart-wrap">${lineChart({
             labels: accTrend.map(x => x.date),
             series: [{ values: accTrend.map(x => _num(x.rate)) }],
             height: 120, fmt: fmtPct, aria: t("stats.acceptance") })}</div>` : "") +
       (cats.length
-        ? `<div style="display:flex;gap:8px;flex-wrap:wrap;padding:8px 0">${cats.map(c =>
+        ? `<div class="chip-row pad">${cats.map(c =>
             `<span class="vchip">${esc(c.category)} · ${fmtNum(c.count)}</span>`).join("")}</div>` : ""))
     : "";
 
@@ -299,13 +299,13 @@ function renderStatsData(d) {
   }).join("") : "";
   const quality = q
     ? panel(t("stats.quality"), t("tip.stats_quality"),
-      `<div class="stats" style="border-bottom:0">
+      `<div class="stats plain">
         ${stat(t("stats.gate_pass"), q.pass_rate != null ? fmtPct(q.pass_rate) : "—",
           `${fmtNum(q.passed)}/${fmtNum(q.evaluated)}`)}
         ${stat(t("stats.gate_failed"), fmtNum(q.failed))}
         ${q.skipped ? stat(t("stats.gate_skipped"), fmtNum(q.skipped)) : ""}
       </div>` +
-      (ratingDist ? `<div style="display:flex;gap:8px;flex-wrap:wrap;padding:8px 0 2px">${ratingDist}</div>` : ""))
+      (ratingDist ? `<div class="chip-row pad">${ratingDist}</div>` : ""))
     : "";
 
   const cmds = Array.isArray(d.per_command) ? d.per_command : [];
@@ -324,7 +324,7 @@ function renderStatsData(d) {
       { label: "rv.outcome", html: r => esc(r.outcome || "—") },
       { label: "stats.count", num: true, html: r => fmtNum(r.count) }]) +
     smallTbl(t("stats.top_errors"), errs, [
-      { label: "th.error", html: r => `<span class="dim" style="display:inline-block;max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom" title="${esc(r.error)}">${esc(r.error)}</span>` },
+      { label: "th.error", html: r => `<span class="dim hclip clip-420" title="${esc(r.error)}">${esc(r.error)}</span>` },
       { label: "stats.count", num: true, html: r => fmtNum(r.count) }]);
 
   // KPI cards — deltas compare last 7 days vs the 7 before (14-day window)
@@ -393,14 +393,14 @@ function statsFindingsPanel() {
   const sevBtn = (s) =>
     `<button class="btn btn-sm stf-sev${s === _stf.sev ? " on" : ""}" data-sev="${s}">${s === "all" ? esc(t("stats.sev_all")) : "P" + s[1].toUpperCase()}</button>`;
   return panel(t("stats.all_findings"), t("stats.all_findings.note"),
-    `<div class="toolbar" style="margin-bottom:10px">
+    `<div class="toolbar mb-sm">
       <input id="stf-q" type="search" placeholder="${esc(t("stats.fnd_filter_ph"))}" value="${esc(_stf.q)}" aria-label="${esc(t("stats.fnd_filter_aria"))}">
-      <span id="stf-sev" style="display:flex;gap:6px">${["all", "p0", "p1", "p2", "p3"].map(sevBtn).join("")}</span>
+      <span id="stf-sev" class="chip-row tight">${["all", "p0", "p1", "p2", "p3"].map(sevBtn).join("")}</span>
       <select id="stf-cat" class="btn btn-sm" aria-label="${esc(t("stats.cat_filter_aria"))}"><option value="all">${esc(t("stats.cat_all"))}</option></select>
       <button class="btn btn-ghost btn-sm" id="stf-csv"${_stf.rows && statsFindingsFiltered().length ? "" : " disabled"}>${t("stats.export_csv")}</button>
       <span class="t-meta" id="stf-meta"></span>
     </div>
-    <div id="stf-verdicts" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px"></div>
+    <div id="stf-verdicts" class="chip-row mb-sm"></div>
     <div id="stf-body">${skel(5)}</div>`);
 }
 
@@ -445,15 +445,15 @@ function statsFindingRow(r) {
   const loc = r.file + (r.line !== "" && r.line != null ? ":" + r.line : "");
   const href = r.repo && r.pr ? rvHref(r.repo, r.pr) : "";
   return `<tr>
-    <td class="nowrap faint mono" style="font-size:11px">${r.ts ? esc(fmtClock(r.ts)) : "—"}</td>
-    <td class="mono nowrap" style="font-size:11.5px">${href
+    <td class="nowrap faint mono t-xs">${r.ts ? esc(fmtClock(r.ts)) : "—"}</td>
+    <td class="mono nowrap t-xs">${href
       ? `<a href="${href}" title="${esc(r.repo)}">${esc(r.repo)} <span class="faint">#${esc(r.pr)}</span></a>`
       : esc(r.repo || "—")}</td>
     <td>${sevBadge(r.severity)}</td>
-    <td class="mono dim" style="font-size:11px;white-space:nowrap">${r.category ? esc(r.category) : '<span class="faint">—</span>'}</td>
-    <td class="mono" style="font-size:11.5px;max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(loc)}">${esc(loc || "—")}</td>
-    <td class="dim" style="max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(r.title)}">${esc(r.title || "—")}</td>
-    <td class="mono dim" style="font-size:11px">${esc(r.model || "—")}</td>
+    <td class="mono dim nowrap t-xs">${r.category ? esc(r.category) : '<span class="faint">—</span>'}</td>
+    <td class="mono t-xs hclip clip-280" title="${esc(loc)}">${esc(loc || "—")}</td>
+    <td class="dim hclip clip-340" title="${esc(r.title)}">${esc(r.title || "—")}</td>
+    <td class="mono dim t-xs">${esc(r.model || "—")}</td>
   </tr>`;
 }
 
@@ -468,7 +468,7 @@ function renderStatsFindings() {
     const keys = ["approve", "approve_comments", "changes_suggested", "request_changes"];
     vhost.innerHTML = keys.filter(k => counts[k]).map(k =>
       `<span class="vchip${k === "request_changes" ? " req" : ""}">${esc(t("art.verdict." + k))} · ${counts[k]}</span>`).join("") +
-      (keys.some(k => counts[k]) ? `<span class="faint" style="font-size:12px;align-self:center">${esc(t("stats.verdict_dist.note"))}</span>` : "");
+      (keys.some(k => counts[k]) ? `<span class="faint t-sm">${esc(t("stats.verdict_dist.note"))}</span>` : "");
   }
   if (!body) return;
   if (_stf.rows === null) {

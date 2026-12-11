@@ -187,7 +187,8 @@ async function loadReviewDetail(repo, pr) {
   const score = numOrNull(prd && prd.score) ??
     sorted.map(r => numOrNull(r && r.score)).find(v => v != null) ?? null;
   const authorFb = sorted.map(r => r && r.author).find(a => typeof a === "string" && a) || "";
-  renderPrHead(prd, repo, pr, score, authorFb);
+  const verdict = (latestVerdicts(sorted, 1)[0] || {}).v || null;
+  renderPrHead(prd, repo, pr, score, authorFb, verdict);
   renderPrArtifact(prd, sorted, repo, pr);
   renderPrTriage(sorted);
   renderPrFindings(prd, sorted, repo, pr);

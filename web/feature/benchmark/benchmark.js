@@ -6,7 +6,7 @@ function benchResearchPanel(b) {
   const files = (b && b.files) || [];
   return panel(t("bm.research"), t("bm.research.note"),
     files.length ? `<table class="tbl"><thead><tr><th>${t("th.file")}</th><th>${t("th.title")}</th><th>${t("th.size")}</th></tr></thead><tbody>${files.map(f => `<tr>
-      <td class="mono nowrap" style="font-size:11.5px">${esc(f.file)}</td>
+      <td class="mono nowrap t-xs">${esc(f.file)}</td>
       <td class="dim">${esc(f.title || "—")}</td>
       <td class="num dim nowrap">${fmtBytes(f.size)}</td>
     </tr>`).join("")}</tbody></table>` : empty(t("empty.bench_files")));
@@ -89,13 +89,13 @@ function renderBenchmarkData(d, b) {
   const trendLbls = runs.map(r => (r.run_at || "").slice(0, 16));
   $("#bm-trends").innerHTML = runs.length ? panel(t("bm.trends"), t("bm.trends.note"),
     `<div class="an-grid">
-      <div style="padding:10px 0;border-bottom:1px solid var(--line)">
-        <div class="faint" style="font-size:12px;margin-bottom:6px">${esc(t("th.recall"))}</div>
+      <div class="an-cell">
+        <div class="sub-lbl">${esc(t("th.recall"))}</div>
         ${lineChart({ labels: trendLbls, height: 140, fmt: fmtPct, aria: t("th.recall"),
           series: [{ values: runs.map(r => r.recall_rate) }] })}
       </div>
-      <div style="padding:10px 0;border-bottom:1px solid var(--line)">
-        <div class="faint" style="font-size:12px;margin-bottom:6px">${esc(t("th.judge"))}</div>
+      <div class="an-cell">
+        <div class="sub-lbl">${esc(t("th.judge"))}</div>
         ${lineChart({ labels: trendLbls, height: 140, fmt: v => (v ?? 0).toFixed(1), aria: t("th.judge"),
           series: [{ values: runs.map(r => r.judge_score) }] })}
       </div>
@@ -123,7 +123,7 @@ function renderBenchmarkData(d, b) {
       const older = idx > 0 ? runs[idx - 1] : null;
       const isBest = bestRecall != null && r.recall_rate === bestRecall;
       return `<tr${isBest ? ` title="${esc(t("bm.best"))}"` : ""}>
-        <td class="nowrap faint mono" style="font-size:11px">${esc((r.run_at || "").slice(5, 19).replace("T", " "))}${isBest ? ` <span class="st st-run" title="${esc(t("tip.best"))}">★</span>` : ""}</td>
+        <td class="nowrap faint mono t-xs">${esc((r.run_at || "").slice(5, 19).replace("T", " "))}${isBest ? ` <span class="st st-run" title="${esc(t("tip.best"))}">★</span>` : ""}</td>
         <td class="dim">${esc(r.mode || "—")}</td>
         <td class="num">${fmtNum(r.total_cases)}</td>
         <td class="score ${r.recall_rate == null ? "" : r.recall_rate >= 0.99 ? "ok" : r.recall_rate >= 0.8 ? "mid" : "bad"}">${fmtPct(r.recall_rate)}</td>

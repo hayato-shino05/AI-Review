@@ -9,21 +9,20 @@
 }
 .set-nav[hidden] { display: none; }
 .set-nav-link {
-  font-family: var(--mono); font-size: 11px; color: var(--text-3);
+  font-family: var(--mono); font-size: 11px; color: var(--text-2);
   background: transparent; border: 1px solid var(--line); border-radius: 999px;
   padding: 5px 12px; min-height: 32px; cursor: pointer;
   transition: color var(--dur) var(--ease), border-color var(--dur) var(--ease);
 }
 .set-nav-link:hover { color: var(--text); border-color: var(--line-strong); }
-.set-nav-link.active {
-  color: var(--text); border-color: var(--text-1); background: var(--bg-raise);
+.set-nav-link.active, .set-nav-link[aria-selected="true"] {
+  color: var(--text); border-color: var(--accent); background: var(--bg-raise);
 }
-.set-nav-link[aria-selected="true"] { color: var(--text); border-color: var(--text-1); background: var(--bg-raise); }
 .set-card[hidden], #llm-panel[hidden] { display: none; }
 .set-card { scroll-margin-top: 64px; }
 .set-sub {
   font-family: var(--mono); font-size: 11px; font-weight: 500;
-  letter-spacing: .05em; text-transform: uppercase; color: var(--text-3);
+  letter-spacing: .05em; text-transform: uppercase; color: var(--text-2);
   padding: 14px 0 0;
 }
 .set-rows .set-row {
@@ -35,14 +34,14 @@
 .set-row.dirty .set-name { color: var(--text); }
 .set-meta { min-width: 0; }
 .set-name {
-  display: block; font-size: 12.5px; color: var(--text-2);
+  display: block; font-size: 12.5px; color: var(--text-1);
   line-height: 1.35; overflow-wrap: break-word;
 }
 .set-key {
   display: block; font-family: var(--mono); font-size: 11px;
   color: var(--text-3); margin-top: 1px; overflow-wrap: anywhere;
 }
-.set-hint { display: block; font-size: 12px; color: var(--text-3); margin-top: 2px; line-height: 1.4; }
+.set-hint { display: block; font-size: 12px; color: var(--text-2); margin-top: 2px; line-height: 1.4; }
 .set-ovr { color: var(--warn); font-size: 11px; margin-left: 5px; vertical-align: 1px; }
 .set-ctl { display: flex; align-items: center; min-width: 0; }
 .set-ctl .set-input {
@@ -54,13 +53,21 @@
 .set-editbox { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .set-input {
   font: inherit; font-family: var(--mono); font-size: 12px;
-  background: var(--bg); border: 1px solid var(--line-strong); color: var(--text);
-  padding: 4px 9px; border-radius: 6px; min-width: 180px; height: 28px;
+  background: var(--bg-sunken); border: 1px solid var(--line-strong); color: var(--text);
+  padding: 4px 9px; border-radius: var(--radius); min-width: 180px; height: 28px;
 }
 .panel-solid .set-input { background: var(--bg-sunken); }
-.set-input:focus { outline: none; border-color: var(--focus); }
+.set-input:focus { outline: none; border-color: var(--accent); }
 .set-select { cursor: pointer; }
-.set-msg { font-size: 12px; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.set-msg { font-size: 12px; max-width: 300px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.set-count { font-size: 11px; color: var(--text-2); font-family: var(--mono); margin-right: 10px; }
+.set-msg.ok { color: var(--ok); }
+.set-msg.saving { color: var(--text-2); }
+.set-msg.err { color: var(--err); }
+.set-msg .set-retry {
+  background: none; border: none; padding: 0; cursor: pointer;
+  color: var(--err); font: inherit; text-decoration: underline;
+}
 #llm-actions { margin-top: 12px; }
 
 /* toggle switch — real checkbox for a11y, 44px hit area via the label */
@@ -86,7 +93,7 @@
   background: var(--text-3);
   transition: transform var(--dur) var(--ease), background var(--dur) var(--ease);
 }
-.set-sw input:checked + .set-track { background: var(--bg-raise); border-color: var(--text-1); }
-.set-sw input:checked + .set-track::after { transform: translateX(16px); background: var(--text); }
-.set-sw input:focus-visible + .set-track { outline: 1px solid var(--focus); outline-offset: 2px; }
+.set-sw input:checked + .set-track { background: var(--accent); border-color: var(--accent); }
+.set-sw input:checked + .set-track::after { transform: translateX(16px); background: var(--accent-ink); }
+.set-sw input:focus-visible + .set-track { outline: 1px solid var(--accent); outline-offset: 2px; }
 .set-sw input:disabled + .set-track { opacity: .45; }

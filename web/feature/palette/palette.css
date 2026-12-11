@@ -3,7 +3,7 @@
 /* command palette */
 .pal-wrap {
   position: fixed; inset: 0; z-index: 80;
-  background: rgba(0, 0, 0, .72);
+  background: rgba(9, 9, 11, .72);
   display: flex; align-items: flex-start; justify-content: center;
   padding-top: 14vh;
 }
@@ -11,7 +11,7 @@
 .pal {
   width: min(560px, calc(100vw - 32px));
   background: var(--bg-raise); border: 1px solid var(--line-strong);
-  border-radius: var(--radius); overflow: hidden;
+  border-radius: var(--radius-lg); overflow: hidden;
 }
 .pal-input {
   width: 100%; box-sizing: border-box;
@@ -24,8 +24,10 @@
 .pal-item {
   display: flex; align-items: center; gap: 12px;
   padding: 7px 16px; cursor: pointer; font-size: 13px;
+  border-left: 2px solid transparent;
 }
-.pal-item.sel { background: var(--bg-hover); }
+.pal-item:hover { background: var(--bg-hover); }
+.pal-item.sel { background: var(--bg-hover); border-left-color: var(--accent); color: var(--text); }
 .pal-item .pal-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pal-item .pal-hint { font-size: 12px; color: var(--text-3); }
 .pal-empty { padding: 22px 16px; text-align: center; color: var(--text-3); font-size: 13px; }
@@ -43,3 +45,8 @@
 .kbd-row { display: flex; gap: 16px; align-items: baseline; padding: 6px 16px; font-size: 13px; }
 .kbd-keys { min-width: 110px; color: var(--accent); font-size: 12px; }
 .kbd-label { color: var(--text-2); }
+
+@media (max-width: 1100px) {
+  .pal-wrap { padding-top: 8vh; }
+  .pal-item { padding: 10px 16px; min-height: 44px; }
+}

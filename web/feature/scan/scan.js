@@ -8,8 +8,8 @@ let _scanData = null, _scanPg = { n: 1 };
 const SC_SEV_ORDER = { high: 0, medium: 1, low: 2 };
 
 function scSevBadge(sev) {
-  const cls = sev === "high" ? "bad" : sev === "medium" ? "mid" : "";
-  return `<span class="st ${cls === "" ? "st-idle" : cls === "bad" ? "st-err" : "st-run"}">${esc(t("sc." + sev))}</span>`;
+  const cls = sev === "high" ? "sev-p0" : sev === "medium" ? "sev-p2" : "sev-p3";
+  return `<span class="sev ${cls}" title="${esc(t("sc." + sev))}">${esc(t("sc." + sev))}</span>`;
 }
 
 async function renderScan() {
@@ -49,21 +49,21 @@ function renderScanData() {
 
   $("#sc-body").innerHTML =
     panel("", esc((d.root || "") + (d.generated_at ? " · " + t("sc.generated", { ms: d.duration_ms ?? "—" }) : "")),
-      `<div class="stats" style="margin-bottom:12px">
+      `<div class="stats mb-md">
         ${stat(t("sc.files"), fmtNum(d.files_scanned))}
         ${stat(t("sc.findings"), fmtNum(d.findings_total))}
         ${stat(t("sc.high"), fmtNum(bs.high || 0), (bs.high || 0) ? "bad" : "")}
         ${stat(t("sc.medium"), fmtNum(bs.medium || 0))}
         ${stat(t("sc.low"), fmtNum(bs.low || 0))}
       </div>
-      <div class="toolbar" style="margin-bottom:10px">
+      <div class="toolbar sc-toolbar">
         <div class="chip-row" id="sc-sev">
           ${chip("all", t("sc.all"), d.findings_total)}
           ${chip("high", t("sc.high"), bs.high)}
           ${chip("medium", t("sc.medium"), bs.medium)}
           ${chip("low", t("sc.low"), bs.low)}
         </div>
-        <select id="sc-rule" class="set-input set-select" style="max-width:260px" aria-label="${esc(t("sc.rule"))}">
+        <select id="sc-rule" class="set-input set-select sc-rule-sel" aria-label="${esc(t("sc.rule"))}">
           <option value="">${esc(t("sc.filter_rule"))}</option>
           ${rules.map(r => `<option value="${esc(r)}"${r === _scanState.rule ? " selected" : ""}>${esc(r)} (${fmtNum(d.by_rule[r])})</option>`).join("")}
         </select>
@@ -75,11 +75,11 @@ function renderScanData() {
       </tr></thead><tbody>${rows.slice(w.start, w.end).map((f, i) => {
         const idx = w.start + i;
         const on = sel && sel.file === f.file && sel.line === f.line && sel.rule === f.rule;
-        return `<tr class="sc-row${on ? " on" : ""}" data-i="${idx}" style="cursor:pointer">
-          <td style="width:14px">${scSevBadge(f.severity)}</td>
-          <td class="mono" style="font-size:11.5px;white-space:nowrap">${esc(f.rule)}</td>
-          <td class="mono faint" style="font-size:11.5px;white-space:nowrap">${esc(f.file)}:${f.line}</td>
-          <td class="mono faint" style="font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:420px">${esc(f.snippet)}</td>
+        return `<tr class="sc-row${on ? " on" : ""}" data-i="${idx}">
+          <td class="sc-sev-cell">${scSevBadge(f.severity)}</td>
+          <td class="mono t-xs nowrap">${esc(f.rule)}</td>
+          <td class="mono faint t-xs nowrap">${esc(f.file)}:${f.line}</td>
+          <td class="mono faint t-xs clip clip-420">${esc(f.snippet)}</td>
         </tr>`;
       }).join("")}</tbody></table>` + pagerHtml(rows.length, _scanPg.n)
       : `<div class="e-hint">${esc(t("sc.empty"))}</div>`) +
@@ -119,10 +119,10 @@ function scanDetailHtml(sel, rows) {
   return panel(t("sc.detail"), `${esc(sel.rule)} · ${esc(sel.file)}:${sel.line}`,
     `<div class="sc-detail">
       <div class="sc-detail-meta">${scSevBadge(sel.severity)}
-        <span class="mono faint" style="font-size:11px">${esc(sel.file)}:${sel.line}</span></div>
+        <span class="mono faint t-xs">${esc(sel.file)}:${sel.line}</span></div>
       <pre class="sc-snippet">${esc(sel.snippet)}</pre>
-      ${sameFile.length > 1 ? `<div class="faint" style="font-size:12px;margin:8px 0 4px">${esc(t("sc.same_file"))} · ${sameFile.length}</div>
-        <div class="mono" style="font-size:11.5px;line-height:1.7">${sameFile.map(f =>
+      ${sameFile.length > 1 ? `<div class="faint t-sm sc-same-file">${esc(t("sc.same_file"))} · ${sameFile.length}</div>
+        <div class="mono sc-same-list">${sameFile.map(f =>
           `<div class="${f.line === sel.line ? "sc-hl" : ""}">:${f.line}  ${esc(f.snippet.slice(0, 120))}</div>`).join("")}</div>` : ""}
     </div>`);
 }

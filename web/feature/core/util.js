@@ -281,9 +281,9 @@ function tokenUsagePanel(tokens) {
   const total = g("total_tokens") || prompt + completion;
   const cost = _num(totals.cost_usd);
   const tkStat = (label, val, sub = "") =>
-    `<div class="stat"><span class="s-label">${label}</span><span class="s-num" style="font-size:20px">${val}</span><span class="s-sub">${sub}</span></div>`;
+    `<div class="stat"><span class="s-label">${label}</span><span class="s-num md">${val}</span><span class="s-sub">${sub}</span></div>`;
   const perPr = tokens.per_pr || null;
-  const mini = `<div class="stats" style="border-bottom:1px solid var(--line)">
+  const mini = `<div class="stats hairline">
     ${tkStat(t("tk.prompt"), fmtCompact(prompt))}
     ${tkStat(t("tk.completion"), fmtCompact(completion))}
     ${tkStat(t("tk.cache_read"), fmtCompact(cacheRead))}
@@ -348,21 +348,21 @@ function tokenUsagePanel(tokens) {
 
   const body = mini +
     `<div class="an-grid">
-      <div style="padding:10px 0;border-bottom:1px solid var(--line)">
-        <div class="faint" style="font-size:12px;margin-bottom:6px">${esc(t("tk.per_day"))}</div>
+      <div class="an-cell">
+        <div class="sub-lbl">${esc(t("tk.per_day"))}</div>
         ${dayChart}
       </div>
-      <div style="padding:10px 0;border-bottom:1px solid var(--line)">
-        <div class="faint" style="font-size:12px;margin-bottom:6px">${esc(t("tk.mix"))}</div>
-        <div style="display:flex;gap:18px;align-items:center">${mixDonut}${mixLeg}</div>
+      <div class="an-cell">
+        <div class="sub-lbl">${esc(t("tk.mix"))}</div>
+        <div class="donut-row">${mixDonut}${mixLeg}</div>
       </div>
     </div>` +
-    `<div style="padding:10px 0">
-      <div class="faint" style="font-size:12px;margin-bottom:6px">${esc(t("tk.per_model"))}</div>
+    `<div class="an-block">
+      <div class="sub-lbl">${esc(t("tk.per_model"))}</div>
       ${modelChart}
     </div>` +
-    (stageChart ? `<div style="padding:10px 0">
-      <div class="faint" style="font-size:12px;margin-bottom:6px">${esc(t("tk.per_stage"))}</div>
+    (stageChart ? `<div class="an-block">
+      <div class="sub-lbl">${esc(t("tk.per_stage"))}</div>
       ${stageChart}
     </div>` : "");
   return panel(t("tk.title"), t("tk.note", { n: tokens.runs ?? 0 }), body);

@@ -130,20 +130,30 @@ async function renderReviewDetail(repo, pr) {
       <button class="btn btn-ghost btn-sm" id="rvd-refresh">${t("btn.reload")}</button>
     </div>
     <div id="rvd-head">${skel(2)}</div>
+    <div class="rvd-cols">
+      <div class="rvd-frail">
+        <aside class="panel rvd-rail" aria-label="${esc(t("rv.findings.title"))}">
+          <div class="panel-head">
+            <span class="panel-title">${t("rv.findings.title")}</span>
+            <span class="panel-note" id="rvd-fnd-note"></span>
+          </div>
+          <div id="rvd-findings" class="rvd-rail-body">${skel(4)}</div>
+        </aside>
+        <div id="rvd-triage"></div>
+      </div>
+      <section class="panel rvd-diff">
+        <div class="panel-head">
+          <span class="panel-title">${t("rv.files.title")}</span>
+          <span class="panel-note" id="rvd-files-note"></span>
+          <span class="panel-actions">
+            <button class="btn btn-ghost btn-sm" id="rvd-files-expand" title="${esc(t("tip.files_expand"))}">${t("rv.files.expand_all")}</button>
+            <button class="btn btn-ghost btn-sm" id="rvd-files-collapse" title="${esc(t("tip.files_collapse"))}">${t("rv.files.collapse_all")}</button>
+          </span>
+        </div>
+        <div id="rvd-files">${skel(4)}</div>
+      </section>
+    </div>
     <div id="rvd-artifact"></div>
-    <div class="panel"><div class="panel-head">
-      <span class="panel-title">${t("rv.findings.title")}</span>
-      <span class="panel-note" id="rvd-fnd-note"></span>
-    </div><div id="rvd-findings">${skel(3)}</div></div>
-    <div id="rvd-triage"></div>
-    <div class="panel"><div class="panel-head">
-      <span class="panel-title">${t("rv.files.title")}</span>
-      <span class="panel-note" id="rvd-files-note"></span>
-      <span class="panel-actions">
-        <button class="btn btn-ghost btn-sm" id="rvd-files-expand" title="${esc(t("tip.files_expand"))}">${t("rv.files.expand_all")}</button>
-        <button class="btn btn-ghost btn-sm" id="rvd-files-collapse" title="${esc(t("tip.files_collapse"))}">${t("rv.files.collapse_all")}</button>
-      </span>
-    </div><div id="rvd-files">${skel(3)}</div></div>
     <details class="raw-feed rvd-history"><summary>
       <span class="panel-title">${t("rv.hist.title")}</span>
       <span class="panel-note" id="rvd-hist-note"></span>
@@ -171,11 +181,12 @@ async function renderReviewDetail(repo, pr) {
 
 /* ---------- PR detail: header / findings / diff ---------- */
 
-function renderPrHead(prd, repo, pr, score, authorFb) {
+function renderPrHead(prd, repo, pr, score, authorFb, verdict) {
   const el = $("#rvd-head");
   if (!el) return;
   const meta = prd && prd.meta && typeof prd.meta === "object" ? prd.meta : null;
-  const ghBtn = `<a class="btn btn-sm" href="${GH_PR_URL(repo, pr)}" target="_blank" rel="noopener">${t("rv.open_gh")}</a>`;
+  const ghBtn = `<a class="btn btn-primary btn-sm" href="${GH_PR_URL(repo, pr)}" target="_blank" rel="noopener">↗ ${t("rv.open_gh")}</a>`;
+  const verdictHtml = verdict ? verdictChipHtml(verdict) : "";
   const scoreChip = score == null ? "" :
     `<span class="sev score ${score >= 4 ? "ok" : score >= 3 ? "mid" : "bad"}" title="${esc(t("tip.score"))}">${esc(t("rv.score", { score: score.toFixed(1) }))}</span>`;
   if (!meta) {
@@ -183,9 +194,10 @@ function renderPrHead(prd, repo, pr, score, authorFb) {
     if (authorFb)
       segs.push(`<span title="${esc(t("rv.pr.author"))}">${esc(t("rv.pr.author"))}: <b>${esc(authorFb)}</b></span>`);
     el.innerHTML = `<div class="panel"><div class="pr-head">
-      <div class="pr-title mono">${esc(repo)} <span class="faint">#${esc(pr)}</span>${scoreChip}${pausedBadge(repo, pr)}</div>
+      <div class="pr-title mono">${esc(repo)} <span class="faint">#${esc(pr)}</span></div>
+      ${verdictHtml || scoreChip || pausedFor(repo, pr) ? `<div class="pr-verdict">${verdictHtml}${scoreChip}${pausedBadge(repo, pr)}</div>` : ""}
       <div class="pr-meta">${segs.join("")}</div>
-      <div style="margin-top:10px">${ghBtn}</div>
+      <div class="pr-cta">${ghBtn}</div>
     </div></div>`;
     return;
   }
@@ -206,12 +218,13 @@ function renderPrHead(prd, repo, pr, score, authorFb) {
   if (refs.length)
     seg.push(`<span class="pr-refs" title="${esc(t("rv.pr.base"))} → ${esc(t("rv.pr.head"))}">${esc(refs.join(" → "))}</span>`);
   el.innerHTML = `<div class="panel"><div class="pr-head">
-    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+    <div class="pr-head-row">
       <span class="pr-title">${esc(meta.title || `${repo} #${pr}`)}</span>
-      <span class="st ${stCls} pr-st">${esc(t(stKey))}</span>${scoreChip}${pausedBadge(repo, pr)}
+      <span class="st ${stCls} pr-st">${esc(t(stKey))}</span>
     </div>
+    ${verdict || score != null || pausedFor(repo, pr) ? `<div class="pr-verdict">${verdictHtml}${scoreChip}${pausedBadge(repo, pr)}</div>` : ""}
     ${seg.length ? `<div class="pr-meta">${seg.join("")}</div>` : ""}
-    <div style="margin-top:10px">${ghBtn}</div>
+    <div class="pr-cta">${ghBtn}</div>
   </div></div>`;
 }
 

@@ -36,8 +36,8 @@ function renderWikiList() {
   const q = _wikiQ.toLowerCase();
   const repos = _wikiRepos.filter(r => !q || r.name.toLowerCase().includes(q));
   $("#wk-body").innerHTML =
-    `<div class="toolbar" style="margin-bottom:12px">
-      <input id="wk-q" type="search" placeholder="${esc(t("wk.search_ph"))}" value="${esc(_wikiQ)}" aria-label="${esc(t("wk.search_ph"))}" style="max-width:340px">
+    `<div class="toolbar wk-toolbar">
+      <input id="wk-q" type="search" placeholder="${esc(t("wk.search_ph"))}" value="${esc(_wikiQ)}" aria-label="${esc(t("wk.search_ph"))}">
       <span class="t-meta">${t("wk.repos", { n: _wikiRepos.length })}</span>
     </div>` +
     (repos.length ? `<div class="wk-grid">${repos.map(r => {

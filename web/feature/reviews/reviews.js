@@ -134,9 +134,13 @@ function findingsCell(f, evCount) {
 let _rvRepoOptions = [];  // all repos seen in the inbox, for the filter select
 let _rvInboxAll = [];     // unfiltered inbox rows (retrigger-all safety)
 
+function rvOutcome() {
+  const on = $("#rv-outcome .seg-btn.on");
+  return (on && on.dataset.o) || "all";
+}
 function rvFilterOpts() {
   return {
-    outcome: ($("#rv-outcome") || {}).value || "all",
+    outcome: rvOutcome(),
     repo: ($("#rv-repo") || {}).value || "",
   };
 }
@@ -228,6 +232,64 @@ function buildInbox(q) {
   return rows;
 }
 
+/* Inbox sections — fixed action order, empty sections hidden. All start open
+   (the operator collapses what they don't need); state survives the 20s poll. */
+const RV_SEC_ORDER = ["needs", "running", "done", "closed"];
+const _rvSecState = new Map();  // section -> open
+const rvSecOpen = (k) => _rvSecState.get(k) !== false;
+
+function inboxSectionOf(g) {
+  const latestRun = (g.runs || []).slice().sort((a, b) => runTs(b) - runTs(a))[0] || null;
+  if (!latestRun) {
+    const st = statusFromEvents(g.events).st;
+    return st === "failed" ? "needs" : st === "reviewing" ? "running" : "done";
+  }
+  const st = runStatus(latestRun);
+  if (st === "merged" || st === "closed") return "closed";
+  if (st === "failed") return "needs";
+  if (st === "reviewing") return "running";
+  // A finished review with P0 findings still blocks merge — keep it in "Needs you".
+  if (+latestRun.p0_count > 0) return "needs";
+  return "done";
+}
+
+/* One "merge status" cluster: status + verdict + paused in a single cell. */
+function inboxStateHtml(st, latestRun, vv) {
+  if (st === "failed") {
+    const err = String((latestRun && latestRun.error) || "");
+    return `<span class="vchip req"${err ? ` title="${esc(err)}"` : ""}>${esc(stLabel("failed"))}${err ? " ⚠" : ""}</span>`;
+  }
+  if (st === "merged") return `<span class="vchip ok">${esc(t("rv.state.merged"))}</span>`;
+  if (st === "closed") return `<span class="vchip">${esc(t("rv.state.closed"))}</span>`;
+  if (st === "reviewing") return `<span class="vchip run">${esc(stLabel("reviewing"))}</span>`;
+  // Done: the verdict is the status; a P0 without a verdict still flags "needs you".
+  if (vv) return verdictChipHtml(vv.v);
+  if (latestRun && +latestRun.p0_count > 0) return sevBadge("P0");
+  return `<span class="vchip">${esc(st ? stLabel(st) : "—")}</span>`;
+}
+
+function inboxRowHtml(g) {
+  const latestRun = (g.runs || []).slice().sort((a, b) => runTs(b) - runTs(a))[0] || null;
+  const evSt = statusFromEvents(g.events);
+  const st = latestRun ? runStatus(latestRun) : evSt.st;
+  const lastTs = Math.max(g.lastTs || 0, latestRun ? runTs(latestRun) : 0);
+  const vv = latestVerdicts(g.runs, 1)[0] || null;
+  const author = String((latestRun && latestRun.author) || "");
+  const meta = [];
+  if (author)
+    meta.push(`<span class="rv-av" aria-hidden="true">${esc(author.slice(0, 2).toUpperCase())}</span><span>${esc(author)}</span>`);
+  meta.push(findingsCell(runFindings(latestRun), evSt.findings));
+  meta.push(`<span>${lastTs ? esc(fmtClock(lastTs)) : "—"}</span>`);
+  return `<tr>
+    <td class="rv-main">
+      <div class="rv-main-t"><a class="rv-repo" href="${rvHref(g.repo, g.pr)}" title="${esc(g.repo)}">${esc(g.repo)}</a><a class="rv-pr" href="${GH_PR_URL(g.repo, g.pr)}" target="_blank" rel="noopener" title="${esc(t("rv.open_gh"))}">#${esc(g.pr)}</a></div>
+      <div class="rv-main-m">${meta.join('<span class="rv-dot">·</span>')}</div>
+    </td>
+    <td class="rv-state nowrap">${inboxStateHtml(st, latestRun, vv)}${pausedBadge(g.repo, g.pr)}</td>
+    <td class="rv-act nowrap"><button class="btn btn-ghost btn-sm" title="${esc(t("tip.retrigger"))}" data-repo="${esc(g.repo)}" data-pr="${esc(g.pr)}">${t("btn.retrigger")}</button></td>
+  </tr>`;
+}
+
 function renderInbox(rows) {
   const el = $("#rv-inbox"); if (!el) return;
   el.dataset.loaded = "1";
@@ -239,32 +301,38 @@ function renderInbox(rows) {
   if (!rows.length) { el.innerHTML = empty(filtered ? t("empty.inbox_filter") : t("empty.inbox"),
     `<a class="e-action" href="#/logs">${esc(t("empty.open_stream"))}</a>`); _rvInbox = []; return; }
   _rvInbox = rows;
-  el.innerHTML = `<table class="tbl"><thead><tr>
-      <th>${t("th.repo")}</th><th>${t("th.pr")}</th><th>${t("th.state")}</th>
-      <th title="${esc(t("tip.run_findings"))}">${t("th.findings")}</th>
-      <th>${t("th.last")}</th><th></th>
-    </tr></thead><tbody>${rows.slice(0, 100).map(g => {
-      const latestRun = (g.runs || []).slice().sort((a, b) => runTs(b) - runTs(a))[0] || null;
-      const evSt = statusFromEvents(g.events);
-      const st = latestRun ? runStatus(latestRun) : evSt.st;
-      const f = runFindings(latestRun);
-      const evCount = evSt.findings;
-      const err = latestRun && latestRun.error;
-      const lastTs = Math.max(g.lastTs || 0, latestRun ? runTs(latestRun) : 0);
-      const vv = latestVerdicts(g.runs, 1)[0] || null;
-      return `<tr>
-        <td class="mono nowrap"><a href="${rvHref(g.repo, g.pr)}" title="${esc(g.repo)}">${esc(g.repo)}</a></td>
-        <td class="mono nowrap"><a href="${GH_PR_URL(g.repo, g.pr)}" target="_blank" rel="noopener" title="${esc(t("rv.open_gh"))}">#${esc(g.pr)}</a></td>
-        <td><span class="st ${stClass(st)}">${esc(stLabel(st))}</span>${err ? ` <span class="faint" title="${esc(err)}">⚠</span>` : ""}${vv ? " " + verdictChipHtml(vv.v) : ""}${pausedBadge(g.repo, g.pr)}</td>
-        <td>${findingsCell(f, evCount)}</td>
-        <td class="nowrap faint mono" style="font-size:11px">${lastTs ? esc(fmtClock(lastTs)) : "—"}</td>
-        <td class="nowrap"><button class="btn btn-ghost btn-sm" title="${esc(t("tip.retrigger"))}" data-repo="${esc(g.repo)}" data-pr="${esc(g.pr)}">${t("btn.retrigger")}</button></td>
-      </tr>`;
-    }).join("")}</tbody></table>`;
+  const groups = { needs: [], running: [], done: [], closed: [] };
+  for (const g of rows.slice(0, 100)) groups[inboxSectionOf(g)].push(g);
+  el.innerHTML = RV_SEC_ORDER.filter(k => groups[k].length).map(k => {
+    const open = rvSecOpen(k);
+    return `<section class="rv-sec rv-sec-${k}">
+      <button type="button" class="rv-sec-head" data-sec="${k}" aria-expanded="${open ? "true" : "false"}">
+        <span class="rv-sec-chev" aria-hidden="true">▸</span>
+        <span class="rv-sec-title">${esc(t("rv.sec." + k))}</span>
+        <span class="rv-sec-count">${groups[k].length}</span>
+        <span class="rv-sec-line"></span>
+      </button>
+      <div class="rv-sec-body"${open ? "" : " hidden"}><table class="tbl rv-inbox-tbl"><tbody>${groups[k].map(inboxRowHtml).join("")}</tbody></table></div>
+    </section>`;
+  }).join("");
   el.querySelectorAll("[data-repo]").forEach(b => b.onclick = (ev) => { ev.preventDefault(); ev.stopPropagation(); retrigger(b.dataset.repo, b.dataset.pr, b); });
+  // Clicking anywhere on the row (except links/buttons) opens the PR detail.
+  el.querySelectorAll("tbody tr").forEach(tr => tr.onclick = (ev) => {
+    const a = tr.querySelector("a.rv-repo");
+    if (a && !ev.target.closest("a, button")) location.hash = a.getAttribute("href");
+  });
+  el.querySelectorAll(".rv-sec-head").forEach(h => {
+    h.onclick = () => {
+      const body = h.nextElementSibling;
+      const open = body.hidden;
+      body.hidden = !open;
+      h.setAttribute("aria-expanded", open ? "true" : "false");
+      _rvSecState.set(h.dataset.sec, open);
+    };
+  });
   // The 20s poll rebuilds innerHTML — restore the j/k cursor if it still fits.
   if (_rvFocus >= 0) {
-    const trs = el.querySelectorAll("tbody tr");
+    const trs = rvInboxRows();
     if (_rvFocus < trs.length) trs[_rvFocus].classList.add("row-focus");
     else _rvFocus = -1;
   }
@@ -279,18 +347,27 @@ function rvInboxActive() {
 function rvInboxRows() {
   return [...document.querySelectorAll("#rv-inbox tbody tr")];
 }
+/* Focus can land inside a collapsed section — open it so the cursor stays visible. */
+function rvRevealRow(row) {
+  const body = row && row.closest(".rv-sec-body");
+  if (!body || !body.hidden) return;
+  body.hidden = false;
+  const head = body.previousElementSibling;
+  if (head) head.setAttribute("aria-expanded", "true");
+  if (head && head.dataset.sec) _rvSecState.set(head.dataset.sec, true);
+}
 function rvMoveFocus(delta) {
   const rows = rvInboxRows();
   if (!rows.length) { _rvFocus = -1; return; }
   _rvFocus = delta > 0 ? Math.min(rows.length - 1, _rvFocus + 1)
                        : Math.max(-1, _rvFocus - 1);
   rows.forEach((r, i) => r.classList.toggle("row-focus", i === _rvFocus));
-  if (_rvFocus >= 0) rows[_rvFocus].scrollIntoView({ block: "nearest" });
+  if (_rvFocus >= 0) { rvRevealRow(rows[_rvFocus]); rows[_rvFocus].scrollIntoView({ block: "nearest" }); }
 }
 function rvOpenFocused() {
   const rows = rvInboxRows();
   if (_rvFocus < 0 || _rvFocus >= rows.length) return;
-  const a = rows[_rvFocus].querySelector("td a");
+  const a = rows[_rvFocus].querySelector("a.rv-repo, td a");
   const href = a && a.getAttribute("href");   // "#/reviews/<repo>/<pr>"
   if (href) location.hash = href;
 }
@@ -307,10 +384,10 @@ async function renderReviews(params) {
   view.innerHTML = head(t("page.reviews"), t("page.reviews.note")) +
     `<div class="toolbar">
       <input id="rv-filter" type="search" placeholder="${esc(t("rv.filter_ph"))}" value="${esc(q)}" aria-label="${esc(t("rv.filter_aria"))}">
-      <select id="rv-outcome" class="fchip-sel" aria-label="${esc(t("rv.outcome"))}" title="${esc(t("rv.outcome"))}">
+      <div class="seg" id="rv-outcome" role="group" aria-label="${esc(t("rv.outcome"))}" title="${esc(t("rv.outcome"))}">
         ${["all", "success", "failure"].map(o =>
-          `<option value="${o}"${o === outcome ? " selected" : ""}>${esc(t("rv.outcome." + o))}</option>`).join("")}
-      </select>
+          `<button type="button" class="seg-btn${o === outcome ? " on" : ""}" data-o="${o}" aria-pressed="${o === outcome}">${esc(t("rv.outcome." + o))}</button>`).join("")}
+      </div>
       <select id="rv-repo" class="fchip-sel" aria-label="${esc(t("rv.repo.filter"))}" title="${esc(t("rv.repo.filter"))}">
         <option value="">${esc(t("rv.repo.all"))}</option>
         ${repo ? `<option value="${esc(repo)}" selected>${esc(repo)}</option>` : ""}
@@ -332,7 +409,14 @@ async function renderReviews(params) {
     applyRvFilter();
     renderInbox(buildInbox($("#rv-filter").value));
   }, 300);
-  $("#rv-outcome").onchange = () => {
+  $("#rv-outcome").onclick = (e) => {
+    const b = e.target.closest(".seg-btn");
+    if (!b || b.classList.contains("on")) return;
+    $("#rv-outcome").querySelectorAll(".seg-btn").forEach(x => {
+      const on = x === b;
+      x.classList.toggle("on", on);
+      x.setAttribute("aria-pressed", String(on));
+    });
     rvSyncHash();
     renderInbox(buildInbox($("#rv-filter").value));
   };

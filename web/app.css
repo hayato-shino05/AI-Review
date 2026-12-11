@@ -1,31 +1,54 @@
-/* Shino Review ops console — terminal-grade monochrome.
-   Black page, hairline-separated regions, system mono for data/labels, system sans for UI.
-   Flat only: separation via bg steps (#000/#111/#0a0a0a) and 1px lines. */
+/* Shino Review ops console.
+   Dark, hairline-separated regions: depth via bg steps + 1px borders, no shadows.
+   Mint accent marks navigation, focus and links; severity keeps its own ramp. */
 
 :root {
-  --bg: #000000;
-  --bg-raise: #111111;
-  --bg-sunken: #0a0a0a;
-  --bg-hover: #161616;
-  --line: #222222;
-  --line-strong: #333333;
-  --text: #ffffff;
-  --text-1: #c9c9c9;
-  --text-2: #8c8c8c;
-  --text-3: #808080;
-  --accent: #ffffff;
-  --accent-ink: #000000;
-  /* grey-ramp semantics: err = brightest, warn/info = mid greys */
-  --ok: #d9d9d9;
-  --warn: #8c8c8c;
-  --err: #ffffff;
-  --info: #8a8a8a;
-  --focus: #ffffff;
-  --radius: 12px;
-  --radius-md: 8px;
-  --radius-sm: 4px;
+  /* surfaces — three steps, never pure black */
+  --bg:        #09090B;
+  --bg-raise:  #17181A;
+  --bg-sunken: #0E0E10;
+  --bg-hover:  #1E1F23;
+  --bg-ctrl:   #27272A;
+
+  /* borders — 1px, no shadow */
+  --line:        #1F1F21;
+  --line-strong: #2E2E33;
+
+  /* text — WCAG >= 4.5:1 on --bg */
+  --text:   #FAFAFA;
+  --text-1: #D4D4D8;
+  --text-2: #A1A1AA;
+  --text-3: #8A8A93;
+
+  /* brand accent — mint */
+  --accent:     #28E99F;
+  --accent-ink: #052E1C;
+  --focus:      #28E99F;
+
+  /* semantic */
+  --ok:   #05DF72;  --ok-bg:   #1A3723;
+  --warn: #F5B942;
+  --err:  #FF6568;  --err-bg:  #23191C;
+  --info: #A1A1AA;
+
+  /* severity — one source used by every screen */
+  --sev-p0: #FF6568;  --sev-p0-bg: #2B1619;
+  --sev-p1: #FF9A61;  --sev-p1-bg: #2A1C14;
+  --sev-p2: #F5B942;  --sev-p2-bg: #2A2317;
+  --sev-p3: #A1A1AA;  --sev-p3-bg: #202024;
+
+  /* radius scale */
+  --radius-lg: 12px;
+  --radius:     8px;
+  --radius-sm:  4px;
+  /* legacy aliases still referenced by feature CSS (reviews.css, wiki.css) */
+  --radius-md: var(--radius-lg);
+  --bg-2: var(--bg-raise);
+
+  /* typography — system stacks, no font dependency */
   --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
+
   --dur: 130ms;
   --ease: cubic-bezier(.2, .7, .3, 1);
 }
@@ -65,13 +88,15 @@ button { font: inherit; color: inherit; }
   font-size: 14px; font-weight: 600; letter-spacing: -.01em;
 }
 .rail-mark { width: 18px; height: 18px; flex: none; }
+.rail-mark rect { fill: var(--accent); }
+.rail-mark path { stroke: var(--accent-ink); }
 .rail-brand-name { white-space: nowrap; }
 
 .nav { display: flex; flex-direction: column; gap: 2px; padding-top: 6px; }
 .nav a {
   position: relative;
   display: flex; align-items: center; gap: 10px;
-  padding: 7px 10px; border-radius: 6px;
+  padding: 7px 10px; border-radius: var(--radius);
   color: var(--text-2); text-decoration: none; font-size: 13px;
   transition: color var(--dur) var(--ease), background var(--dur) var(--ease);
 }
@@ -102,9 +127,9 @@ button { font: inherit; color: inherit; }
 .conn-err i { background: var(--err); }
 .clock { font-family: var(--mono); font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; }
 .icon-btn {
-  height: 30px; min-width: 30px; padding: 0 8px;
+  height: 32px; min-width: 32px; padding: 0 8px;
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  background: transparent; border: 1px solid var(--line-strong); border-radius: 6px;
+  background: transparent; border: 1px solid var(--line-strong); border-radius: var(--radius);
   color: var(--text-2); font-size: 12px; cursor: pointer;
   transition: color var(--dur) var(--ease), border-color var(--dur) var(--ease), background var(--dur) var(--ease);
 }
@@ -117,7 +142,7 @@ button { font: inherit; color: inherit; }
   width: 100%; box-sizing: border-box;
   font: inherit; font-size: 12px; font-family: var(--mono);
   background: var(--bg-raise); border: 1px solid var(--line-strong); color: var(--text-2);
-  padding: 5px 8px; border-radius: 6px; height: 30px; cursor: pointer;
+  padding: 5px 8px; border-radius: var(--radius); height: 30px; cursor: pointer;
 }
 .lang-select:focus { outline: none; border-color: var(--focus); }
 
@@ -157,7 +182,7 @@ button { font: inherit; color: inherit; }
   background: var(--bg-raise);
   border: 1px solid var(--line-strong);
   border-top: 1px solid var(--line-strong);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
 }
 .panel-solid .panel-head { padding: 13px 16px 10px; }
 .panel-solid .panel-body { padding: 8px 16px 16px; }
@@ -185,7 +210,7 @@ button { font: inherit; color: inherit; }
 .stat:first-child { border-left: none; padding-left: 0; }
 .stat .s-label {
   font-family: var(--mono); font-size: 11px; letter-spacing: .04em;
-  text-transform: uppercase; color: var(--text-3); display: block; margin-bottom: 4px;
+  text-transform: uppercase; color: var(--text-2); display: block; margin-bottom: 4px;
 }
 .stat .s-num {
   font-family: var(--mono); font-size: 26px; font-weight: 600;
@@ -199,7 +224,7 @@ button { font: inherit; color: inherit; }
 .tbl { width: 100%; border-collapse: collapse; }
 .tbl th {
   font-family: var(--mono); font-size: 11px; font-weight: 500;
-  letter-spacing: .04em; text-transform: uppercase; color: var(--text-3);
+  letter-spacing: .04em; text-transform: uppercase; color: var(--text-2);
   text-align: left; padding: 9px 12px 8px 0;
   border-bottom: 1px solid var(--line); white-space: nowrap;
   position: sticky; top: 0; z-index: 1; background: var(--bg);
@@ -233,6 +258,31 @@ button { font: inherit; color: inherit; }
 .lv-INFO { color: var(--text-1); }
 .lv-DEBUG, .lv-TRACE { color: var(--text-3); }
 
+/* severity badge — one source for findings, triage, scan, stats.
+   Doubled class keeps it ahead of the feature sheets that load after this file. */
+.sev.sev {
+  display: inline-block; font-family: var(--mono); font-size: 11px; font-weight: 600;
+  white-space: nowrap; border-radius: 999px; padding: 1px 7px;
+  border: 1px solid transparent;
+}
+.sev.sev-p0 { color: var(--sev-p0); background: var(--sev-p0-bg); border-color: var(--line-strong); }
+.sev.sev-p1 { color: var(--sev-p1); background: var(--sev-p1-bg); border-color: var(--line-strong); }
+.sev.sev-p2 { color: var(--sev-p2); background: var(--sev-p2-bg); border-color: var(--line-strong); }
+.sev.sev-p3, .sev.sev-other { color: var(--sev-p3); background: var(--sev-p3-bg); border-color: var(--line-strong); }
+/* the score span borrows .sev for its mono font; keep it a bare number, not a pill */
+.sev.score { padding: 0; border: 0; background: none; }
+
+/* verdict chip — shared by inbox rows, overview and stats.
+   Doubled class keeps the new colours ahead of reviews.css, which loads after this file. */
+.vchip.vchip {
+  display: inline-block; font-family: var(--mono); font-size: 11px;
+  color: var(--text-2); border: 1px solid var(--line-strong);
+  border-radius: 999px; padding: 1px 8px; white-space: nowrap;
+}
+.vchip.vchip.ok { color: var(--ok); background: var(--ok-bg); border-color: transparent; }
+.vchip.vchip.req { color: var(--err); background: var(--err-bg); border-color: transparent; }
+.vchip.vchip.warn { color: var(--warn); border-color: var(--line-strong); }
+
 /* circuit rows — dense list, hairlines only */
 .breaker { display: grid; grid-template-columns: minmax(0,1fr) 110px 100px 70px; gap: 14px; align-items: center; padding: 9px 0; border-bottom: 1px solid var(--line); }
 .breaker:last-child { border-bottom: none; }
@@ -258,14 +308,14 @@ button { font: inherit; color: inherit; }
    action per view (Eval Run, LLM Save) */
 .btn {
   font-size: 12.5px; font-weight: 550; cursor: pointer;
-  padding: 6px 12px; border-radius: 6px;
+  min-height: 32px; padding: 6px 12px; border-radius: var(--radius);
   border: 1px solid var(--line-strong); background: transparent; color: var(--text-2);
   transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease), color var(--dur) var(--ease);
 }
 .btn:hover { color: var(--text); border-color: var(--text-3); background: var(--bg-hover); }
 .btn:disabled { opacity: .45; cursor: default; }
-.btn-primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 650; }
-.btn-primary:hover { background: #e6e6e6; border-color: #e6e6e6; color: var(--accent-ink); }
+.btn-primary { background: var(--text); border-color: var(--text); color: var(--bg); font-weight: 650; }
+.btn-primary:hover { background: var(--text-1); border-color: var(--text-1); color: var(--bg); }
 .btn-sm { padding: 4px 10px; font-size: 12px; }
 .btn-ghost { background: transparent; border-color: transparent; color: var(--text-2); }
 .btn-ghost:hover { color: var(--text); background: var(--bg-hover); border-color: transparent; }
@@ -277,14 +327,14 @@ button { font: inherit; color: inherit; }
 .toolbar { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
 .toolbar input[type="search"], .toolbar input[type="text"] {
   font: inherit; font-size: 13px; font-family: var(--mono);
-  background: var(--bg-raise); border: 1px solid var(--line-strong); color: var(--text);
-  padding: 7px 12px; border-radius: 6px; min-width: 240px; height: 34px;
+  background: var(--bg-sunken); border: 1px solid var(--line-strong); color: var(--text);
+  padding: 7px 12px; border-radius: var(--radius); min-width: 240px; height: 34px;
 }
 .toolbar input:focus { outline: none; border-color: var(--focus); }
 .toolbar select.fchip-sel {
   font: inherit; font-family: var(--mono); font-size: 12px;
-  background: var(--bg-raise); border: 1px solid var(--line-strong); color: var(--text-2);
-  padding: 6px 10px; border-radius: 6px; height: 34px; cursor: pointer;
+  background: var(--bg-ctrl); border: 1px solid var(--line-strong); color: var(--text-2);
+  padding: 6px 10px; border-radius: var(--radius); height: 34px; cursor: pointer;
 }
 .toolbar select.fchip-sel:focus { outline: none; border-color: var(--focus); }
 .toolbar .t-meta { font-size: 12px; color: var(--text-3); font-family: var(--mono); margin-left: auto; }
@@ -297,10 +347,8 @@ button { font: inherit; color: inherit; }
 .bar-x { font-family: var(--mono); font-size: 11px; color: var(--text-3); padding: 5px 0 0; white-space: nowrap; }
 
 /* j/k row cursor on the reviews inbox */
-#rv-inbox tbody tr.row-focus td { background: var(--bg-hover); }
-#rv-inbox tbody tr.row-focus td { box-shadow: inset 0 1px 0 var(--accent), inset 0 -1px 0 var(--accent); }
-#rv-inbox tbody tr.row-focus td:first-child { box-shadow: inset 1px 0 0 var(--accent), inset 0 1px 0 var(--accent), inset 0 -1px 0 var(--accent); }
-#rv-inbox tbody tr.row-focus td:last-child { box-shadow: inset -1px 0 0 var(--accent), inset 0 1px 0 var(--accent), inset 0 -1px 0 var(--accent); }
+#rv-inbox tbody tr.row-focus td { background: var(--bg-raise); border-bottom-color: var(--line-strong); }
+#rv-inbox tbody tr.row-focus td:first-child { border-left: 2px solid var(--accent); }
 
 /* long review lists scroll inside their box so .tbl th can stick */
 #rv-inbox, .raw-feed #rv-table { max-height: 70vh; overflow-y: auto; }
@@ -330,6 +378,9 @@ button { font: inherit; color: inherit; }
   background: linear-gradient(90deg, var(--bg-raise) 25%, var(--bg-hover) 50%, var(--bg-raise) 75%);
   background-size: 200% 100%; animation: skel-shimmer 1.4s ease-in-out infinite; }
 .skel .sk-row:nth-child(2) { width: 82%; } .sk-row:nth-child(3) { width: 64%; }
+/* two-column body placeholder, e.g. the PR detail findings-rail | diff layout */
+.skel.sk-cols { display: grid; grid-template-columns: 380px minmax(0, 1fr); gap: 24px; }
+.skel.sk-cols .sk-col { min-width: 0; }
 @keyframes skel-shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
 @media (prefers-reduced-motion: reduce) {
   .skel .sk-row { animation: none; background: var(--bg-raise); }
@@ -362,7 +413,7 @@ button { font: inherit; color: inherit; }
 .toasts { position: fixed; bottom: 20px; right: 20px; display: flex; flex-direction: column; gap: 8px; z-index: 60; }
 .toast {
   background: var(--bg-raise); border: 1px solid var(--line-strong);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   padding: 10px 15px; font-size: 13px; max-width: 380px;
   display: flex; align-items: baseline; gap: 8px;
   animation: toast-in .22s var(--ease, ease-out);
@@ -392,20 +443,17 @@ button { font: inherit; color: inherit; }
 /* analytics detail grid — collapses to one column on narrow screens */
 .an-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 24px; }
 
-/* ---------- responsive ---------- */
-@media (max-width: 900px) {
-  .rail { width: 48px; padding: 0 4px; }
+/* ---------- responsive: one breakpoint, 1100px ---------- */
+@media (max-width: 1100px) {
+  .rail { width: 48px; padding: 0 4px; overflow-y: auto; }
   .rail-brand-name, .nav-label, .rail-status, .lang-select { display: none; }
   .rail-brand { justify-content: center; padding: 16px 0; }
-  .nav a { justify-content: center; padding: 8px 4px; }
+  .nav a { justify-content: center; min-height: 44px; padding: 8px 4px; }
   .rail-foot { align-items: center; padding: 12px 0 14px; }
   .rail-actions { flex-direction: column; width: 100%; gap: 6px; }
-  .rail-actions .icon-btn { width: 100%; min-width: 0; padding: 0; }
-  .page { padding: 24px 20px 80px; }
-}
+  .rail-actions .icon-btn { width: 100%; min-width: 0; padding: 0; justify-content: center; }
 
-@media (max-width: 860px) {
-  .page { padding: 20px 16px 64px; }
+  .page { padding: 24px 20px 80px; }
   .stat { padding-left: 14px; }
   .stat:first-child { padding-left: 0; }
   .stat .s-num { font-size: 22px; }
@@ -416,6 +464,11 @@ button { font: inherit; color: inherit; }
   .set-rows .set-row { grid-template-columns: 1fr; gap: 2px; }
   .set-ctl .set-input { max-width: none; }
   .tl-lvl { width: 52px; }
+
+  /* touch targets under the breakpoint; .btn-sm stays compact for table rows */
+  .btn { min-height: 44px; }
+  .btn-sm { min-height: 32px; }
+  .icon-btn { min-height: 44px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
