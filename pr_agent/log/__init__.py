@@ -198,6 +198,7 @@ def setup_logger(level: str = "INFO", fmt: LoggingFormat = LoggingFormat.CONSOLE
     from pr_agent.config_loader import get_settings
 
     log_folder = get_settings().get("CONFIG.ANALYTICS_FOLDER", "")
+    log_file = ""
     if log_folder:
         pid = os.getpid()
         log_file = os.path.join(log_folder, f"pr-agent.{pid}.log")
@@ -210,6 +211,22 @@ def setup_logger(level: str = "INFO", fmt: LoggingFormat = LoggingFormat.CONSOLE
             serialize=True,
             diagnose=False,
             backtrace=False,
+        )
+
+    # Dashboard/SSE log tail reads a single stable file, so when
+    # AI_REVIEW_LOG_PATH is set the JSON sink writes there too (rotation is
+    # already guarded by _ensure_log_rotation_guard over the same path).
+    env_log_path = os.environ.get("AI_REVIEW_LOG_PATH", "").strip()
+    if env_log_path and env_log_path != log_file:
+        logger.add(
+            env_log_path,
+            level=level,
+            format="{message}",
+            colorize=False,
+            serialize=True,
+            diagnose=False,
+            backtrace=False,
+            enqueue=True,
         )
 
     _ensure_log_rotation_guard()

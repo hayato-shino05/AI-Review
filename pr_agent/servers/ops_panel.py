@@ -231,30 +231,36 @@ async def handle_logs_stream():
         try:
             f = open(path, "r", errors="replace")
         except OSError:
+            # Keep the SSE connection open with comments so EventSource does
+            # not reconnect-loop while the log file is absent (rotation gap
+            # or first boot before the first record lands).
             yield "data: log file not found\n\n"
-            return
-        with f:
-            try:
-                f.seek(0, os.SEEK_END)
-                pos = max(0, f.tell() - 8192)
-                f.seek(pos)
-                if pos > 0:
-                    f.readline()
-            except OSError:
-                pos = 0
             while True:
-                lines_read = 0
-                while lines_read < _LOG_STREAM_MAX_LINES_PER_CYCLE:
-                    line = f.readline()
-                    if not line:
-                        break
-                    lines_read += 1
-                    yield f"data: {line.rstrip()}\n\n"
-                if lines_read == 0:
-                    await asyncio.sleep(0.3)
-                elif lines_read >= _LOG_STREAM_MAX_LINES_PER_CYCLE:
-                    # Hit the cap mid-flood: yield briefly, then keep draining.
-                    await asyncio.sleep(0.05)
+                await asyncio.sleep(15)
+                yield ": keepalive\n\n"
+        else:
+            with f:
+                try:
+                    f.seek(0, os.SEEK_END)
+                    pos = max(0, f.tell() - 8192)
+                    f.seek(pos)
+                    if pos > 0:
+                        f.readline()
+                except OSError:
+                    pos = 0
+                while True:
+                    lines_read = 0
+                    while lines_read < _LOG_STREAM_MAX_LINES_PER_CYCLE:
+                        line = f.readline()
+                        if not line:
+                            break
+                        lines_read += 1
+                        yield f"data: {line.rstrip()}\n\n"
+                    if lines_read == 0:
+                        await asyncio.sleep(0.3)
+                    elif lines_read >= _LOG_STREAM_MAX_LINES_PER_CYCLE:
+                        # Hit the cap mid-flood: yield briefly, then keep draining.
+                        await asyncio.sleep(0.05)
 
     return StreamingResponse(gen(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache",
