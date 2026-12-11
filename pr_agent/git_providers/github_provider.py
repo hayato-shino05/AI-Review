@@ -21,6 +21,7 @@ from .git_provider import (
 )
 from .github_mixins import (  # noqa: F401
     CacheMixin,
+    CheckRunsApproveMixin,
     CommentsPublishMixin,
     FilesMixin,
     MetaMixin,
@@ -51,7 +52,7 @@ from .github_mixins._cache import (  # noqa: F401  (module attributes asserted b
 from .github_mixins.threads import _review_comment_root_id  # noqa: F401
 
 
-class GithubProvider(CacheMixin, ThreadsMixin, RepoSettingsMixin, MetaMixin, FilesMixin, CommentsPublishMixin, GitProvider):
+class GithubProvider(CacheMixin, ThreadsMixin, RepoSettingsMixin, MetaMixin, FilesMixin, CommentsPublishMixin, CheckRunsApproveMixin, GitProvider):
     def __init__(self, pr_url: str | None = None):
         self.repo_obj = None
         try:

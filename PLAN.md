@@ -1,9 +1,14 @@
-# R1 — Refactor tách 10 file lớn (survey + phản biện hoàn tất 2026-12-11, chưa thực thi)
+# R1 — Refactor tách 10 file lớn (survey + phản biện hoàn tất 2026-12-11; R1.3 + R1.2 đã thực thi 2026-12-11)
 
 Nguồn: 10 worker survey song song (model Sonnet) + 1 reviewer phản biện độc lập (refute-first).
 Phương án chung được duyệt: **code-motion thuần túy** (move verbatim, không đổi logic), module gốc
 làm aggregator + re-export; cụm có state dùng **mixin classes**, cụm pure dùng **module functions**.
 Baseline chứng minh: `python -m pytest tests/ -q` = 1290 passed (exit 0) [measured].
+
+> **Invariant mới (user quyết định 2026-12-11): MỌI module/file MỚI tạo trong R1 phải ≤ 800 dòng.**
+> Module mới nào vượt 800 phải chia tiếp ngay trong cùng task (xem R1.2b, R1.3b trong Todo.md).
+> Các file > 800 dòng NGOÀI phạm vi R1 (18 file, ví dụ `cloud_auth.py` 1912, `algo/utils.py` 1747,
+> `pr_processing.py` 1880, `git_provider.py` 1433...) ghi vào backlog **R2** ở cuối file này, xử lý sau.
 
 ## Invariant chung bắt buộc (từ phản biện — áp dụng cả 10 file)
 
@@ -96,3 +101,14 @@ Baseline chứng minh: `python -m pytest tests/ -q` = 1290 passed (exit 0) [meas
 6. File 5 (gitlab) + file 8 (azuredevops) — song song với 3 theo cùng pattern provider.
 
 Verify sau MỖI bước: `python -m pytest tests/ -q` phải ra 1290 passed + import smoke các module bị chạm.
+
+## R2 — Backlog file > 800 dòng ngoài phạm vi R1 (quyết định user 2026-12-11, chưa lên lịch)
+
+Đo bằng script walk `pr_agent/**/*.py`, ngưỡng > 800 dòng [measured 2026-12-11]:
+`cloud_auth.py` 1912, `pr_processing.py` 1880, `algo/utils.py` 1747, `pr_description.py` 1591,
+`servers/review_upgrade.py` 1576, `tools/ticket_pr_compliance_check.py` 1458, `git_providers/git_provider.py` 1433,
+`git_providers/gitea_provider.py` 1412, `algo/finding_verifier.py` 1133, `algo/repo_review_config.py` 1086,
+`algo/review_run_store.py` 1085, `algo/static_triage.py` 1039, `ai_handlers/litellm_helpers.py` 1025,
+`git_providers/bitbucket_provider.py` 1007, `tools/pr_similar_issue.py` 968,
+`git_providers/codecommit_provider.py` 905, `git_providers/utils.py` 860.
+Quy tắc khi vào R2: cùng invariant như R1 (code-motion, ≤ 800d/module mới, namespace-lookup, single-state, 1290 passed).

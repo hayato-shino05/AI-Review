@@ -3,6 +3,7 @@
 Nguồn: PLAN.md mục R1 (đã qua survey 10 worker + phản biện độc lập 2026-12-11).
 Quy tắc thực thi mỗi task: code-motion thuần túy, không đổi logic; module gốc re-export;
 state một object duy nhất; symbol bị test patch phải namespace-lookup qua module gốc.
+**Mọi module mới phải ≤ 800 dòng** (user 2026-12-11) — file >800d ngoài R1 xem backlog R2 trong PLAN.md.
 Verify sau MỖI bước: `python -m pytest tests/ -q` = 1290 passed + import smoke. Baseline hiện tại: 1290 passed [measured].
 
 ## R1.3 — github_provider.py → github_mixins/ (LOW-MED, làm đầu tiên để tạo pattern) — ✅ DONE 2026-12-11
@@ -13,7 +14,8 @@ Verify sau MỖI bước: `python -m pytest tests/ -q` = 1290 passed + import sm
 - [x] B5: `files.py` (20 method, 647d, gồm `_get_diff_files`). Verify: `pytest tests/github_provider_files_test.py -q` ✅
 - [x] B6: `comments_publish.py` (36 method, 836d, gồm approve/auto_approve/is_pr_draft). Verify: full suite ✅
 - [x] Re-export bắt buộc: `_reset_shared_api_caches`, `REQUIRE_APP_DEPLOYMENT_ENV`, `IncompletePullRequestFilesError` — đã assert bằng import smoke ✅
-- Kết quả: `github_provider.py` 3197 → 292 dòng; MRO `GithubProvider(CacheMixin, ThreadsMixin, RepoSettingsMixin, MetaMixin, FilesMixin, CommentsPublishMixin, GitProvider)` [measured]; full suite `1290 passed` [measured]; registry `github` vẫn load đúng class [measured]; AST audit 141/141 method chuyển verbatim, không drift [measured by worker]. Ghi chú: `get_languages` ở `repo_settings.py`, approve ở `comments_publish.py` (lệch nhỏ so plan, không ảnh hưởng hành vi).
+- Kết quả: `github_provider.py` 3197 → 292 dòng; MRO `GithubProvider(CacheMixin, ThreadsMixin, RepoSettingsMixin, MetaMixin, FilesMixin, CommentsPublishMixin, GitProvider)` [measured]; full suite `1290 passed` [measured]; registry `github` vẫn load đúng class [measured]; AST audit 141/141 method chuyển verbatim, không drift [measured by worker]. Ghi chú: `get_languages` ở `repo_settings.py`, approve ở `comments_publish.py` (lệch nhỏ so plan, không ảnh hưởng hành vi). **Đã commit ec0d918 + push + verify VPS (1288 passed/2 skipped, service restart OK)** [measured].
+- [x] **R1.3b: chia nhỏ `github_mixins/comments_publish.py` (836d > 800)** — ✅ DONE 2026-12-11: tách thêm `check_runs_approve.py` (231d, `CheckRunsApproveMixin` 10 method: check-run publish/commit-status/approve/auto_approve); `comments_publish.py` còn 612d (26 method). MRO mới có `CheckRunsApproveMixin` [measured]. Verify: full `1290 passed` [measured], 8 file provider `157 passed` [measured], cache identity 6 object `is _cache` [measured], ruff clean [measured], mọi file trong package ≤ 800d [measured], AST audit 36→36 method không mất/trùng. Chưa commit.
 
 ## R1.6 — pr_code_suggestions.py → tools/suggestions/ (LOW-MED)
 - [ ] B1: `rendering.py` (render_suggestions_markdown, get_score_str, `_markdown_code_span`, generate_summarized_suggestions)
@@ -24,12 +26,14 @@ Verify sau MỖI bước: `python -m pytest tests/ -q` = 1290 passed + import sm
 - [ ] Re-export bắt buộc: `_markdown_code_span` (pr_reviewer.py:113), `PRCodeSuggestions`
 - [ ] Verify mỗi bước: `python -c "from pr_agent.tools.pr_code_suggestions import PRCodeSuggestions, _markdown_code_span"` + `pytest tests/ -q`
 
-## R1.2 — litellm_ai_handler.py → 3 mixin (MEDIUM)
-- [ ] B1: `litellm_routing.py` (Mixin) — verify `pytest tests/pr_agent_outcome_test.py tests/security_critical_test.py -q`
-- [ ] B2: `litellm_aws.py` (Mixin)
-- [ ] B3: `litellm_request.py` (Mixin)
-- [ ] Re-export bắt buộc: 22 attr "asserted by tests" + 4 attr cloud_auth._handler_attr (`JSONProviderRegistry`, `AnthropicModelInfo`, `_get_model_info_helper`, `_load_vertex_default_adc`) + `PROVIDER_SETTING_PATHS`
-- [ ] Smoke: `import cloud_auth, litellm_ai_handler` assert các attr tồn tại trên module chính
+## R1.2 — litellm_ai_handler.py → 3 mixin (MEDIUM) — ✅ DONE 2026-12-11
+- [x] B1: `litellm/litellm_routing.py` (`RoutingMixin`, 12 method, 224d) — verify `pytest tests/pr_agent_outcome_test.py tests/security_critical_test.py -q` ✅ (84 passed)
+- [x] B2: `litellm/litellm_aws.py` (`AWSMixin`, 18 method, 406d, giữ `AWS_PROVIDER_CALL_FALLBACK_MESSAGE`)
+- [x] B3: `litellm/litellm_request.py` (`RequestMixin`, 42 method, 1518d, giữ `PROVIDER_SETTING_PATHS` + cache constants)
+- [x] Re-export bắt buộc: 22 attr "asserted by tests" + 4 attr cloud_auth._handler_attr (`JSONProviderRegistry`, `AnthropicModelInfo`, `_get_model_info_helper`, `_load_vertex_default_adc` — identity đã assert) + `PROVIDER_SETTING_PATHS` + 26 import side-effect names
+- [x] Smoke: `import cloud_auth, litellm_ai_handler` assert các attr tồn tại trên module chính ✅ MRO `LiteLLMAIHandler(RoutingMixin, AWSMixin, RequestMixin, BaseAiHandler)` [measured]
+- Kết quả: `litellm_ai_handler.py` 3732 → 1703 dòng; full suite `1290 passed` [measured]; AST audit 89/89 method không drift (1 đổi tên static-dispatch nội bộ `_estimate_cached_prefix_tokens`, cùng code object); `_ANTHROPIC_CACHE_WARNING_LOG` single-state [measured]; ruff E9,F clean [measured]. Chưa commit.
+- [x] **R1.2b: chia nhỏ `litellm/litellm_request.py` (1518d > 800)** — ✅ DONE 2026-12-11: tách thêm `litellm_messages.py` (793d, `MessagesMixin` 30 method: message building/reasoning/token budgets/prompt-cache); `litellm_request.py` còn 747d (`RequestMixin(MessagesMixin)`, 12 method credential/transport). MRO: `LiteLLMAIHandler → RoutingMixin → AWSMixin → RequestMixin → MessagesMixin → BaseAiHandler` [measured]. Verify: full `1290 passed` [measured], 4 attr cloud_auth identity [measured], single-state constants [measured], ruff clean, ≤800d mọi file [measured], AST audit 42/42 method không mất/trùng. Chưa commit (sẽ gộp với R1.2+R1.3b).
 
 ## R1.10 — repo_knowledge.py → backends + sections (MEDIUM)
 - [ ] B1: `repo_knowledge_backends.py` (constants, is_enabled, _FsBackend, _make_api_backend, _local_repo_root, path helpers) + re-export
