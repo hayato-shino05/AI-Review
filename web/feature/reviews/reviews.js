@@ -125,12 +125,12 @@ function runFindings(run) {
 }
 function findingsCell(f, evCount) {
   if (f && f.p1 != null) {
-    // Only non-zero tiers, e.g. "P1 2 · P2 3"; a zero tier carries no signal.
+    // Only non-zero tiers, e.g. "P1 2 / P2 3"; a zero tier carries no signal.
     const parts = [["P1", f.p1], ["P2", f.p2], ["P3", f.p3]]
       .filter(([, n]) => +n > 0)
       .map(([p, n]) => `<span class="rv-fdn ${p.toLowerCase()}">${p} ${fmtNum(n)}</span>`);
     return parts.length
-      ? `<span class="rv-fdns nowrap" title="${esc(t("tip.run_findings"))}">${parts.join('<span class="rv-dot">·</span>')}</span>`
+      ? `<span class="rv-fdns nowrap" title="${esc(t("tip.run_findings"))}">${parts.join('<span class="rv-dot">/</span>')}</span>`
       : `<span class="faint nowrap" title="${esc(t("tip.run_findings"))}">0</span>`;
   }
   const n = f ? f.total : evCount;
@@ -288,7 +288,7 @@ function inboxRowHtml(g) {
   meta.push(`<span class="rv-age">${lastTs ? esc(fmtClock(lastTs)) : "—"}</span>`);
   return `<tr>
     <td class="rv-main">
-      <div class="rv-main-t">${av}<a class="rv-repo" href="${rvHref(g.repo, g.pr)}" title="${esc(g.repo)}">${esc(g.repo)}</a><a class="rv-pr" href="${GH_PR_URL(g.repo, g.pr)}" target="_blank" rel="noopener" title="${esc(t("rv.open_gh"))}">#${esc(g.pr)}</a><span class="rv-meta">${meta.join('<span class="rv-dot">·</span>')}</span></div>
+      <div class="rv-main-t">${av}<a class="rv-repo" href="${rvHref(g.repo, g.pr)}" title="${esc(g.repo)}">${esc(g.repo)}</a><a class="rv-pr" href="${GH_PR_URL(g.repo, g.pr)}" target="_blank" rel="noopener" title="${esc(t("rv.open_gh"))}">#${esc(g.pr)}</a><span class="rv-meta">${meta.join('<span class="rv-dot">/</span>')}</span></div>
     </td>
     <td class="rv-state nowrap">${inboxStateHtml(st, latestRun, vv)}${pausedBadge(g.repo, g.pr)}</td>
     <td class="rv-act nowrap"><button class="btn btn-ghost btn-sm rv-re" title="${esc(t("tip.retrigger"))}" aria-label="${esc(t("tip.retrigger"))}" data-repo="${esc(g.repo)}" data-pr="${esc(g.pr)}">${morphSvg(MORPH.refresh)}</button></td>

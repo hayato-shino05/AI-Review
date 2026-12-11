@@ -128,9 +128,12 @@ function _chartGrid(max, Y, fmt) {
 }
 function _chartXLabels(labels, X, height) {
   const n = labels.length, every = Math.max(1, Math.ceil(n / 8));
-  return labels.map((d, i) => (i % every === 0 || i === n - 1)
-    ? `<text class="ch-label" x="${X(i).toFixed(1)}" y="${height - 5}" text-anchor="middle">${esc(String(d || "").slice(5))}</text>`
-    : "").join("");
+  return labels.map((d, i) => {
+    if (!(i % every === 0 || i === n - 1)) return "";
+    const edge = i === 0 && n > 1 ? "start" : i === n - 1 ? "end" : "middle";
+    const x = i === 0 && n > 1 ? _chartPad.l : i === n - 1 ? CH_W - _chartPad.r : X(i);
+    return `<text class="ch-label" x="${x.toFixed(1)}" y="${height - 5}" text-anchor="${edge}">${esc(String(d || "").slice(5))}</text>`;
+  }).join("");
 }
 const _chartEmpty = () => `<div class="chart chart-empty faint">${esc(t("chart.empty"))}</div>`;
 
@@ -185,14 +188,15 @@ function barChart({ items = [], labels = null, values = null, height = 150,
   const hot = vals.indexOf(Math.max(...vals.map(v => v || 0)));
   const tipOf = (it, v, i) => esc(it.tip || `${it.label ?? i}: ${fmt(v)}`);
   if (horizontal) {
-    const labelW = 150, valW = 80;
+    const labelW = 200, valW = 80;
     const rowH = Math.max(17, Math.min(30, height / n));
     const svgH = Math.ceil(rowH * n) + 4;
     const barX = labelW, barMax = CH_W - labelW - valW - 8;
+    const maxCh = Math.floor((labelW - 16) / 6.6);
     const rows = its.map((it, i) => {
       const v = vals[i] || 0, cy = 4 + i * rowH + rowH / 2;
       const lbl = String(it.label ?? "");
-      const short = lbl.length > 26 ? lbl.slice(0, 25) + "…" : lbl;
+      const short = lbl.length > maxCh ? lbl.slice(0, maxCh - 1) + "…" : lbl;
       const w = Math.max(2, (v / max) * barMax);
       return `<text class="ch-hlabel" x="0" y="${(cy + 4).toFixed(1)}"><title>${esc(lbl)}</title>${esc(short)}</text>` +
         `<rect class="ch-bar${i === hot ? " hot" : ""}" x="${barX}" y="${(cy - 5).toFixed(1)}" width="${w.toFixed(1)}" height="10" rx="1"><title>${tipOf(it, v, i)}</title></rect>` +
@@ -302,7 +306,7 @@ function tokenUsagePanel(tokens) {
   const dayVals = pd.map(_tokDayVal);
   const dayChart = dayLabels.length
     ? lineChart({ labels: dayLabels, series: [{ values: dayVals }], height: 140, fmt: fmtCompact, aria: t("tk.per_day") })
-    : `<span class="faint">—</span>`;
+    : _chartEmpty();
 
   const promptOther = Math.max(0, prompt - cacheRead - cacheWrite);
   const mixSegs = [
@@ -320,7 +324,7 @@ function tokenUsagePanel(tokens) {
     .map(m => ({
       label: m.model,
       value: _tokDayVal(m),
-      tip: `${m.model}: ${fmtNum(_tokDayVal(m))} · ${t("tk.runs", { n: m.runs ?? 0 })}`,
+      tip: `${m.model}: ${fmtNum(_tokDayVal(m))},${t("tk.runs", { n: m.runs ?? 0 })}`,
     }))
     .filter(m => m.value > 0)
     .sort((a, b) => b.value - a.value)
@@ -329,13 +333,13 @@ function tokenUsagePanel(tokens) {
     ? barChart({ items: modelItems, horizontal: true,
         height: Math.min(340, Math.max(120, modelItems.length * 30)),
         fmt: fmtCompact, aria: t("tk.per_model") })
-    : `<span class="faint">—</span>`;
+    : _chartEmpty();
 
   const stageItems = (Array.isArray(tokens.per_stage) ? tokens.per_stage : [])
     .map(s => ({
       label: s.stage,
       value: _tokDayVal(s),
-      tip: `${s.stage}: ${fmtNum(_tokDayVal(s))} · ${s.calls ?? 0} calls`,
+      tip: `${s.stage}: ${fmtNum(_tokDayVal(s))},${s.calls ?? 0} calls`,
     }))
     .filter(s => s.value > 0)
     .sort((a, b) => b.value - a.value)

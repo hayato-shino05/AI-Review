@@ -197,7 +197,7 @@ function renderPrArtifact(prd, sorted, repo, pr) {
   if (doneRuns.length > 1) {
     const opts = doneRuns.slice(0, 12).map(r => {
       const ts = runTs(r);
-      const label = `${ts ? fmtClock(ts) : "?"} · ${String(r.head_sha || "").slice(0, 7) || "—"} · ${r.model || ""}`.trim();
+      const label = `${ts ? fmtClock(ts) : "?"},${String(r.head_sha || "").slice(0, 7) || "—"},${r.model || ""}`.trim();
       return `<option value="${esc(artRunKey(r))}"${artRunKey(r) === artRunKey(artifactRun) ? " selected" : ""}>${esc(label)}</option>`;
     }).join("");
     headExtra += `<select id="art-run-sel" class="art-sel" title="${esc(t("art.pick_run"))}">${opts}</select>`;
@@ -222,7 +222,7 @@ function renderPrArtifact(prd, sorted, repo, pr) {
         <div style="min-width:0">
           <div class="art-verdict${verdict === "request_changes" ? " v-req" : ""}">${esc(t(verdictKey))}</div>
           <div class="art-sum">${sum}</div>
-          ${metaBits.length ? `<div class="art-meta">${metaBits.join('<span class="faint">·</span>')}</div>` : ""}
+          ${metaBits.length ? `<div class="art-meta">${metaBits.join('<span class="faint">/</span>')}</div>` : ""}
         </div>
         ${outdated ? `<span class="art-badge">${esc(t("art.outdated"))}</span>` : ""}
         ${gateBadge}
@@ -268,7 +268,7 @@ function renderPrArtifact(prd, sorted, repo, pr) {
   }
 
   const unverHtml = unver.length ? `<div class="art-unver">
-      <div class="fndx-lbl" style="margin-bottom:4px">${esc(t("art.unver"))} · ${unver.length}</div>
+      <div class="fndx-lbl" style="margin-bottom:4px">${esc(t("art.unver"))},${unver.length}</div>
       <div class="faint" style="font-size:12px;margin-bottom:6px">${esc(t("art.unver.note", { n: unver.length }))}</div>
       ${unver.map(f => `<div class="art-unver-it">${sevBadge(f.severity)}<span class="fnd-title">${esc(f.title || "—")}</span>${f.file ? `<span class="fnd-loc">${esc(f.file)}${f.line ? ":" + f.line : ""}</span>` : ""}</div>`).join("")}
     </div>` : "";

@@ -92,12 +92,12 @@ function renderMemoryPanel(d) {
   const body = repos.length ? repos.map(r => {
     const items = (r.learnings || []).map(l => {
       const tag = l.kind || l.sentiment || "";
-      const meta = [l.author, l.path].filter(Boolean).join(" · ");
+      const meta = [l.author, l.path].filter(Boolean).join(",");
       const when = l.ts ? String(l.ts).slice(0, 16).replace("T", " ") : "";
       return `<div class="mem-item">
         <div class="mem-head">
           ${tag ? `<span class="mem-tag">${esc(tag)}</span>` : ""}
-          <span class="faint mono mem-ts">${esc([when, meta].filter(Boolean).join(" · "))}</span>
+          <span class="faint mono mem-ts">${esc([when, meta].filter(Boolean).join(","))}</span>
         </div>
         <div class="mem-text">${esc(l.reply_text || l.summary || "")}</div>
       </div>`;
@@ -113,7 +113,7 @@ function renderMemoryPanel(d) {
       ${fb.map(f => `<div class="mem-item">
         <div class="mem-head">
           ${f.verdict ? `<span class="mem-tag">${esc(f.verdict)}</span>` : ""}
-          <span class="faint mono mem-ts">${esc([f.repo, f.pr_url].filter(Boolean).join(" · "))}</span>
+          <span class="faint mono mem-ts">${esc([f.repo, f.pr_url].filter(Boolean).join(","))}</span>
         </div>
         <div class="mem-text">${esc(f.finding || f.distilled_invariant || f.evidence || "")}</div>
       </div>`).join("")}</div>` : "";
@@ -161,7 +161,7 @@ function statsSevBars(sev) {
   const bars = keys.map((k, i) => {
     const v = Number(sev[k]) || 0, x = pad.l + slot * i + slot / 2, y = Y(v);
     const code = "P" + k[1].toUpperCase();
-    return `<rect class="ch-bar" x="${(x - bw / 2).toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(1, pad.t + ih - y).toFixed(1)}" rx="2"><title>${code}: ${fmtNum(v)}</title></rect>` +
+    return `<rect class="ch-bar ch-sev-${k}" x="${(x - bw / 2).toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(1, pad.t + ih - y).toFixed(1)}" rx="2"><title>${code}: ${fmtNum(v)}</title></rect>` +
       `<text class="ch-hval" x="${x.toFixed(1)}" y="${(y - 8).toFixed(1)}" text-anchor="middle">${fmtNum(v)}</text>` +
       `<text class="ch-label" x="${x.toFixed(1)}" y="${H - 22}" text-anchor="middle">${code}</text>` +
       `<text class="ch-sub" x="${x.toFixed(1)}" y="${H - 6}" text-anchor="middle">${esc(t(ST_SEV_DESC[k]))}</text>`;
@@ -273,7 +273,7 @@ function renderStatsData(d) {
       </tr>`;
   const perRepo = panel(t("stats.per_repo"), "",
     repos.length ? regStatTbl("repo", repoHead, w => repos.slice(w.start, w.end).map(repoRow).join(""), repos.length)
-    : `<span class="faint">—</span>`);
+    : `<div class="chart-empty faint">${esc(t("chart.empty"))}</div>`);
 
   // per model — new per_model rows, fallback to model_usage counts
   const models = Array.isArray(d.per_model) && d.per_model.length ? d.per_model
@@ -291,7 +291,7 @@ function renderStatsData(d) {
         <th>${t("stats.calls")}</th><th>${t("stats.failures")}</th>
         <th>${t("an.avg_dur")}</th><th>${t("th.findings")}</th>`,
       w => models.slice(w.start, w.end).map(modelRow).join(""), models.length)
-    : `<span class="faint">—</span>`);
+    : `<div class="chart-empty faint">${esc(t("chart.empty"))}</div>`);
 
   // per author — absent on old backends / runs without author metadata
   const authors = Array.isArray(d.per_author) ? d.per_author : [];
@@ -360,14 +360,14 @@ function renderStatsData(d) {
             height: 120, fmt: fmtPct, aria: t("stats.acceptance") })}</div>` : "") +
       (cats.length
         ? `<div class="chip-row pad">${cats.map(c =>
-            `<span class="vchip">${esc(c.category)} · ${fmtNum(c.count)}</span>`).join("")}</div>` : ""))
+            `<span class="vchip">${esc(c.category)},${fmtNum(c.count)}</span>`).join("")}</div>` : ""))
     : "";
 
   // quality gate + A-E ratings (SonarQube parity): only rendered once run
   // records carry gate_status/ratings — absent on older backends.
   const q = (d && d.quality) || null;
   const ratingDist = q && q.ratings ? Object.entries(q.ratings).map(([qual, dist]) => {
-    const letters = Object.entries(dist || {}).map(([L, n]) => `${L}·${fmtNum(n)}`).join(" ");
+    const letters = Object.entries(dist || {}).map(([L, n]) => `${L} ${fmtNum(n)}`).join(" ");
     return letters ? `<span class="vchip" title="${esc(qual)}">${esc(qual.slice(0, 3))} ${esc(letters)}</span>` : "";
   }).join("") : "";
   const quality = q
@@ -417,7 +417,7 @@ function renderStatsData(d) {
         sub: `${fmtNum(d.failures)} ${t("stats.failed")}` })}
       ${kpiCard({ label: t("an.avg_dur"), value: fmtDur(d.avg_duration_s),
         sub: d.latency && d.latency.p50 != null
-          ? `p50 ${fmtDur(d.latency.p50)} · p95 ${fmtDur(d.latency.p95)}` : "" })}
+          ? `p50 ${fmtDur(d.latency.p50)},p95 ${fmtDur(d.latency.p95)}` : "" })}
       ${kpiCard({ label: t("stats.findings"), value: fmtNum(d.findings_total),
         delta: winDelta(fVals), spark: sparkline(fVals) })}
       ${tk ? kpiCard({ label: t("tk.total"), value: fmtCompact(tkTotal),
@@ -539,7 +539,7 @@ function renderStatsFindings() {
     }
     const keys = ["approve", "approve_comments", "changes_suggested", "request_changes"];
     vhost.innerHTML = keys.filter(k => counts[k]).map(k =>
-      `<span class="vchip${k === "request_changes" ? " req" : ""}">${esc(t("art.verdict." + k))} · ${counts[k]}</span>`).join("") +
+      `<span class="vchip${k === "request_changes" ? " req" : ""}">${esc(t("art.verdict." + k))},${counts[k]}</span>`).join("") +
       (keys.some(k => counts[k]) ? `<span class="faint t-sm">${esc(t("stats.verdict_dist.note"))}</span>` : "");
   }
   if (!body) return;

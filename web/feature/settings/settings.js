@@ -98,7 +98,7 @@ function setActiveTab(targetId) {
 
 async function renderSettings() {
   _setNavItems = [];
-  view.innerHTML = head(t("page.settings"), t("page.settings.note") + " · " + t("set.note_restart")) +
+  view.innerHTML = head(t("page.settings"), t("page.settings.note") + "," + t("set.note_restart")) +
     `<nav class="set-nav" id="set-nav" role="tablist" hidden></nav>` +
     `<div id="set-body">${skel(6)}</div>`;
   const body = $("#set-body");
@@ -279,7 +279,7 @@ function llmPanelHtml(llm) {
   const keyHint = llm.api_key_set
     ? t("llm.key_set", { hint: llm.api_key_hint || "…" })
     : t("llm.key_unset");
-  const srcNote = envLocked ? ` <span class="faint">· ${esc(t("llm.src_env"))}</span>` : "";
+  const srcNote = envLocked ? ` <span class="faint">/ ${esc(t("llm.src_env"))}</span>` : "";
   const row = (name, key, ctl, hint) => `<div class="set-row">
     <div class="set-meta"><span class="set-name">${esc(name)}</span>
       <span class="set-key">${esc(key)}</span>

@@ -177,7 +177,7 @@ function renderEvalData(d) {
     if (!ts || typeof ts !== "object") return "";
     const parts = Object.entries(ts).map(([k, v]) =>
       `${esc(k)} ${fmtNum(v && v.passed)}/${fmtNum(v && v.cases)}`);
-    return parts.length ? `<div class="faint t-xs">${parts.join(" · ")}</div>` : "";
+    return parts.length ? `<div class="faint t-xs">${parts.join(",")}</div>` : "";
   };
   const runsDesc = [...runs].reverse();
   const wr = pageWin(runsDesc.length, _evPg.runs); _evPg.runs = wr.p;

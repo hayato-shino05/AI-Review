@@ -72,7 +72,7 @@ function fixPromptText(f) {
   return head + "\n\n" + body;
 }
 
-/* copy · fix-prompt copy · GitHub link — shared by both finding rows. */
+/* copy,fix-prompt copy,GitHub link — shared by both finding rows. */
 function findingButtons(run, f, loc) {
   const copyText = [loc, f.title].filter(Boolean).join(" ").trim();
   const ghUrl = ghFindingUrl(run, f);
@@ -214,7 +214,7 @@ function renderPrHead(prd, repo, pr, score, authorFb, verdict) {
       segs.push(`<span><span class="faint">${esc(t("rv.pr.author"))}</span> <b>${esc(authorFb)}</b></span>`);
     el.innerHTML = rvdTopbarHtml(repo, pr) + `<section class="rvd-head-card"><div class="rvd-head-main">
       <div class="rvd-title mono">${esc(repo)} <span class="faint">#${esc(pr)}</span></div>
-      <div class="rvd-meta">${verdictHtml}${scoreChip}${segs.join(`<span class="rv-dot">·</span>`)}${pausedBadge(repo, pr)}</div>
+      <div class="rvd-meta">${verdictHtml}${scoreChip}${segs.join(`<span class="rv-dot">/</span>`)}${pausedBadge(repo, pr)}</div>
     </div></section>`;
     bindRvdTop(el, repo, pr);
     return;
@@ -238,7 +238,7 @@ function renderPrHead(prd, repo, pr, score, authorFb, verdict) {
       <h2 class="rvd-title">${esc(meta.title || `${repo} #${pr}`)}</h2>
       <span class="st ${stCls}">${esc(t(stKey))}</span>
     </div>
-    <div class="rvd-meta">${verdictHtml}${scoreChip}${seg.join(`<span class="rv-dot">·</span>`)}${pausedBadge(repo, pr)}</div>
+    <div class="rvd-meta">${verdictHtml}${scoreChip}${seg.join(`<span class="rv-dot">/</span>`)}${pausedBadge(repo, pr)}</div>
   </div></section>`;
   bindRvdTop(el, repo, pr);
 }
@@ -326,7 +326,7 @@ function renderPrFindings(prd, sorted, repo, pr) {
       if (ts) meta.push(fmtClock(ts));
     }
     meta.push(t("rv.findings.count", { n: items.length }));
-    note.textContent = meta.join(" · ");
+    note.textContent = meta.join(",");
   }
   const p0Host = $("#rvd-fnd-p0");
   if (p0Host) {

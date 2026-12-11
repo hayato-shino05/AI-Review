@@ -51,9 +51,11 @@
 .ch-dot-cmp { stroke: var(--text-3); }
 .ch-bar { fill: var(--text-2); opacity: .55; }
 .ch-bar.hot { fill: var(--accent); opacity: 1; }
-/* severity panel: Cubic draws every priority bar white; legend carries the colour */
-.sev-bars .ch-bar, .sev-bars .ch-bar.hot { fill: var(--text); opacity: .92; }
-.sev-bars .ch-bar.hot { opacity: 1; }
+/* severity panel: each bar carries its --sev-pN colour; the legend repeats it */
+.sev-bars .ch-bar.ch-sev-p0 { fill: var(--sev-p0); opacity: 1; }
+.sev-bars .ch-bar.ch-sev-p1 { fill: var(--sev-p1); opacity: 1; }
+.sev-bars .ch-bar.ch-sev-p2 { fill: var(--sev-p2); opacity: 1; }
+.sev-bars .ch-bar.ch-sev-p3 { fill: var(--sev-p3); opacity: 1; }
 .sev-bars { margin-bottom: 10px; }
 .ch-sub { fill: var(--text-2); font-family: var(--sans); font-size: 11px; }
 .ch-hlabel { fill: var(--text-2); font-family: var(--mono); font-size: 11px; }
@@ -114,7 +116,6 @@
 .sr-fill { display: block; height: 100%; border-radius: 2px; background: var(--accent); }
 .sr-fill.ok { background: var(--ok); }
 .stat .s-num.md { font-size: 20px; }
-.stat .s-label { font-family: var(--sans); font-size: 13px; text-transform: none; letter-spacing: 0; }
 .num.ok { color: var(--ok); }
 .stats.plain { border-bottom: 0; }
 .stats.hairline { border-bottom: 1px solid var(--border); }

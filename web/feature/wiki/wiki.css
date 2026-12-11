@@ -26,8 +26,8 @@
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .wk-tag {
-  flex: none; font-family: var(--mono); font-size: 11px; letter-spacing: .05em;
-  text-transform: uppercase; color: var(--accent);
+  flex: none; font-size: 11px; font-weight: 500;
+  color: var(--accent);
   border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: 2px 6px;
 }
 .wk-card-sub {

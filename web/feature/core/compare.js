@@ -5,7 +5,7 @@
 const _cmpSel = {};   // viewKey -> {a: idx, b: idx} into chronological runs
 const _runTok = r => (r.tokens && _num(r.tokens.total_tokens)) || 0;
 const _runLabel = (r, i) =>
-  `${(r.run_at || "").slice(5, 19).replace("T", " ")} · ${r.mode || "—"} · #${i + 1}`;
+  `${(r.run_at || "").slice(5, 19).replace("T", " ")},${r.mode || "—"},#${i + 1}`;
 
 function runComparePanelHtml(runs, viewKey) {
   if (!runs.length) return "";

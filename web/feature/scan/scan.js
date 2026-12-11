@@ -58,7 +58,7 @@ function renderScanData() {
   const sel = _scanState.sel;
   const sub = [d.root || "",
     `${t("sc.files")} ${fmtNum(d.files_scanned)}`,
-    d.generated_at ? t("sc.generated", { ms: d.duration_ms ?? "—" }) : ""].filter(Boolean).join(" · ");
+    d.generated_at ? t("sc.generated", { ms: d.duration_ms ?? "—" }) : ""].filter(Boolean).join(",");
 
   $("#sc-body").innerHTML =
     `<section class="sc-card">
@@ -161,7 +161,7 @@ function scanDetailHtml(sel, rows) {
         <span class="mono sc-rule-name">${esc(sel.rule)}</span>
         <span class="mono faint t-xs">${esc(sel.file)}:${sel.line}</span></div>
       <pre class="sc-snippet">${esc(sel.snippet)}</pre>
-      ${sameFile.length > 1 ? `<div class="faint t-sm sc-same-file">${esc(t("sc.same_file"))} · ${sameFile.length}</div>
+      ${sameFile.length > 1 ? `<div class="faint t-sm sc-same-file">${esc(t("sc.same_file"))},${sameFile.length}</div>
         <div class="mono sc-same-list">${sameFile.map(f =>
           `<div class="${f.line === sel.line ? "sc-hl" : ""}">:${f.line}  ${esc(f.snippet.slice(0, 120))}</div>`).join("")}</div>` : ""}
     </div>
