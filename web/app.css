@@ -157,8 +157,8 @@ button { font: inherit; color: inherit; }
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: var(--radius-xl);
-  padding: 18px 20px;
-  margin-top: 20px;
+  padding: 20px 22px;
+  margin-top: 24px;
   overflow: hidden;
 }
 .panel-head {
@@ -440,7 +440,7 @@ button { font: inherit; color: inherit; }
   .pal-kbd { display: none; }
 
   .page { padding: 20px 16px 64px; }
-  .panel { padding: 16px 14px; margin-top: 16px; }
+  .panel { padding: 16px 16px; margin-top: 20px; }
   .stat { padding-left: 14px; }
   .stat:first-child { padding-left: 0; }
   .stat .s-num { font-size: 22px; }

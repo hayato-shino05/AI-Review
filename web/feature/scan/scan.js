@@ -86,15 +86,16 @@ function renderScanData() {
       </div>
       <div class="sc-table-wrap">
         ${rows.length ? `<table class="tbl sc-tbl"><thead><tr>
-          <th></th><th>${t("sc.rule")}</th><th>${t("sc.location")}</th><th>${t("sc.snippet")}</th>
+          <th>${t("sc.issue")}</th><th>${t("sc.category")}</th><th>${t("sc.status")}</th><th class="num">${t("sc.score")}</th>
         </tr></thead><tbody>${rows.slice(w.start, w.end).map((f, i) => {
           const idx = w.start + i;
           const on = sel && sel.file === f.file && sel.line === f.line && sel.rule === f.rule;
           return `<tr class="sc-row${on ? " on" : ""}" data-i="${idx}">
-            <td class="sc-sev-cell">${scSevBadge(f.severity)}</td>
-            <td class="mono sc-rule-cell">${esc(f.rule)}</td>
-            <td class="mono sc-loc-cell">${esc(f.file)}:${f.line}</td>
-            <td class="mono sc-snip-cell">${esc(f.snippet)}</td>
+            <td class="sc-issue-cell"><div class="sc-issue-title">${esc(f.title || f.rule)}</div>
+              <div class="mono sc-loc-sub">${esc(f.file)}:${f.line}</div></td>
+            <td class="sc-cat-cell">${esc(f.category || f.rule)}</td>
+            <td class="sc-status-cell">${scSevBadge(f.severity)}</td>
+            <td class="num sc-score-cell"><span class="mono">${esc(f.score ?? "")}</span></td>
           </tr>`;
         }).join("")}</tbody></table>` + pagerHtml(rows.length, _scanPg.n)
           : `<div class="empty sc-empty">${esc(t("sc.empty"))}</div>`}
@@ -138,6 +139,8 @@ function renderScanData() {
     b.onclick = () => scanNav(Number(b.dataset.nav)));
   const cl = $(".sc-detail .sc-close");
   if (cl) cl.onclick = scanCloseDetail;
+  const ov = $(".sc-overlay");
+  if (ov) ov.onclick = (e) => { if (e.target === ov) scanCloseDetail(); };
 }
 
 function scanDetailHtml(sel, rows) {
@@ -146,26 +149,27 @@ function scanDetailHtml(sel, rows) {
     .sort((a, b) => a.line - b.line);
   const idx = rows.findIndex(f => f.rule === sel.rule && f.file === sel.file && f.line === sel.line);
   const at = idx >= 0 ? `${idx + 1} / ${rows.length}` : "";
-  return `<div class="sc-detail" role="dialog" aria-label="${esc(t("sc.detail"))}">
+  return `<div class="sc-overlay" role="presentation"><div class="sc-detail" role="dialog" aria-modal="true" aria-label="${esc(t("sc.detail"))}">
     <div class="sc-detail-bar">
-      <button type="button" class="btn btn-ghost btn-sm sc-nav" data-nav="-1"
-        aria-label="${esc(scTr("sc.prev", "Previous finding"))}"${idx <= 0 ? " disabled" : ""}>←</button>
-      <button type="button" class="btn btn-ghost btn-sm sc-nav" data-nav="1"
-        aria-label="${esc(scTr("sc.next", "Next finding"))}"${idx < 0 || idx >= rows.length - 1 ? " disabled" : ""}>→</button>
       <span class="sc-detail-count mono">${esc(at)}</span>
+      <button type="button" class="btn btn-ghost btn-sm sc-nav" data-nav="-1"
+        aria-label="${esc(scTr("sc.prev", "Previous finding"))}"${idx <= 0 ? " disabled" : ""}>↑</button>
+      <button type="button" class="btn btn-ghost btn-sm sc-nav" data-nav="1"
+        aria-label="${esc(scTr("sc.next", "Next finding"))}"${idx < 0 || idx >= rows.length - 1 ? " disabled" : ""}>↓</button>
       <button type="button" class="btn btn-ghost btn-sm sc-close"
         aria-label="${esc(scTr("sc.drawer_close", "Close detail"))}">×</button>
     </div>
     <div class="sc-detail-body">
       <div class="sc-detail-meta">${scSevBadge(sel.severity)}
-        <span class="mono sc-rule-name">${esc(sel.rule)}</span>
-        <span class="mono faint t-xs">${esc(sel.file)}:${sel.line}</span></div>
+        <span class="mono sc-rule-name">${esc(sel.rule)}</span></div>
+      <div class="sc-detail-title">${esc(sel.title || sel.rule)}</div>
+      <div class="mono faint t-xs sc-detail-loc">${esc(sel.file)}:${sel.line}</div>
       <pre class="sc-snippet">${esc(sel.snippet)}</pre>
       ${sameFile.length > 1 ? `<div class="faint t-sm sc-same-file">${esc(t("sc.same_file"))}, ${sameFile.length}</div>
         <div class="mono sc-same-list">${sameFile.map(f =>
           `<div class="${f.line === sel.line ? "sc-hl" : ""}">:${f.line}  ${esc(f.snippet.slice(0, 120))}</div>`).join("")}</div>` : ""}
     </div>
-  </div>`;
+  </div></div>`;
 }
 
 function scanNav(delta) {
@@ -185,12 +189,13 @@ function scanCloseDetail() {
   if (document.getElementById("sc-body")) renderScanData();
 }
 
-/* ←/→ walk the drawer list while it is open; text fields keep their arrows. */
+/* ←/→ walk the detail list while it is open; text fields keep their arrows. */
 document.addEventListener("keydown", (e) => {
-  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight" && e.key !== "Escape") return;
   if (!document.querySelector(".sc-detail")) return;
   const tag = (document.activeElement && document.activeElement.tagName) || "";
   if (/input|textarea|select/i.test(tag)) return;
+  if (e.key === "Escape") { e.preventDefault(); scanCloseDetail(); return; }
   e.preventDefault();
   scanNav(e.key === "ArrowRight" ? 1 : -1);
 });

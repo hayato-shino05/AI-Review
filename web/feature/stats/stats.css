@@ -29,7 +29,7 @@
 /* ---------- summary cards — 3 headline KPIs in one row (Cubic analytics) ---------- */
 /* charts.css loads after this sheet, so the hero grid needs the doubled class */
 .kpi-grid.st-kpi-hero { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.st-kpi-more { margin-top: var(--sp-3); }
+.st-kpi-more { margin-top: var(--sp-4); }
 .st-kpi-more .kpi { padding: 16px; }
 .st-kpi-more .kpi-val { font-size: 26px; }
 .kpi-help {

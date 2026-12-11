@@ -1,11 +1,11 @@
 /* feature/charts.css — split from app.css */
 
 /* ---------- KPI cards — Cubic: flat panel, sentence-case label, big numeral ---------- */
-.kpi-panel { margin-top: 20px; }
 .kpi-grid {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: var(--sp-3);
+  gap: var(--sp-5);
 }
+.kpi-panel { margin-top: 24px; }
 .kpi {
   background: var(--panel); border: 1px solid var(--border);
   border-radius: var(--radius-xl); padding: 20px; min-width: 0;
@@ -100,7 +100,7 @@
 /* ---------- analytics layout primitives (stats / eval / benchmark) ---------- */
 .an-cell { padding: 10px 0; }
 .an-block { padding: 10px 0; }
-.an-cols { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: var(--sp-4); }
+.an-cols { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: var(--sp-5); }
 .an-panel { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius-xl); padding: 20px; min-width: 0; }
 .an-panel-title { font-family: var(--sans); font-size: 15px; font-weight: 600; color: var(--text); display: block; margin-bottom: 4px; }
 .an-panel-note { font-size: 12px; color: var(--text-2); display: block; margin-bottom: 12px; }
