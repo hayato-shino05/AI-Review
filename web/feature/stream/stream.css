@@ -5,7 +5,7 @@
    instead of turning the card into a 60px-offset scrollport. */
 .stream {
   background: var(--panel); border: 1px solid var(--border);
-  border-radius: var(--radius-lg); overflow: clip;
+  border-radius: var(--radius-xl); overflow: clip;
   margin-top: 18px;
 }
 .stream-bar {

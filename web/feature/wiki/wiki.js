@@ -45,10 +45,10 @@ function renderWikiList() {
       const sub = [
         r.reviews ? t("wk.reviews", { n: fmtNum(r.reviews) }) : "",
         r.last_seen ? String(r.last_seen).slice(0, 10) : "",
-      ].filter(Boolean).join(",");
+      ].filter(Boolean).join(", ");
       const when = r.has_wiki
         ? [ago ? t("wk.updated", { ago }) : "", r.wiki_pages ? t("wk.pages_n", { n: r.wiki_pages }) : ""]
-            .filter(Boolean).join(",") + (r.wiki_generator === "llm" ? "," + t("wk.gen_ai") : "")
+            .filter(Boolean).join(", ") + (r.wiki_generator === "llm" ? ", " + t("wk.gen_ai") : "")
         : t("wk.no_wiki");
       return `
       <div class="wk-card" data-open="${esc(r.name)}" role="button" tabindex="0" aria-label="${esc(r.name)}">
@@ -58,7 +58,7 @@ function renderWikiList() {
         </div>
         <div class="wk-card-sub faint">${esc(sub || r.path || "")}</div>
         <div class="wk-card-foot">
-          <span class="wk-card-when faint">${esc(when)}</span>
+          <span class="wk-card-when faint" title="${esc(when)}">${esc(when)}</span>
           <span class="wk-card-actions">
             ${r.has_wiki
               ? `<button class="btn btn-ghost btn-sm wk-gen" data-repo="${esc(r.name)}">${t("wk.sync")}</button>

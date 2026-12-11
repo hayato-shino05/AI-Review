@@ -1,7 +1,7 @@
 /* feature/charts.css — split from app.css */
 
 /* ---------- KPI cards — Cubic: flat panel, sentence-case label, big numeral ---------- */
-.kpi-panel { margin-top: 26px; }
+.kpi-panel { margin-top: 20px; }
 .kpi-grid {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   gap: var(--sp-3);
@@ -31,9 +31,12 @@
 .kpi-sub { color: var(--text-2); }
 .kpi-spark { margin-top: 8px; }
 .kpi-spark svg { width: 100%; height: 28px; display: block; }
-.kpi-wrap { padding: 12px 0 16px; }
-/* overview reads as a compact strip, not the 40px stats hero */
-.kpi-wrap .kpi { padding: 16px; border-radius: var(--radius-lg); }
+.kpi-wrap { padding: 0; }
+/* overview reads as a compact strip inside its card, not the 40px stats hero */
+.kpi-wrap .kpi-grid { gap: 0; }
+.kpi-wrap .kpi { padding: 4px 20px; border: 0; border-radius: 0; background: transparent; }
+.kpi-wrap .kpi:first-child { padding-left: 0; }
+.kpi-wrap .kpi + .kpi { border-left: 1px solid var(--border); }
 .kpi-wrap .kpi-val { font-size: 26px; }
 .kpi-wrap .kpi-spark { margin-top: 6px; }
 
@@ -95,7 +98,7 @@
 .chart-data[open] summary { border-bottom: 1px solid var(--border); }
 
 /* ---------- analytics layout primitives (stats / eval / benchmark) ---------- */
-.an-cell { padding: 10px 0; border-bottom: 1px solid var(--border); }
+.an-cell { padding: 10px 0; }
 .an-block { padding: 10px 0; }
 .an-cols { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: var(--sp-4); }
 .an-panel { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius-xl); padding: 20px; min-width: 0; }
@@ -117,8 +120,8 @@
 .sr-fill.ok { background: var(--ok); }
 .stat .s-num.md { font-size: 20px; }
 .num.ok { color: var(--ok); }
-.stats.plain { border-bottom: 0; }
-.stats.hairline { border-bottom: 1px solid var(--border); }
+.stats.plain { border-bottom: 0; padding: 4px 0 2px; }
+.stats.hairline { padding: 4px 0 10px; }
 .sev-count { display: inline-flex; gap: 6px; align-items: center; }
 .bar.err { background: var(--err); }
 

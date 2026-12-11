@@ -13,7 +13,7 @@ function benchResearchPanel(b) {
 }
 
 async function renderBenchmark() {
-  view.innerHTML = head(t("page.benchmark"), t("page.benchmark.note")) +
+  view.innerHTML = head(t("page.benchmark") + betaChip(), t("page.benchmark.note")) +
     `<div class="panel"><div class="stats" id="bm-stats">${skel(5)}</div></div>` +
     `<div id="bm-trends">${skel(3)}</div>` +
     `<div id="bm-ab">${skel(3)}</div>` +

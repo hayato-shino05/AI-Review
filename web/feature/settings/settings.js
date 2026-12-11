@@ -98,7 +98,7 @@ function setActiveTab(targetId) {
 
 async function renderSettings() {
   _setNavItems = [];
-  view.innerHTML = head(t("page.settings"), t("page.settings.note") + "," + t("set.note_restart")) +
+  view.innerHTML = head(t("page.settings"), t("page.settings.note") + ", " + t("set.note_restart")) +
     `<nav class="set-nav" id="set-nav" role="tablist" hidden></nav>` +
     `<div id="set-body">${skel(6)}</div>`;
   const body = $("#set-body");

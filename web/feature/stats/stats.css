@@ -1,8 +1,8 @@
 /* feature/stats.css — split from app.css */
 
-/* ---------- top tab bar — underline visual anchor (no route change) ---------- */
+/* ---------- top tab bar — Cubic: text-only tabs, underline on the active one ---------- */
 .st-tabs {
-  display: flex; gap: 24px; margin: 14px 0 4px;
+  display: flex; gap: 26px; margin: 14px 0 4px;
   border-bottom: 1px solid var(--border);
 }
 .st-tab {
@@ -16,6 +16,37 @@
   content: ""; position: absolute; left: 0; right: 0; bottom: -1px;
   height: 2px; background: var(--text); border-radius: 1px;
 }
+.st-tab:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+/* small "Beta" pill next to a page title (eval/benchmark) */
+.beta-chip {
+  display: inline-block; vertical-align: 2px;
+  font-size: 11px; font-weight: 500; color: var(--text-2);
+  background: var(--control); border-radius: var(--radius);
+  padding: 1px 7px; margin-left: 8px;
+}
+
+/* ---------- summary cards — 3 headline KPIs in one row (Cubic analytics) ---------- */
+/* charts.css loads after this sheet, so the hero grid needs the doubled class */
+.kpi-grid.st-kpi-hero { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.st-kpi-more { margin-top: var(--sp-3); }
+.st-kpi-more .kpi { padding: 16px; }
+.st-kpi-more .kpi-val { font-size: 26px; }
+.kpi-help {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 15px; height: 15px; margin-left: 6px; vertical-align: 1px;
+  border: 1px solid var(--border-strong); border-radius: 50%;
+  font-size: 10px; color: var(--text-3); cursor: help;
+}
+/* Cubic delta: green when the change is good, red when it is bad, whatever the
+   arrow direction (findings/tokens count down as good) */
+.kpi-grid .kpi-meta .kpi-d { color: var(--ok); }
+.kpi-grid .kpi-meta .kpi-d.bad { color: var(--err); }
+.kpi-grid .kpi-meta .kpi-d.flat { color: var(--text-2); }
+
+/* chart legend above the plot: dot + label + count */
+.chart-leg { display: flex; flex-wrap: wrap; gap: 18px; align-items: baseline; margin-bottom: 10px; font-size: 12px; color: var(--text-2); }
+.chart-leg .tk-leg, .chart-leg .sev-leg { white-space: nowrap; }
 
 /* repo memory panel — learnings & feedback verdicts */
 .mem-repo { border-bottom: 1px solid var(--border); }
@@ -46,5 +77,6 @@
 
 /* ---------- responsive: single breakpoint at 1100px (§11.2) ---------- */
 @media (max-width: 1100px) {
+  .kpi-grid.st-kpi-hero { grid-template-columns: minmax(0, 1fr); }
   .mem-list { padding-left: 12px; }
 }

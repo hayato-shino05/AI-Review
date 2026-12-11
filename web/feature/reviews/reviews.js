@@ -14,6 +14,15 @@ let _rvInbox = [];    // last rendered inbox rows (used by the command palette)
 let _rvFocus = -1;    // j/k row cursor inside the reviews inbox table
 
 const prNum = (v) => (String(v ?? "").match(/\d+/) || [""])[0];
+/* Compact relative age for row timestamps: 19m / 14h / 2d. */
+function rvRel(ts) {
+  if (!ts) return "—";
+  const d = Math.max(0, Math.floor(Date.now() / 1000 - ts));
+  if (d < 60) return "<1m";
+  if (d < 3600) return Math.floor(d / 60) + "m";
+  if (d < 86400) return Math.floor(d / 3600) + "h";
+  return Math.floor(d / 86400) + "d";
+}
 /* run.ts is an ISO-8601 string from review_run_store; tolerate unix seconds too. */
 const runTs = (r) => {
   const v = r && r.ts;
@@ -187,7 +196,8 @@ function syncRepoSelect() {
   const cur = sel.value;
   const opts = (_rvRepoOptions || []).slice();
   if (cur && !opts.includes(cur)) opts.unshift(cur);
-  const html = `<option value="">${esc(t("rv.repo.all"))}</option>` +
+  const label = opts.length ? t("rv.repo.n", { n: opts.length }) : t("rv.repo.all");
+  const html = `<option value="">${esc(label)}</option>` +
     opts.slice(0, 60).map(r =>
       `<option value="${esc(r)}"${r === cur ? " selected" : ""}>${esc(r)}</option>`).join("");
   if (sel.innerHTML !== html) sel.innerHTML = html;  // skip no-op rebuilds (20s poll)
@@ -242,7 +252,10 @@ function buildInbox(q) {
    (the operator collapses what they don't need); state survives the 20s poll. */
 const RV_SEC_ORDER = ["needs", "running", "done", "closed"];
 const _rvSecState = new Map();  // section -> open
-const rvSecOpen = (k) => _rvSecState.get(k) !== false;
+/* The merged/closed tail and empty sections start collapsed; an explicit
+   toggle wins for the rest of the session. */
+const rvSecOpen = (k, n) => _rvSecState.has(k) ? _rvSecState.get(k) !== false
+  : n > 0 && k !== "closed";
 
 function inboxSectionOf(g) {
   const latestRun = (g.runs || []).slice().sort((a, b) => runTs(b) - runTs(a))[0] || null;
@@ -282,26 +295,66 @@ function inboxRowHtml(g) {
   const vv = latestVerdicts(g.runs, 1)[0] || null;
   const author = String((latestRun && latestRun.author) || "");
   const av = `<span class="rv-av" aria-hidden="true">${esc((author || repoTail(g.repo) || "?").slice(0, 2).toUpperCase())}</span>`;
-  const meta = [];
-  if (author) meta.push(`<span class="rv-by">${esc(author)}</span>`);
-  meta.push(findingsCell(runFindings(latestRun), evSt.findings));
-  meta.push(`<span class="rv-age">${lastTs ? esc(fmtClock(lastTs)) : "—"}</span>`);
+  const stats = _rvPrStats.get(_rvPrKey(g.repo, g.pr));
+  const title = (stats && stats.title) || `${g.repo} #${g.pr}`;
+  const meta = [`<span class="rv-by">${esc(author || repoTail(g.repo) || "—")}</span>`,
+    `<span class="mono">${esc(repoTail(g.repo))}#${esc(g.pr)}</span>`];
+  if (latestRun || evSt.findings != null) meta.push(findingsCell(runFindings(latestRun), evSt.findings));
+  const nums = stats && (stats.additions != null || stats.deletions != null)
+    ? `<span class="diff-nums"><span class="pr-add">+${fmtNum(stats.additions ?? 0)}</span> <span class="pr-del">−${fmtNum(stats.deletions ?? 0)}</span></span>`
+    : "";
   return `<tr>
+    <td class="rv-av-cell">${av}</td>
     <td class="rv-main">
-      <div class="rv-main-t">${av}<a class="rv-repo" href="${rvHref(g.repo, g.pr)}" title="${esc(g.repo)}">${esc(g.repo)}</a><a class="rv-pr" href="${GH_PR_URL(g.repo, g.pr)}" target="_blank" rel="noopener" title="${esc(t("rv.open_gh"))}">#${esc(g.pr)}</a><span class="rv-meta">${meta.join('<span class="rv-dot">/</span>')}</span></div>
+      <div class="rv-main-t"><a class="rv-title" href="${rvHref(g.repo, g.pr)}" title="${esc(title)}">${esc(title)}</a></div>
+      <div class="rv-meta">${meta.join(", ")}</div>
     </td>
     <td class="rv-state nowrap">${inboxStateHtml(st, latestRun, vv)}${pausedBadge(g.repo, g.pr)}</td>
+    <td class="rv-nums nowrap">${nums}</td>
+    <td class="rv-age nowrap">${esc(rvRel(lastTs))}</td>
     <td class="rv-act nowrap"><button class="btn btn-ghost btn-sm rv-re" title="${esc(t("tip.retrigger"))}" aria-label="${esc(t("tip.retrigger"))}" data-repo="${esc(g.repo)}" data-pr="${esc(g.pr)}">${morphSvg(MORPH.refresh)}</button></td>
   </tr>`;
+}
+
+/* Row diff stats and PR title come from /pr, which is a GitHub call — fetch
+   lazily, once per PR per page session, for a bounded slice of the inbox. */
+const _rvPrStats = new Map();   // "repo|pr" -> {title, additions, deletions} | null
+const _rvPrBusy = new Set();
+const RV_STATS_PER_RENDER = 8;
+const RV_STATS_SESSION_CAP = 20;
+let _rvStatsFetched = 0;
+
+function _rvPrKey(repo, pr) { return String(repo || "").toLowerCase() + "|" + prNum(pr); }
+
+function loadInboxPrStats(rows) {
+  if (_rvStatsFetched >= RV_STATS_SESSION_CAP) return;
+  const todo = [];
+  for (const g of rows) {
+    if (_rvStatsFetched + todo.length >= RV_STATS_SESSION_CAP) break;
+    // Collapsed sections are not being read — don't spend a GitHub call on them.
+    if (!rvSecOpen(inboxSectionOf(g), 1)) continue;
+    const key = _rvPrKey(g.repo, g.pr);
+    if (_rvPrStats.has(key) || _rvPrBusy.has(key)) continue;
+    todo.push([key, g.repo, prNum(g.pr)]);
+    if (todo.length >= RV_STATS_PER_RENDER) break;
+  }
+  if (!todo.length) return;
+  _rvStatsFetched += todo.length;
+  todo.forEach(([key]) => _rvPrBusy.add(key));
+  Promise.all(todo.map(([key, repo, pr]) =>
+    api(`/pr?repo=${encodeURIComponent(repo)}&pr=${encodeURIComponent(pr)}&patches=summary`)
+      .then(d => {
+        const m = d && d.meta;
+        _rvPrStats.set(key, m ? { title: m.title || "", additions: m.additions, deletions: m.deletions } : null);
+      })
+      .catch(() => _rvPrStats.set(key, null))
+      .finally(() => _rvPrBusy.delete(key))
+  )).then(() => { if (_rvInbox.length) renderInbox(_rvInbox); });
 }
 
 function renderInbox(rows) {
   const el = $("#rv-inbox"); if (!el) return;
   el.dataset.loaded = "1";
-  const note = $("#rv-inbox-note");
-  if (note) note.textContent = rows.length > 100
-    ? `${t("rv.inbox.note")} — ${t("stats.fnd_showing", { shown: 100, total: rows.length })}`
-    : t("rv.inbox.note");
   const filtered = rvFilterOpts().outcome !== "all" || !!rvFilterOpts().repo || !!($("#rv-filter") || {}).value;
   if (!rows.length) { el.innerHTML = empty(filtered ? t("empty.inbox_filter") : t("empty.inbox"),
     `<a class="e-action" href="#/logs">${esc(t("empty.open_stream"))}</a>`); _rvInbox = []; return; }
@@ -311,10 +364,10 @@ function renderInbox(rows) {
   // Every section renders, empty included: a zero count tells the operator
   // there is nothing to do, which a hidden section cannot.
   el.innerHTML = RV_SEC_ORDER.map(k => {
-    const open = rvSecOpen(k);
+    const open = rvSecOpen(k, groups[k].length);
     return `<section class="rv-sec rv-sec-${k}">
       <button type="button" class="rv-sec-head" data-sec="${k}" aria-expanded="${open ? "true" : "false"}">
-        <span class="rv-sec-chev" aria-hidden="true">▸</span>
+        <span class="rv-sec-chev" aria-hidden="true">▾</span>
         <span class="rv-sec-title">${esc(t("rv.sec." + k))}</span>
         <span class="rv-sec-count">${groups[k].length}</span>
       </button>
@@ -326,7 +379,7 @@ function renderInbox(rows) {
   el.querySelectorAll("[data-repo]").forEach(b => b.onclick = (ev) => { ev.preventDefault(); ev.stopPropagation(); retrigger(b.dataset.repo, b.dataset.pr, b); });
   // Clicking anywhere on the row (except links/buttons) opens the PR detail.
   el.querySelectorAll("tbody tr").forEach(tr => tr.onclick = (ev) => {
-    const a = tr.querySelector("a.rv-repo");
+    const a = tr.querySelector("a.rv-title");
     if (a && !ev.target.closest("a, button")) location.hash = a.getAttribute("href");
   });
   el.querySelectorAll(".rv-sec-head").forEach(h => {
@@ -338,6 +391,7 @@ function renderInbox(rows) {
       _rvSecState.set(h.dataset.sec, open);
     };
   });
+  loadInboxPrStats(rows);
   // The 20s poll rebuilds innerHTML — restore the j/k cursor if it still fits.
   if (_rvFocus >= 0) {
     const trs = rvInboxRows();
@@ -375,7 +429,7 @@ function rvMoveFocus(delta) {
 function rvOpenFocused() {
   const rows = rvInboxRows();
   if (_rvFocus < 0 || _rvFocus >= rows.length) return;
-  const a = rows[_rvFocus].querySelector("a.rv-repo, td a");
+  const a = rows[_rvFocus].querySelector("a.rv-title, td a");
   const href = a && a.getAttribute("href");   // "#/reviews/<repo>/<pr>"
   if (href) location.hash = href;
 }
@@ -390,23 +444,22 @@ async function renderReviews(params) {
   const outcome = params.get("outcome") || "all";
   const repo = params.get("repo") || "";
   view.innerHTML = head(t("page.reviews"), t("page.reviews.note")) +
-    `<div class="toolbar">
+    `<div class="toolbar rv-toolbar">
       <input id="rv-filter" type="search" placeholder="${esc(t("rv.filter_ph"))}" value="${esc(q)}" aria-label="${esc(t("rv.filter_aria"))}">
       <div class="seg" id="rv-outcome" role="group" aria-label="${esc(t("rv.outcome"))}" title="${esc(t("rv.outcome"))}">
         ${["all", "success", "failure"].map(o =>
           `<button type="button" class="seg-btn${o === outcome ? " on" : ""}" data-o="${o}" aria-pressed="${o === outcome}">${esc(t("rv.outcome." + o))}</button>`).join("")}
       </div>
-      <select id="rv-repo" class="fchip-sel" aria-label="${esc(t("rv.repo.filter"))}" title="${esc(t("rv.repo.filter"))}">
+      <select id="rv-repo" class="rv-repo-pill" aria-label="${esc(t("rv.repo.filter"))}" title="${esc(t("rv.repo.filter"))}">
         <option value="">${esc(t("rv.repo.all"))}</option>
         ${repo ? `<option value="${esc(repo)}" selected>${esc(repo)}</option>` : ""}
       </select>
       <span class="t-meta" id="rv-counts"></span>
       <button class="btn btn-ghost btn-sm" id="rv-refresh">${t("btn.reload")}</button>
     </div>
-    <div class="panel"><div class="panel-head">
-      <span class="panel-title">${t("rv.inbox")}</span>
-      <span class="panel-note" id="rv-inbox-note"></span>
-    </div><div id="rv-inbox">${skel(4)}</div></div>
+    <div class="rv-sections">
+      <div id="rv-inbox">${skel(4)}</div>
+    </div>
     <details class="raw-feed"><summary>
       <span class="panel-title">${t("rv.raw")}</span>
       <span class="panel-note" id="rv-raw-note"></span>

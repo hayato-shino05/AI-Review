@@ -106,15 +106,26 @@ function diffFileRow(f, i) {
   const st = String(f.status || "").toUpperCase();
   const stCls = { A: "diff-st-a", M: "diff-st-m", D: "diff-st-d", R: "diff-st-r" }[st] || "";
   const stKey = { A: "diff.st.added", M: "diff.st.modified", D: "diff.st.deleted", R: "diff.st.renamed" }[st];
-  return `<div class="diff-file" data-idx="${i}">
+  return `<div class="diff-file" data-idx="${i}" data-file="${esc(f.filename)}">
     <div class="diff-file-head" role="button" tabindex="0" title="${esc(t("rv.files.toggle"))}">
       <span class="diff-chev">▸</span>
+      <span class="diff-lang" aria-hidden="true">${esc((String(f.filename || "").split(".").pop() || "").slice(0, 2).toUpperCase())}</span>
       <span class="diff-st ${stCls}"${stKey ? ` title="${esc(t(stKey))}"` : ""}>${esc(st || "?")}</span>
       <span class="diff-name">${diffNameHtml(f.filename)}</span>
       <span class="diff-nums"><span class="pr-add">+${fmtNum(f.additions)}</span> <span class="pr-del">−${fmtNum(f.deletions)}</span></span>
+      <label class="diff-viewed"><input type="checkbox" class="diff-viewed-cb"><span>${esc(t("rv.file.viewed"))}</span></label>
+      <span class="diff-more-btn" aria-hidden="true">⋯</span>
     </div>
     <div class="diff-body" hidden></div>
   </div>`;
+}
+
+/* Files grouped by directory, Cubic-style: the group is a numbered heading,
+   file cards follow in the same order the API returned them. */
+function diffGroupKey(filename) {
+  const name = String(filename || "");
+  const idx = name.lastIndexOf("/");
+  return idx === -1 ? "" : name.slice(0, idx);
 }
 
 function renderPrFiles(prd, repo, pr) {
@@ -128,12 +139,29 @@ function renderPrFiles(prd, repo, pr) {
   }
   if (note) note.textContent = t("rv.files.note", { n: files.length });
   const shown = files.slice(0, 50);
-  el.innerHTML = shown.map(diffFileRow).join("") +
+  const groups = new Map();
+  shown.forEach((f, i) => {
+    const k = diffGroupKey(f.filename);
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push([f, i]);
+  });
+  let gi = 0;
+  el.innerHTML = [...groups.entries()].map(([dir, items]) => {
+    gi += 1;
+    return `<section class="diff-group">
+      <div class="diff-group-head">
+        <span class="diff-group-no">${String(gi).padStart(2, "0")}</span>
+        <span class="diff-group-name">${esc(dir || t("rv.group.root"))}</span>
+        <span class="diff-group-n">${items.length}</span>
+      </div>
+      ${items.map(([f, i]) => diffFileRow(f, i)).join("")}
+    </section>`;
+  }).join("") +
     (files.length > shown.length
-      ? `<div class="faint" style="padding:8px 16px;font-size:12px">${esc(t("rv.files.more", { n: files.length - shown.length }))}</div>`
+      ? `<div class="faint" style="padding:8px 0;font-size:12px">${esc(t("rv.files.more", { n: files.length - shown.length }))}</div>`
       : "");
-  el.querySelectorAll(".diff-file").forEach((row, i) => {
-    const f = shown[i];
+  el.querySelectorAll(".diff-file").forEach((row) => {
+    const f = shown[+row.dataset.idx];
     if (!f) return;
     const head = row.querySelector(".diff-file-head");
     const body = row.querySelector(".diff-body");
@@ -173,8 +201,113 @@ function renderPrFiles(prd, repo, pr) {
         if (next) next.focus();
       }
     };
+    // The Viewed toggle must not collapse the file on click.
+    const viewed = row.querySelector(".diff-viewed");
+    if (viewed) viewed.onclick = (e) => e.stopPropagation();
     if (_openDiffFiles.has(key) && body.hidden) open();
   });
+}
+
+/* Right rail: reviewers, checks, grouped file tree. All three read data the
+   page already has (/pr meta + run records); no extra endpoints. */
+function renderRvdRight(prd, repo, pr, sorted) {
+  const meta = prd && prd.meta && typeof prd.meta === "object" ? prd.meta : null;
+  const rev = $("#rvd-reviewers");
+  if (rev) {
+    const user = meta && (meta.user && typeof meta.user === "object" ? meta.user.login : meta.user);
+    rev.innerHTML = user
+      ? `<label class="rvd-person"><input type="checkbox" checked><span class="rv-av sm" aria-hidden="true">${esc(String(user).slice(0, 2).toUpperCase())}</span><span class="rvd-person-name">${esc(user)}</span></label>
+         <a class="rvd-person-add" href="${GH_PR_URL(repo, pr)}" target="_blank" rel="noopener">${esc(t("rv.reviewers.add"))}</a>`
+      : `<div class="faint rvd-empty-note">${esc(t("rv.reviewers.none"))}</div>`;
+  }
+  const checks = $("#rvd-checks");
+  if (checks) {
+    const latest = (sorted || [])[0];
+    if (!latest) {
+      checks.innerHTML = `<div class="faint rvd-empty-note">${esc(t("rv.checks.none"))}</div>`;
+    } else {
+      const st = runStatus(latest);
+      checks.innerHTML = `<div class="rvd-check">
+        <span class="rvd-check-dot ${st === "done" ? "ok" : st === "failed" ? "err" : "wait"}" aria-hidden="true"></span>
+        <span class="rvd-check-name">AI review</span>
+        <span class="rvd-check-st">${esc(stLabel(st))}</span>
+      </div>
+      ${latest.gate_status ? `<div class="rvd-check"><span class="rvd-check-dot ${latest.gate_status === "passed" ? "ok" : latest.gate_status === "failed" ? "err" : "wait"}" aria-hidden="true"></span><span class="rvd-check-name">${esc(t("rv.checks.gate"))}</span><span class="rvd-check-st">${esc(t("art.gate." + latest.gate_status))}</span></div>` : ""}`;
+    }
+  }
+  renderRvdTree(prd);
+}
+
+function renderRvdTree(prd) {
+  const el = $("#rvd-tree"), note = $("#rvd-tree-note");
+  if (!el) return;
+  const files = prd && Array.isArray(prd.files) ? prd.files : [];
+  if (note) note.textContent = files.length ? `(${files.length})` : "";
+  if (!files.length) {
+    el.innerHTML = `<div class="faint rvd-empty-note">${esc(t("rv.files.none"))}</div>`;
+    return;
+  }
+  const q = (($("#rvd-tree-q") || {}).value || "").trim().toLowerCase();
+  const groups = new Map();
+  for (const f of files) {
+    const k = diffGroupKey(f.filename);
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(f);
+  }
+  let gi = 0;
+  const html = [...groups.entries()].map(([dir, items]) => {
+    const hits = items.filter(f => !q || String(f.filename || "").toLowerCase().includes(q));
+    if (!hits.length) return "";
+    gi += 1;
+    return `<div class="rvd-tree-grp">
+      <div class="rvd-tree-dir">${esc(dir || t("rv.group.root"))}</div>
+      ${hits.map(f => `<button type="button" class="rvd-tree-file" data-file="${esc(f.filename)}">
+        <span class="diff-lang" aria-hidden="true">${esc((String(f.filename || "").split(".").pop() || "").slice(0, 2).toUpperCase())}</span>
+        <span class="rvd-tree-name">${esc(String(f.filename || "").split("/").pop())}</span>
+      </button>`).join("")}
+    </div>`;
+  }).join("");
+  el.innerHTML = html || `<div class="faint rvd-empty-note">${esc(t("rv.tree.none"))}</div>`;
+  el.querySelectorAll(".rvd-tree-file").forEach(b => {
+    b.onclick = () => {
+      const target = [...document.querySelectorAll("#rvd-files .diff-file")]
+        .find(r => r.dataset.file === b.dataset.file);
+      if (!target) return;
+      const body = target.querySelector(".diff-body");
+      if (body && body.hidden) target.querySelector(".diff-file-head").click();
+      target.scrollIntoView({ block: "start" });
+    };
+  });
+}
+
+/* Left column chat: a local transcript fed by the run ledger — no chat API
+   exists, so each entry is an AI-review turn rendered as a message. */
+function renderRvdChat(sorted) {
+  const el = $("#rvd-chat");
+  if (!el) return;
+  const runs = (sorted || []).slice(0, 6);
+  if (!runs.length) {
+    el.innerHTML = `<div class="faint rvd-empty-note">${esc(t("rv.chat.none"))}</div>`;
+    return;
+  }
+  el.innerHTML = runs.map(r => {
+    const st = runStatus(r);
+    const f = runFindings(r);
+    const parts = [];
+    if (f && f.p1 != null) {
+      for (const [p, n] of [["P0", r.p0_count], ["P1", f.p1], ["P2", f.p2], ["P3", f.p3]]) {
+        if (+n > 0) parts.push(`${p} ${n}`);
+      }
+    } else if (f && f.total != null) parts.push(String(f.total));
+    const ts = runTs(r);
+    return `<div class="rvd-msg">
+      <div class="rvd-msg-ico" aria-hidden="true">${morphSvg(MORPH.prompt)}</div>
+      <div class="rvd-msg-body">
+        <div class="rvd-msg-head"><span>${esc(t("rv.chat.agent"))}</span><span class="faint">${ts ? esc(rvRel(ts)) : ""}</span></div>
+        <div class="rvd-msg-txt">${esc(stLabel(st))}${parts.length ? " — " + esc(parts.join(", ")) : ""}</div>
+      </div>
+    </div>`;
+  }).join("");
 }
 
 async function loadReviewDetail(repo, pr) {
@@ -197,11 +330,17 @@ async function loadReviewDetail(repo, pr) {
     sorted.map(r => numOrNull(r && r.score)).find(v => v != null) ?? null;
   const authorFb = sorted.map(r => r && r.author).find(a => typeof a === "string" && a) || "";
   const verdict = (latestVerdicts(sorted, 1)[0] || {}).v || null;
-  renderPrHead(prd, repo, pr, score, authorFb, verdict);
+  renderPrHead(prd, repo, pr, score, authorFb, verdict, sorted.length ? runTs(sorted[0]) : 0);
   renderPrArtifact(prd, sorted, repo, pr);
   renderPrTriage(sorted);
   renderPrFindings(prd, sorted, repo, pr);
   renderPrFiles(prd, repo, pr);
+  renderRvdRight(prd, repo, pr, sorted);
+  renderRvdChat(sorted);
+  // The tree input lives outside the polled containers; rebind so its filter
+  // always closes over the newest payload.
+  const treeQ = $("#rvd-tree-q");
+  if (treeQ) treeQ.oninput = debounce(() => renderRvdTree(prd), 150);
   // runs: authoritative when the endpoint exists; tolerate 404 with an empty state
   runEl.dataset.loaded = "1";
   const runNote = $("#rvd-run-note");

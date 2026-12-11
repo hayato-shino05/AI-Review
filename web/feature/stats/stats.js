@@ -11,6 +11,11 @@ function statsTabsHtml() {
     `</div>`;
 }
 
+/* small "Beta" pill worn by pages still being validated (eval, benchmark) */
+function betaChip() {
+  return `<span class="beta-chip">Beta</span>`;
+}
+
 function bindStatsTabs() {
   const host = document.querySelector(".st-tabs"); if (!host) return;
   const smooth = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -131,14 +136,31 @@ const fmtLastSeen = (v) => {
   return Number.isNaN(p) ? s.slice(0, 16) : new Date(p).toISOString().slice(0, 16).replace("T", " ");
 };
 
+/* Cubic summary card: muted label + help icon, hero numeral, ↑/↓ delta in a
+   good/bad colour with the comparison window named. `inverse` flips the sign
+   meaning for metrics where less is better (findings, tokens). */
+function stKpi({ label, value, delta = null, sub = "", tip = "", inverse = false }) {
+  let meta = sub;
+  if (delta != null) {
+    const up = delta > 0, good = inverse ? !up : up;
+    meta = `<span class="kpi-d ${up ? "up" : delta < 0 ? "down" : "flat"}${delta !== 0 && !good ? " bad" : ""}">${up ? "↑" : delta < 0 ? "↓" : "•"} ${(Math.abs(delta) * 100).toFixed(0)}%</span>` +
+      `<span class="kpi-sub">${esc(t("tk.delta_tip"))}</span>`;
+  }
+  return `<div class="kpi">
+    <span class="kpi-label">${label}${tip ? `<span class="kpi-help" role="img" aria-label="${esc(tip)}" title="${esc(tip)}">?</span>` : ""}</span>
+    <span class="kpi-val">${value}</span>
+    ${meta ? `<span class="kpi-meta">${meta}</span>` : ""}
+  </div>`;
+}
+
 function statsSparkline(trend) {
   if (!trend.length) return "";
   const labels = trend.map(x => x.date);
   const total = trend.reduce((n, x) => n + (Number(x.count) || 0), 0);
-  return `<div class="chart-wrap">${lineChart({
+  return `<div class="chart-leg"><span class="tk-leg"><i class="tk-chip ch-d0"></i>${esc(t("stats.findings"))} <b class="mono">${fmtNum(total)}</b></span></div>
+    <div class="chart-wrap">${lineChart({
     labels, series: [{ values: trend.map(x => _num(x.count)) }],
-    height: 190, fmt: fmtNum, aria: t("tip.stats_trend") })}</div>
-    <div class="tk-leg"><i class="tk-chip ch-d0"></i>${esc(t("stats.findings"))} <b class="mono">${fmtNum(total)}</b></div>`;
+    height: 190, fmt: fmtNum, aria: t("tip.stats_trend") })}</div>`;
 }
 
 /* Severity distribution — Cubic draws white bars; the legend keeps the --sev-pN ramp. */
@@ -173,7 +195,7 @@ function statsSevBars(sev) {
 function statsSevLegend(sev) {
   const keys = ST_SEV_KEYS.filter(k => Number(sev[k]) > 0);
   return keys.length
-    ? `<div class="chip-row">${keys.map(k =>
+    ? `<div class="chart-leg">${keys.map(k =>
         `<span class="sev-leg"><i class="ch-sev-${k}"></i>P${k[1].toUpperCase()} <b class="mono">${fmtNum(sev[k])}</b></span>`).join("")}</div>`
     : "";
 }
@@ -218,8 +240,8 @@ function renderStatsData(d) {
   const sevPanel = `<section class="an-panel">
       <span class="an-panel-title">${esc(t("an.findings"))}</span>
       <span class="an-panel-note">${esc(t(ST_SEV_NOTE))}</span>
-      ${statsSevBars(sev)}
       ${statsSevLegend(sev)}
+      ${statsSevBars(sev)}
     </section>`;
   const overviewPanels = `<div class="an-cols">${historyPanel}${sevPanel}</div>`;
 
@@ -400,7 +422,8 @@ function renderStatsData(d) {
       { label: "th.error", html: r => `<span class="dim hclip clip-420" title="${esc(r.error)}">${esc(r.error)}</span>` },
       { label: "stats.count", num: true, html: r => fmtNum(r.count) }]);
 
-  // KPI cards — deltas compare last 7 days vs the 7 before (14-day window)
+  // KPI cards — deltas compare last 7 days vs the 7 before (14-day window).
+  // Cubic layout: three headline cards on top, compact strip for the rest.
   const tk = hasTokenData(d) ? d.tokens : null;
   const tkTotals = tk ? (tk.totals || {}) : {};
   const tkTotal = tk
@@ -410,23 +433,27 @@ function renderStatsData(d) {
     ? (Array.isArray(tk.per_day) ? tk.per_day : []).map(_tokDayVal)
     : [];
   const fVals = trend.map(x => _num(x.count));
-  const kpis = `<div class="kpi-panel"><div class="kpi-grid">
-      ${kpiCard({ label: t("an.reviews"), value: fmtNum(d.reviews_total),
-        delta: winDelta(dayVals), spark: sparkline(dayVals) })}
-      ${kpiCard({ label: t("an.success"), value: fmtPct(d.success_rate),
-        sub: `${fmtNum(d.failures)} ${t("stats.failed")}` })}
-      ${kpiCard({ label: t("an.avg_dur"), value: fmtDur(d.avg_duration_s),
+  const heroKpis = `<div class="kpi-grid st-kpi-hero">
+      ${stKpi({ label: t("an.reviews"), value: fmtNum(d.reviews_total),
+        delta: winDelta(dayVals), tip: t("an.reviews.note") })}
+      ${stKpi({ label: t("an.success"), value: fmtPct(d.success_rate),
+        sub: `${fmtNum(d.failures)} ${t("stats.failed")}`, tip: t("an.success.note") })}
+      ${stKpi({ label: t("an.avg_dur"), value: fmtDur(d.avg_duration_s),
         sub: d.latency && d.latency.p50 != null
-          ? `p50 ${fmtDur(d.latency.p50)},p95 ${fmtDur(d.latency.p95)}` : "" })}
-      ${kpiCard({ label: t("stats.findings"), value: fmtNum(d.findings_total),
-        delta: winDelta(fVals), spark: sparkline(fVals) })}
-      ${tk ? kpiCard({ label: t("tk.total"), value: fmtCompact(tkTotal),
-        delta: winDelta(tkDayVals), spark: sparkline(tkDayVals) }) : ""}
-      ${tk && tk.cache_hit_rate != null ? kpiCard({ label: t("tk.cache_hit"),
+          ? `p50 ${fmtDur(d.latency.p50)},p95 ${fmtDur(d.latency.p95)}` : "",
+        tip: t("an.avg_dur.note") })}
+    </div>`;
+  const moreKpis = `<div class="kpi-grid st-kpi-more">
+      ${stKpi({ label: t("stats.findings"), value: fmtNum(d.findings_total),
+        delta: winDelta(fVals), inverse: true })}
+      ${tk ? stKpi({ label: t("tk.total"), value: fmtCompact(tkTotal),
+        delta: winDelta(tkDayVals), inverse: true }) : ""}
+      ${tk && tk.cache_hit_rate != null ? stKpi({ label: t("tk.cache_hit"),
         value: fmtPct(tk.cache_hit_rate),
         sub: `${fmtCompact(_num(tkTotals.cache_read_tokens))} / ${fmtCompact(_num(tkTotals.prompt_tokens))}` }) : ""}
-      ${kpiCard({ label: t("stats.outdated"), value: odRate, sub: odSub })}
-    </div></div>`;
+      ${stKpi({ label: t("stats.outdated"), value: odRate, sub: odSub })}
+    </div>`;
+  const kpis = `<div class="kpi-panel">${heroKpis}${moreKpis}</div>`;
 
   return kpis + overviewPanels + byFilePanel +
     perDay + (tk ? tokenUsagePanel(tk) : "") +

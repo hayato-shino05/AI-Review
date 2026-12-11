@@ -124,73 +124,149 @@ function renderRunRow(r) {
 }
 
 async function renderReviewDetail(repo, pr) {
-  view.innerHTML = head(`${esc(repo)} <span class="faint mono">#${esc(pr)}</span>`, t("rv.detail.note")) +
-    `<div id="rvd-head">${skel(2)}</div>
-    <div class="rvd-cols">
-      <div class="rvd-frail">
-        <aside class="panel rvd-rail" aria-label="${esc(t("rv.findings.title"))}">
-          <div class="panel-head">
-            <span class="panel-title">${t("rv.findings.title")}</span>
-            <span class="panel-note" id="rvd-fnd-note"></span>
-            <span class="panel-actions"><span id="rvd-fnd-p0"></span><button type="button" class="btn btn-ghost btn-sm rvd-jump" id="rvd-jump">↓ ${t("rv.files.title")}</button></span>
+  view.innerHTML = rvdBarHtml(repo, pr) +
+    `<div class="rvd-grid">
+      <aside class="rvd-left" aria-label="${esc(t("rv.findings.title"))}">
+        <div class="rvd-seg" id="rvd-left-seg" role="tablist">
+          <button type="button" class="rvd-seg-btn on" data-pane="chat" role="tab" aria-selected="true">${esc(t("rv.tab.chat"))}</button>
+          <button type="button" class="rvd-seg-btn" data-pane="comments" role="tab" aria-selected="false">${esc(t("rv.tab.comments"))}</button>
+        </div>
+        <div class="rvd-pane" id="rvd-pane-chat">
+          <div id="rvd-chat" class="rvd-chat">${skel(3)}</div>
+          <form class="rvd-composer" id="rvd-composer">
+            <textarea id="rvd-draft" rows="2" placeholder="${esc(t("rv.chat.ph"))}" aria-label="${esc(t("rv.chat.ph"))}"></textarea>
+            <button type="submit" class="btn btn-sm" title="${esc(t("rv.chat.copy_draft"))}">${esc(t("rv.chat.copy_draft"))}</button>
+          </form>
+        </div>
+        <div class="rvd-pane" id="rvd-pane-comments" hidden>
+          <div class="rvd-pane-head">
+            <span class="rvd-pane-title">${t("rv.findings.title")}</span>
+            <span class="rv-fnd-note" id="rvd-fnd-note"></span>
+            <span id="rvd-fnd-p0"></span>
           </div>
           <div id="rvd-findings" class="rvd-rail-body">${skel(4)}</div>
-        </aside>
-        <div id="rvd-triage"></div>
-      </div>
-      <section class="panel rvd-diff">
-        <div class="panel-head">
-          <span class="panel-title">${t("rv.files.title")}</span>
-          <span class="panel-note" id="rvd-files-note"></span>
-          <span class="panel-actions">
-            <button class="btn btn-ghost btn-sm" id="rvd-files-expand" title="${esc(t("tip.files_expand"))}">${t("rv.files.expand_all")}</button>
-            <button class="btn btn-ghost btn-sm" id="rvd-files-collapse" title="${esc(t("tip.files_collapse"))}">${t("rv.files.collapse_all")}</button>
-          </span>
+          <div id="rvd-triage"></div>
         </div>
-        <div id="rvd-files">${skel(4)}</div>
-      </section>
+      </aside>
+      <main class="rvd-main">
+        <div id="rvd-head">${skel(2)}</div>
+        <div class="rvd-tabs" role="tablist">
+          <button type="button" class="rvd-tab on" data-tab="changes" role="tab" aria-selected="true">${esc(t("rv.tab.changes"))}</button>
+          <button type="button" class="rvd-tab" data-tab="discussion" role="tab" aria-selected="false">${esc(t("rv.tab.discussion"))}</button>
+        </div>
+        <div id="rvd-tab-changes">
+          <section class="rvd-files-sec">
+            <div class="rvd-files-head">
+              <span class="panel-title">${t("rv.files.title")}</span>
+              <span class="panel-note" id="rvd-files-note"></span>
+              <span class="panel-actions">
+                <button class="btn btn-ghost btn-sm" id="rvd-files-expand" title="${esc(t("tip.files_expand"))}">${t("rv.files.expand_all")}</button>
+                <button class="btn btn-ghost btn-sm" id="rvd-files-collapse" title="${esc(t("tip.files_collapse"))}">${t("rv.files.collapse_all")}</button>
+              </span>
+            </div>
+            <div id="rvd-files">${skel(4)}</div>
+          </section>
+        </div>
+        <div id="rvd-tab-discussion" hidden>
+          <div class="panel-head"><span class="panel-title">${t("rv.timeline")}</span><span class="panel-note" id="rvd-ev-note"></span></div>
+          <div id="rvd-events">${skel(4)}</div>
+        </div>
+      </main>
+      <aside class="rvd-right">
+        <section class="rvd-card">
+          <div class="rvd-card-head"><span class="rvd-card-title">${t("rv.reviewers")}</span></div>
+          <div id="rvd-reviewers">${skel(1)}</div>
+        </section>
+        <section class="rvd-card">
+          <div class="rvd-card-head"><span class="rvd-card-title">${t("rv.checks")}</span></div>
+          <div id="rvd-checks">${skel(1)}</div>
+        </section>
+        <section class="rvd-card">
+          <div class="rvd-card-head">
+            <span class="rvd-card-title">${t("rv.grouped")}</span>
+            <span class="rvd-card-note" id="rvd-tree-note"></span>
+          </div>
+          <input id="rvd-tree-q" class="rvd-tree-q" type="search" placeholder="${esc(t("rv.tree.search_ph"))}" aria-label="${esc(t("rv.tree.search_ph"))}">
+          <div id="rvd-tree" class="rvd-tree">${skel(3)}</div>
+        </section>
+      </aside>
     </div>
     <div id="rvd-artifact"></div>
     <details class="raw-feed rvd-history"><summary>
       <span class="panel-title">${t("rv.hist.title")}</span>
       <span class="panel-note" id="rvd-hist-note"></span>
+      <span class="panel-note">${t("rv.hist.note")}</span>
     </summary>
     <div class="rvd-hist-body">
       <div class="panel"><div class="panel-head">
         <span class="panel-title">${t("rv.runs")}</span>
         <span class="panel-note" id="rvd-run-note"></span>
       </div><div id="rvd-runs">${skel(3)}</div></div>
-      <div class="panel"><div class="panel-head">
-        <span class="panel-title">${t("rv.timeline")}</span>
-        <span class="panel-note" id="rvd-ev-note"></span>
-      </div><div id="rvd-events">${skel(4)}</div></div>
     </div></details>`;
-  $("#rvd-jump").onclick = () => {
-    const target = document.getElementById("rvd-files");
-    if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
-  };
-  const eachFileRow = (fn) => document.querySelectorAll("#rvd-files .diff-file").forEach((row) => {
-    const body = row.querySelector(".diff-body");
-    if (body && fn(body.hidden)) row.querySelector(".diff-file-head").click();
-  });
+  bindRvdTop(view, repo, pr);
   $("#rvd-files-expand").onclick = () => eachFileRow((hidden) => hidden);
   $("#rvd-files-collapse").onclick = () => eachFileRow((hidden) => !hidden);
+  $("#rvd-left-seg").onclick = (e) => {
+    const b = e.target.closest(".rvd-seg-btn");
+    if (!b) return;
+    $("#rvd-left-seg").querySelectorAll(".rvd-seg-btn").forEach(x => {
+      const on = x === b;
+      x.classList.toggle("on", on);
+      x.setAttribute("aria-selected", String(on));
+    });
+    $("#rvd-pane-chat").hidden = b.dataset.pane !== "chat";
+    $("#rvd-pane-comments").hidden = b.dataset.pane !== "comments";
+  };
+  view.querySelector(".rvd-tabs").onclick = (e) => {
+    const b = e.target.closest(".rvd-tab");
+    if (!b) return;
+    view.querySelectorAll(".rvd-tab").forEach(x => {
+      const on = x === b;
+      x.classList.toggle("on", on);
+      x.setAttribute("aria-selected", String(on));
+    });
+    $("#rvd-tab-changes").hidden = b.dataset.tab !== "changes";
+    $("#rvd-tab-discussion").hidden = b.dataset.tab !== "discussion";
+  };
+  $("#rvd-composer").onsubmit = async (e) => {
+    e.preventDefault();
+    const ta = $("#rvd-draft");
+    const text = (ta.value || "").trim();
+    if (!text) return;
+    try { await navigator.clipboard.writeText(text); toast(t("rv.chat.copied")); ta.value = ""; }
+    catch (err) { toast(t("fnd.copy_fail"), "err"); }
+  };
   pollTimer = pollEvery(() => loadReviewDetail(repo, pr), 20000);
   loadReviewDetail(repo, pr);
 }
 
+function eachFileRow(fn) {
+  document.querySelectorAll("#rvd-files .diff-file").forEach((row) => {
+    const body = row.querySelector(".diff-body");
+    if (body && fn(body.hidden)) row.querySelector(".diff-file-head").click();
+  });
+}
+
 /* ---------- PR detail: header / findings / diff ---------- */
 
-/* Secondary topbar + header card, both re-rendered into #rvd-head on every poll.
-   Open on GitHub is the single primary action of this screen. */
-function rvdTopbarHtml(repo, pr) {
+/* Secondary topbar: breadcrumb left, Merge dropdown + white Review button
+   right. The bar sits outside the 3-column grid, so the primary action stays
+   reachable on every tab. */
+function rvdBarHtml(repo, pr) {
   return `<div class="rvd-top">
-    <a class="btn btn-ghost btn-sm" href="#/reviews">← ${t("rv.back")}</a>
+    <a class="btn btn-ghost btn-sm" href="#/reviews" aria-label="${esc(t("rv.back"))}" title="${esc(t("rv.back"))}">←</a>
     ${crumbs([[t("page.reviews"), "#/reviews"]], `${repo} #${pr}`)}
     <span class="rvd-top-actions">
       <button class="btn btn-ghost btn-sm" id="rvd-refresh" title="${esc(t("btn.reload"))}" aria-label="${esc(t("btn.reload"))}">↻</button>
-      <button class="btn btn-ghost" id="rvd-retrigger" title="${esc(t("tip.retrigger"))}">${t("btn.retrigger")}</button>
-      <a class="btn btn-primary" href="${GH_PR_URL(repo, pr)}" target="_blank" rel="noopener">↗ ${t("rv.open_gh")}</a>
+      <button class="btn btn-ghost btn-sm" id="rvd-retrigger" title="${esc(t("tip.retrigger"))}">${t("btn.retrigger")}</button>
+      <details class="rvd-merge" id="rvd-merge">
+        <summary class="btn"><span class="rvd-dot" aria-hidden="true"></span>${esc(t("rv.merge"))} ▾</summary>
+        <div class="rvd-merge-menu">
+          <a class="rvd-merge-item" href="${GH_PR_URL(repo, pr)}" target="_blank" rel="noopener">${esc(t("rv.merge.open"))}</a>
+          <button type="button" class="rvd-merge-item" data-repo="${esc(repo)}" data-pr="${esc(pr)}">${esc(t("btn.retrigger"))}</button>
+        </div>
+      </details>
+      <a class="btn btn-primary" href="${GH_PR_URL(repo, pr)}" target="_blank" rel="noopener">${esc(t("rv.open_gh"))}</a>
     </span>
   </div>`;
 }
@@ -199,48 +275,52 @@ function bindRvdTop(host, repo, pr) {
   const r = host.querySelector("#rvd-refresh"), g = host.querySelector("#rvd-retrigger");
   if (r) r.onclick = () => loadReviewDetail(repo, pr);
   if (g) g.onclick = (e) => retrigger(repo, pr, e.currentTarget);
+  host.querySelectorAll(".rvd-merge-item[data-repo]").forEach(b => {
+    b.onclick = () => retrigger(b.dataset.repo, b.dataset.pr, b);
+  });
 }
 
-function renderPrHead(prd, repo, pr, score, authorFb, verdict) {
+function renderPrHead(prd, repo, pr, score, authorFb, verdict, reviewedTs) {
   const el = $("#rvd-head");
   if (!el) return;
   const meta = prd && prd.meta && typeof prd.meta === "object" ? prd.meta : null;
   const verdictHtml = verdict ? verdictChipHtml(verdict) : "";
   const scoreChip = score == null ? "" :
     `<span class="pr-score" title="${esc(t("tip.score"))}">${score.toFixed(1)}<span class="faint">/5</span></span>`;
+  const state = meta ? String(meta.state || "").toLowerCase() : "";
+  /* One status chip, Cubic-style: the review verdict when there is one, the
+     raw PR state otherwise — never both stacked. */
+  const statusChip = verdict ? verdictChipHtml(verdict)
+    : meta ? `<span class="rvd-chip${state === "open" ? " is-open" : ""}">${esc(t({ open: "rv.state.open", merged: "rv.state.merged", closed: "rv.state.closed" }[state] || "rv.state.other"))}</span>`
+    : "";
   if (!meta) {
     const segs = [`<span class="faint">${esc(t("rv.pr.meta_err"))}</span>`];
     if (authorFb)
       segs.push(`<span><span class="faint">${esc(t("rv.pr.author"))}</span> <b>${esc(authorFb)}</b></span>`);
-    el.innerHTML = rvdTopbarHtml(repo, pr) + `<section class="rvd-head-card"><div class="rvd-head-main">
-      <div class="rvd-title mono">${esc(repo)} <span class="faint">#${esc(pr)}</span></div>
-      <div class="rvd-meta">${verdictHtml}${scoreChip}${segs.join(`<span class="rv-dot">/</span>`)}${pausedBadge(repo, pr)}</div>
-    </div></section>`;
-    bindRvdTop(el, repo, pr);
+    el.innerHTML = `<section class="rvd-head-card">
+      <h2 class="rvd-title"><span class="rvd-pr-no">#${esc(pr)}</span> <span class="mono faint">${esc(repo)}</span></h2>
+      <div class="rvd-meta">${verdictHtml}${scoreChip}${segs.join(", ")}${pausedBadge(repo, pr)}</div>
+    </section>`;
     return;
   }
-  const state = String(meta.state || "").toLowerCase();
-  const stKey = { open: "rv.state.open", merged: "rv.state.merged", closed: "rv.state.closed" }[state] || "rv.state.other";
-  const stCls = state === "open" ? "st-run" : state === "merged" ? "st-info"
-    : state === "closed" ? "st-err" : "st-idle";
-  const seg = [];
   const user = (meta.user && typeof meta.user === "object" ? (meta.user.login || meta.user.name || "") : meta.user) || authorFb || "";
-  if (user) seg.push(`<span><span class="faint">${esc(t("rv.pr.author"))}</span> <b>${esc(user)}</b></span>`);
-  const refs = [meta.base_ref, meta.head_ref].filter(Boolean).map(String);
-  if (refs.length)
-    seg.push(`<span class="pr-refs" title="${esc(t("rv.pr.base"))} → ${esc(t("rv.pr.head"))}">${esc(refs.join(" → "))}</span>`);
-  if (meta.additions != null || meta.deletions != null)
-    seg.push(`<span class="diff-nums"><span class="pr-add">+${fmtNum(meta.additions)}</span> <span class="pr-del">−${fmtNum(meta.deletions)}</span></span>`);
-  if (meta.changed_files != null)
-    seg.push(`<span>${fmtNum(meta.changed_files)} ${esc(t("rv.stat.files"))}</span>`);
-  el.innerHTML = rvdTopbarHtml(repo, pr) + `<section class="rvd-head-card"><div class="rvd-head-main">
-    <div class="rvd-head-row">
-      <h2 class="rvd-title">${esc(meta.title || `${repo} #${pr}`)}</h2>
-      <span class="st ${stCls}">${esc(t(stKey))}</span>
+  const refs = [meta.head_ref, meta.base_ref].filter(Boolean).map(String);
+  const author = user
+    ? `<span class="rv-av sm" aria-hidden="true">${esc(String(user).slice(0, 2).toUpperCase())}</span><span>${esc(user)}</span>` : "";
+  const nums = meta.additions != null || meta.deletions != null
+    ? `<span class="diff-nums"><span class="pr-add">+${fmtNum(meta.additions)}</span> <span class="pr-del">−${fmtNum(meta.deletions)}</span></span>` : "";
+  const files = meta.changed_files != null
+    ? `<span>${fmtNum(meta.changed_files)} ${esc(t("rv.stat.files"))}</span>` : "";
+  const when = reviewedTs ? `<span>${esc(rvRel(reviewedTs))}</span>` : "";
+  el.innerHTML = `<section class="rvd-head-card">
+    <h2 class="rvd-title"><span class="rvd-pr-no">#${esc(pr)}</span> ${esc(meta.title || repo)}</h2>
+    ${refs.length ? `<div class="rvd-refs">${esc(refs.join(" → "))}</div>` : ""}
+    <div class="rvd-badges">
+      ${statusChip}${scoreChip}${pausedBadge(repo, pr)}
     </div>
-    <div class="rvd-meta">${verdictHtml}${scoreChip}${seg.join(`<span class="rv-dot">/</span>`)}${pausedBadge(repo, pr)}</div>
-  </div></section>`;
-  bindRvdTop(el, repo, pr);
+    ${author || nums || files || when ? `<div class="rvd-meta">${author}${when}${nums}${files}</div>` : ""}
+    ${meta.body ? `<div class="rvd-desc">${esc(String(meta.body).slice(0, 1200))}</div>` : ""}
+  </section>`;
 }
 
 /* Rich finding row for the top panel: expandable details with the

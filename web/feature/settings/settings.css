@@ -25,6 +25,7 @@
   padding: 28px 32px 22px; margin-top: 0; margin-bottom: var(--sp-5);
   scroll-margin-top: 120px;
 }
+.set-card .panel-body { padding: 0; }
 #llm-panel.panel-solid {
   background: var(--panel); border: 1px solid var(--border);
   border-radius: var(--radius-xl); margin-top: 0; margin-bottom: var(--sp-5);

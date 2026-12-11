@@ -4,7 +4,7 @@
 /* ---------- Eval ---------- */
 let _evalJobTimer = null;
 async function renderEval() {
-  view.innerHTML = head(t("page.eval"), t("page.eval.note")) +
+  view.innerHTML = head(t("page.eval") + betaChip(), t("page.eval.note")) +
     `<div class="toolbar">
       <button class="btn btn-primary btn-sm" id="ev-run">${t("ev.run")}</button>
       <span class="t-meta" id="ev-job-status"></span>
